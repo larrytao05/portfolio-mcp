@@ -25,7 +25,9 @@ The [price store](../../portfolio_mcp/price_store.py) defines the universe and
 the `DailyBarProvider` interface. `python -m portfolio_mcp.price_backfill`
 fills `daily_bars` from Alpaca (history since 2016, completed sessions only)
 into `PORTFOLIO_DATABASE_URL`; reruns update only bars whose values changed,
-such as adjusted closes restated after a dividend.
+such as adjusted closes restated after a dividend. A run limited to recent
+dates also rereads the latest stored bar before its start, and refreshes that
+symbol's whole stored history when its adjusted close was restated.
 
 ## Schema changes
 

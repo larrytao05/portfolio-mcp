@@ -1,12 +1,12 @@
 import csv
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from portfolio_mcp.database import Database
 from portfolio_mcp.schema import DailyBarRecord, UniverseSymbolRecord
@@ -86,17 +86,65 @@ def backfill_daily_bars(
     missing: list[str] = []
     for offset in range(0, len(selected), batch_size):
         batch = selected[offset : offset + batch_size]
-        fetched = provider.get_daily_bars(batch, start, end)
+        anchors = _anchors(database, batch, start)
+        fetch_start = min([start, *(anchor.bar_date for anchor in anchors.values())])
+        fetched = provider.get_daily_bars(batch, fetch_start, end)
         for symbol in batch:
-            bars = fetched.get(symbol, ())
+            anchor = anchors.get(symbol)
+            first = anchor.bar_date if anchor else start
+            bars = [bar for bar in fetched.get(symbol, ()) if bar.bar_date >= first]
             if not bars:
                 missing.append(symbol)
                 continue
+            if anchor and _restated(anchor, bars[0]):
+                earlier = provider.get_daily_bars(
+                    [symbol], _first_stored(database, symbol), first - timedelta(days=1)
+                ).get(symbol, ())
+                bars = [*earlier, *bars]
             counts = upsert_daily_bars(database, symbol, bars)
             inserted += counts[0]
             updated += counts[1]
             unchanged += counts[2]
     return BackfillResult(len(selected), inserted, updated, unchanged, tuple(missing))
+
+
+def _anchors(
+    database: Database, symbols: Sequence[str], start: date
+) -> dict[str, DailyBar]:
+    """Latest stored bar before start, used to detect restated adjusted closes."""
+    latest = (
+        select(DailyBarRecord.symbol, func.max(DailyBarRecord.bar_date).label("day"))
+        .where(DailyBarRecord.symbol.in_(symbols), DailyBarRecord.bar_date < start)
+        .group_by(DailyBarRecord.symbol)
+        .subquery()
+    )
+    with database.sessions() as session:
+        return {
+            record.symbol: _bar(record)
+            for record in session.scalars(
+                select(DailyBarRecord).join(
+                    latest,
+                    (DailyBarRecord.symbol == latest.c.symbol)
+                    & (DailyBarRecord.bar_date == latest.c.day),
+                )
+            )
+        }
+
+
+def _first_stored(database: Database, symbol: str) -> date:
+    with database.sessions() as session:
+        return session.scalars(
+            select(func.min(DailyBarRecord.bar_date)).where(
+                DailyBarRecord.symbol == symbol
+            )
+        ).one()
+
+
+def _restated(anchor: DailyBar, fetched: DailyBar) -> bool:
+    return (
+        fetched.bar_date == anchor.bar_date
+        and fetched.adjusted_close != anchor.adjusted_close
+    )
 
 
 def sync_universe(database: Database) -> None:
