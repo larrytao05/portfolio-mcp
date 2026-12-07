@@ -14,11 +14,18 @@ preserve precision and timezone-aware timestamps normalized to UTC.
 | `trading_settings`, `order_drafts`, `orders`, `order_events` | Owner safeguards, reviewed order inputs, tracked orders, and their audit events. |
 | `mcp_authorizations`, `order_authorizations`, `cancellation_requests`, `order_reconciliation_gates` | Authorization, pending cancellation requests, and reconciliation state. |
 | `cancellation_attempts`, `imported_cancellation_events` | Cancellation state and event history for imported broker orders. |
+| `daily_bars`, `universe_symbols` | Daily price history for the fixed trading-desk universe: raw OHLCV plus adjusted close per symbol and session, and each symbol's asset class and average dollar volume. |
 
 [Portfolio refresh](../../portfolio_mcp/refresh.py) and the
 [portfolio store](../../portfolio_mcp/portfolio_store.py) handle persistence.
 [Overview](../../portfolio_mcp/overview.py) derives totals, allocations, and
 history from saved data. Incomplete or stale coverage should remain visible.
+
+The [price store](../../portfolio_mcp/price_store.py) defines the universe and
+the `DailyBarProvider` interface. `python -m portfolio_mcp.price_backfill`
+fills `daily_bars` from Alpaca (history since 2016, completed sessions only)
+into `PORTFOLIO_DATABASE_URL`; reruns update only bars whose values changed,
+such as adjusted closes restated after a dividend.
 
 ## Schema changes
 

@@ -140,6 +140,7 @@ The helper checks the saved checkout/run paths and process creation stamps, sign
 
 - `scripts/verify_dashboard.py`: executable `start [--history | --paper]`, `doctor RUN_DIR`, and `cleanup RUN_DIR` commands above. Requires Python 3.12+, Node, locked project dependencies, and `lsof` on macOS/Linux.
 - `scripts/seed_history.py`: executable setup invoked only by `start --history`. Refuses an existing database; writes only a new `portfolio.sqlite` inside a fixture run. Do not run it against user data.
-- [Overview and accounts](features/overview-accounts.md), [Connections](features/connections.md), [Positions](features/positions.md), [Activity](features/activity.md), [Market data](features/market-data.md), and [Trading safety](features/trading-safety.md) hold the maintained journeys.
+- `scripts/verify_price_store.py`: scripted Alpaca paper check for the [daily price store](features/price-store.md). Needs the paper secrets; writes only a scratch database it removes.
+- [Overview and accounts](features/overview-accounts.md), [Connections](features/connections.md), [Positions](features/positions.md), [Activity](features/activity.md), [Market data](features/market-data.md), [Trading safety](features/trading-safety.md), and [Daily price store](features/price-store.md) hold the maintained journeys.
 
 Use `/maintain-verification-skill` when features, selectors, or launch commands change. Update the affected map and prove one real journey again.
