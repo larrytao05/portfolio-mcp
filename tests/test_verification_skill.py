@@ -24,6 +24,7 @@ def load_helper(name):
 
 helper = load_helper("verify_dashboard")
 seeder = load_helper("seed_history")
+bot_token_check = load_helper("check_bot_tokens")
 
 
 def state_for(tmp_path, monkeypatch):
@@ -216,3 +217,24 @@ def test_seed_history_has_real_persistence_gaps_and_partial_coverage(
         )
     with pytest.raises(ValueError, match="new database"):
         asyncio.run(seeder.seed(path))
+
+
+def test_bot_token_check_passes_against_the_real_api(tmp_path, monkeypatch):
+    client = TestClient(
+        create_app(
+            FixturePortfolioProvider(),
+            database_url=f"sqlite:///{tmp_path / 'portfolio.db'}",
+        )
+    )
+
+    def call(api, method, path, token=None, payload=None):
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        response = client.request(method, path, json=payload, headers=headers)
+        return response.status_code, response.json()
+
+    monkeypatch.setattr(bot_token_check, "call", call)
+
+    assert bot_token_check.check("") == 47
+    monkeypatch.setitem(bot_token_check.READS, "/api/accounts", {"macro", "research"})
+    with pytest.raises(RuntimeError, match="macro GET /api/accounts"):
+        bot_token_check.check("", "-again")

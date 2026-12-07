@@ -49,6 +49,40 @@ before trying requests from the interactive docs.
 | `GET /accounts/{account_id}/unresolved-orders`, `GET /accounts/{account_id}/cancellations`, `GET /accounts/{account_id}/cancellation-attempts` | Inspect unresolved orders and cancellation records. |
 | `POST /accounts/{account_id}/broker-orders/{broker_order_id}/cancel`, `POST /accounts/{account_id}/broker-orders/{broker_order_id}/reconcile-cancellation` | Confirm or reconcile cancellation of a broker order. |
 
+## Bot tokens
+
+Automated agents call the API with `Authorization: Bearer <token>`. Each bot
+has one active token bound to a role; the value is shown once at creation and
+only its SHA-256 hash is stored.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /bot-tokens`, `POST /bot-tokens` | List tokens, or issue one with `name` and `role` (`macro`, `research`, `post_trade_review`). A bot with an active token must be revoked first. |
+| `POST /bot-tokens/{token_id}/revoke` | Revoke a token; its next call returns 401. |
+| `GET /bot-token-calls` | Newest-first audit of every call made with a bot token, including denied, revoked and unknown tokens. |
+
+`python -m portfolio_mcp.bot_tokens create --name NAME --role ROLE`, `list`
+and `revoke TOKEN_ID` do the same against `PORTFOLIO_DATABASE_URL`.
+
+| Role | May call |
+| --- | --- |
+| `macro` | `GET /health`, instrument search/quote/intraday, `GET /overview`, `GET /overview/history`, `GET /refreshes/latest` |
+| `research` | The above, plus `GET /accounts`, one account, its positions and daily values, `GET /activity`, `GET /trading/status` |
+| `post_trade_review` | The above, plus `GET /orders`, `GET /orders/{order_id}`, `GET /order-audit` |
+
+Each role may also `POST /memos/{memo_role}` for its own role once the memo
+routes exist. Everything else returns 403 for every bot token: drafts,
+confirmations, MCP authorizations, cancellations, refresh and reconcile,
+trading settings, connections, Schwab mapping and readiness, broker orders,
+token management, and any route not listed in `ROUTE_SCOPES` in
+[bot_tokens.py](../../portfolio_mcp/bot_tokens.py), so new endpoints (such as
+mandates) are closed to bots until listed.
+
+When `PORTFOLIO_OWNER_TOKEN` is set, every request except `GET /health` needs
+either that token or a bot token. When it is unset, requests without a bearer
+token are treated as the owner, as before; set it on any instance that is
+reachable beyond loopback.
+
 Order actions can affect a live account when its route and owner safeguards
 allow it. See [Trading safety](Trading-Safety.md) before using these endpoints.
 Clients should follow the response shape for the endpoint: several custom

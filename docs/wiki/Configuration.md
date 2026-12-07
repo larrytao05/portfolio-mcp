@@ -12,6 +12,7 @@ brokerage environment.
 | `PORTFOLIO_PROVIDER` | Selects the MCP portfolio adapter. For the dashboard, `fixture` restricts the registry to fixtures and `alpaca` restricts it to Alpaca. Otherwise, the dashboard registers SnapTrade and Alpaca if their respective credentials are configured. |
 | `MARKET_DATA_PROVIDER` | Selects the quote/search adapter independently of portfolio reads. Intraday support depends on that adapter. |
 | `PORTFOLIO_DATABASE_URL` | SQLite location used by both entry points. Use a separate database for each unrelated test session. |
+| `PORTFOLIO_OWNER_TOKEN` | Optional owner bearer token for the HTTP API. When set, requests without it or a [bot token](HTTP-API.md#bot-tokens) are rejected. Never give it to a bot. |
 | `SNAPTRADE_CLIENT_ID`, `SNAPTRADE_CONSUMER_KEY` | Server-side SnapTrade client credentials. |
 | `ALPACA_PAPER_API_KEY`, `ALPACA_PAPER_SECRET_KEY` | Server-side credentials for the default Alpaca paper environment. |
 | `ALPACA_TRADING_BASE_URL`, `ALPACA_ALLOW_LIVE` | Defaults to `https://paper-api.alpaca.markets`. Only exact Alpaca hosts are accepted; selecting `https://api.alpaca.markets` also requires `ALPACA_ALLOW_LIVE=true`. Neither setting grants account-level trading permission. |
