@@ -44,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
             args.export,
             (
                 bar
-                for symbol in symbols
+                for symbol in symbols or ()
                 for bar in read_daily_bars(database, symbol, args.start, end)
             ),
         )
