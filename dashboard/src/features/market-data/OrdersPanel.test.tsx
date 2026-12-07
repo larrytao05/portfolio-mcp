@@ -58,3 +58,10 @@ it("does not label a refused cancellation as sent", async () => {
   expect(screen.queryByRole("button", { name: "Reconcile cancellation" })).toBeNull();
   cancel.mockRestore();
 });
+
+it("identifies paper cancellations without calling them live", () => {
+  render(<OrdersPanel accountLabel="Alpaca" symbol="VTI" view="open" history={{ ...history, source: "Alpaca", execution_environment: "paper" }} failed={false} />);
+  fireEvent.click(screen.getByRole("button", { name: "Review cancellation" }));
+  expect(screen.getByText(/PAPER Alpaca order/)).toBeTruthy();
+  expect(screen.queryByText(/LIVE Alpaca order/)).toBeNull();
+});

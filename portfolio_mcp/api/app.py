@@ -100,6 +100,7 @@ from portfolio_mcp.schwab_mapping_store import (
 from portfolio_mcp.schwab_readiness import SchwabReadinessService
 from portfolio_mcp.schwab_transport import SchwabOAuthTransport
 from portfolio_mcp.snaptrade import SnapTradeProvider
+from portfolio_mcp.stored_orders import OrderDraft
 from portfolio_mcp.submission_locks import SubmissionLockError
 from portfolio_mcp.trading_safety import (
     TradeIntent,
@@ -338,6 +339,7 @@ def create_app(
             route.provider_route == "alpaca"
             and route.credential_reference == "server_env:alpaca"
             and isinstance(alpaca, AlpacaPortfolioProvider)
+            and route.environment == alpaca.trading_environment
         ):
 
             def dispatch_guard(command):
@@ -375,12 +377,21 @@ def create_app(
 
     fallback_validator = validator
 
+    def draft_response(draft: OrderDraft) -> dict[str, object]:
+        result = draft.to_dict()
+        route = repository.account_route(draft.account_id)
+        if route is not None and route.provider_route == "alpaca":
+            result["execution_environment"] = route.environment
+        return result
+
     async def validate_submission(draft, now):
         route = repository.account_route(draft.account_id)
         if route is not None and route.provider_route == "alpaca":
             alpaca = sources.get("alpaca")
-            if not isinstance(alpaca, AlpacaPortfolioProvider) or not isinstance(
-                market_data, AlpacaMarketDataProvider
+            if (
+                not isinstance(alpaca, AlpacaPortfolioProvider)
+                or route.environment != alpaca.trading_environment
+                or not isinstance(market_data, AlpacaMarketDataProvider)
             ):
                 raise TradingValidationError(
                     "trading_state_unavailable", "Current trading state is unavailable"
@@ -536,14 +547,24 @@ def create_app(
                         )
         else:
             environment = "fixture" if provider_route == "fixture" else "live"
+            if isinstance(source, AlpacaPortfolioProvider):
+                environment = source.trading_environment
             reference = (
                 "fixture"
                 if provider_route == "fixture"
                 else f"server_env:{provider_route}"
             )
-            repository.save_connection(
-                provider_route, provider_route, environment, reference, True
-            )
+            try:
+                repository.save_connection(
+                    provider_route, provider_route, environment, reference, True
+                )
+            except ConnectionBusyError:
+                raise
+            except ValueError:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Connection environment differs; use a separate database",
+                ) from None
             for account in accounts:
                 account_id = (
                     f"alpaca:{account.id}" if provider_route == "alpaca" else account.id
@@ -612,6 +633,7 @@ def create_app(
                     ),
                     "connection_id": route.connection_id,
                     "provider_route": route.provider_route,
+                    "environment": route.environment,
                     "active": route.active,
                     "included": route.included,
                     "trade_enabled": route.trade_enabled,
@@ -825,7 +847,7 @@ def create_app(
     @app.post("/api/order-drafts")
     async def create_order_draft(request: CreateOrderDraftRequest) -> dict[str, object]:
         draft = await draft_service.create(**request.model_dump())
-        return {"draft": draft.to_dict()}
+        return {"draft": draft_response(draft)}
 
     @app.get("/api/instruments/{instrument_id}/intraday")
     async def get_intraday(
@@ -867,11 +889,13 @@ def create_app(
             raise HTTPException(
                 501, "Broker order history is not supported by this provider"
             )
-        return {
-            "history": (
-                await effective_provider.get_broker_orders(account_id, symbol, status)
-            ).to_dict()
-        }
+        history = (
+            await effective_provider.get_broker_orders(account_id, symbol, status)
+        ).to_dict()
+        route = repository.account_route(account_id)
+        if route is not None and route.provider_route == "alpaca":
+            history["execution_environment"] = route.environment
+        return {"history": history}
 
     @app.get("/api/accounts/{account_id}/unresolved-orders")
     async def unresolved_orders(account_id: str) -> dict[str, object]:
@@ -937,7 +961,7 @@ def create_app(
         draft = order_draft(database, draft_id)
         if draft is None:
             raise HTTPException(status_code=404, detail="Order draft not found")
-        return {"draft": draft.to_dict()}
+        return {"draft": draft_response(draft)}
 
     @app.post("/api/order-drafts/{draft_id}/confirm")
     async def confirm_order_draft(

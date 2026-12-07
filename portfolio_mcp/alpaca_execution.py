@@ -37,6 +37,7 @@ class _RejectRedirects(HTTPRedirectHandler):
 
 class UrllibAlpacaExecutionTransport:
     def __init__(self, settings: AlpacaMarketDataSettings) -> None:
+        self._base_url = settings.trading_base_url
         self._headers = {
             "APCA-API-KEY-ID": settings.api_key,
             "APCA-API-SECRET-KEY": settings.secret_key,
@@ -52,7 +53,7 @@ class UrllibAlpacaExecutionTransport:
             raise ExecutionError("Invalid Alpaca execution request")
         data = json.dumps(body).encode() if body is not None else None
         request = Request(
-            "https://api.alpaca.markets" + path,
+            self._base_url + path,
             data=data,
             headers=self._headers,
             method=method,
@@ -295,7 +296,13 @@ def _result(value: object) -> ExecutionResult | None:
                 or (price is not None and (not price.is_finite() or price <= 0))
             ):
                 return None
-            fill = FillSummary(quantity, price)
+            if quantity > 0:
+                fill = FillSummary(quantity, price)
+            elif price is not None or state in {
+                OrderState.FILLED,
+                OrderState.PARTIALLY_FILLED,
+            }:
+                return None
         except (InvalidOperation, ValueError):
             return None
     return ExecutionResult(state, broker_order_id, fill=fill)

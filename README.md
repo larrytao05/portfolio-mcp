@@ -182,9 +182,9 @@ commit `.env` or share credential values.
 
 ## Alpaca ticker workspace
 
-Configure `ALPACA_API_KEY` and `ALPACA_SECRET_KEY` locally and use
+Provide `ALPACA_PAPER_API_KEY` and `ALPACA_PAPER_SECRET_KEY` securely and use
 `MARKET_DATA_PROVIDER=alpaca` (the default). Credentials remain server-side.
-The adapter uses live Alpaca asset discovery, delayed-SIP quote snapshots,
+The adapter uses Alpaca asset discovery, delayed-SIP quote snapshots,
 and historical SIP one-minute bars ending at least 15 minutes before now.
 It never silently substitutes IEX. Feed entitlement errors are shown explicitly.
 These market-data requests do not submit orders.
@@ -216,11 +216,11 @@ and always uses an isolated database.
 
 ### Guarded Alpaca trading
 
-The dashboard can connect an Alpaca live account using the server's existing Alpaca credentials. Connect Alpaca in Connections and refresh the portfolio. Trading starts blocked. To authorize orders for an account, explicitly enable trading for that account and set the global share and USD-notional limits, enable live trading, and clear the kill switch in Trading safeguards. These controls belong to the account owner.
+Alpaca defaults to paper, using `https://paper-api.alpaca.markets` and separate paper credentials. For a paper-only verification run, use the [verify skill](.agents/skills/verify/SKILL.md#alpaca-paper-launch). Outside verification, connect Alpaca in Connections and refresh the portfolio. Trading starts blocked; the owner must enable the account's trading permission, set the share and USD-notional limits, enable the trading safeguard, and clear the kill switch. The safeguard is labeled **Enable live trading**, but does not select the Alpaca environment.
 
 The supported order scope is long-only US stocks and ETFs, whole shares, market or limit orders, and DAY duration. Market-order reviews use a separate current IEX quote from one exchange, with limited market coverage. Ticker display data remains delayed SIP. A missing, stale, or unauthorized execution quote blocks a market order.
 
-Review the LIVE account and order details before confirmation. Pending or unknown order and cancellation outcomes require reconciliation; do not submit them again. A local disconnect disables the connection and its trading authorization but does not cancel broker orders or revoke remote credentials.
+Review the account, environment, and order details before confirmation. Live Alpaca requires both `ALPACA_TRADING_BASE_URL=https://api.alpaca.markets` and `ALPACA_ALLOW_LIVE=true`, plus the live key pair. Keep paper and live connections in separate databases. Pending or unknown order and cancellation outcomes require reconciliation; do not submit them again. A local disconnect disables the connection and its trading authorization but does not cancel broker orders or revoke remote credentials.
 
 ## Isolated browser verification
 

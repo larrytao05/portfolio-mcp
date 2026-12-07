@@ -64,6 +64,36 @@ def test_launcher_environment_uses_allowlist_and_fixed_fixture_modes(
     assert env["PORTFOLIO_DATABASE_URL"] == f"sqlite:///{tmp_path}/portfolio.sqlite"
 
 
+def test_paper_launcher_pins_broker_and_passes_only_paper_keys(monkeypatch, tmp_path):
+    for name, value in {
+        "ALPACA_PAPER_API_KEY": "paper-key",
+        "ALPACA_PAPER_SECRET_KEY": "paper-secret",
+        "ALPACA_API_KEY": "live-key",
+        "ALPACA_SECRET_KEY": "live-secret",
+        "ALPACA_TRADING_BASE_URL": "https://api.alpaca.markets",
+        "ALPACA_ALLOW_LIVE": "true",
+        "SNAPTRADE_CLIENT_ID": "other-provider",
+    }.items():
+        monkeypatch.setenv(name, value)
+    api = helper.environment(tmp_path, paper_api=True)
+    assert api["PORTFOLIO_PROVIDER"] == api["MARKET_DATA_PROVIDER"] == "alpaca"
+    assert api["ALPACA_TRADING_BASE_URL"] == "https://paper-api.alpaca.markets"
+    assert api["ALPACA_ALLOW_LIVE"] == "false"
+    assert api["ALPACA_PAPER_API_KEY"] == "paper-key"
+    assert api["ALPACA_PAPER_SECRET_KEY"] == "paper-secret"
+    assert (
+        not {"ALPACA_API_KEY", "ALPACA_SECRET_KEY", "SNAPTRADE_CLIENT_ID"} & api.keys()
+    )
+    assert not any(name.startswith("ALPACA_") for name in helper.environment(tmp_path))
+
+
+def test_paper_launcher_refuses_missing_paper_keys(monkeypatch, tmp_path):
+    monkeypatch.delenv("ALPACA_PAPER_API_KEY", raising=False)
+    monkeypatch.setenv("ALPACA_API_KEY", "live-key")
+    with pytest.raises(RuntimeError, match="Paper credentials missing"):
+        helper.environment(tmp_path, paper_api=True)
+
+
 def test_generated_vite_config_loads_with_isolated_environment_and_proxy(tmp_path):
     config = helper.vite_config(tmp_path, 18001)
     result = subprocess.run(

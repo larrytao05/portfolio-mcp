@@ -54,6 +54,9 @@ async def test_pagination_uses_order_cursor_and_preserves_exact_values():
     assert orders[0].quantity == "1.00000001"
     assert orders[0].filled_avg_price == "101.2300"
     assert orders[-1].status == "canceled"
+    assert all(
+        urlsplit(url).hostname == "paper-api.alpaca.markets" for url in client.urls
+    )
     query = parse_qs(urlsplit(client.urls[2]).query)
     assert query["before_order_id"] == ["499"]
     assert query["status"] == ["all"]

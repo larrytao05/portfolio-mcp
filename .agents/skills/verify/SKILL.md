@@ -1,11 +1,11 @@
 ---
 name: verify
-description: Verify Portfolio Dashboard changes through its real React UI and FastAPI API using fictional portfolio, quote, and execution providers in an isolated SQLite database. Use after dashboard or backend changes, before reporting a feature complete, or when asked to test this project.
+description: Verify the Portfolio Dashboard through its real React UI and FastAPI API using fixtures or the Alpaca paper sandbox in an isolated SQLite database. Use after dashboard or backend changes, before reporting a feature complete, or when asked to test this project.
 ---
 
 # Verify the Portfolio Dashboard
 
-Use this project workflow for fixture verification. Follow the current `AGENTS.md`. Do not load `.env`, copy brokerage credentials, use the user's database, enable live trading, or call live providers.
+Follow `AGENTS.md`. Use fixtures by default. Use the Alpaca paper sandbox for requested brokerage verification. Never load `.env`, use the user's database, or submit orders to a live account.
 
 ## Launch
 
@@ -18,6 +18,37 @@ python3 .agents/skills/verify/scripts/verify_dashboard.py start
 This starts the actual FastAPI app and Vite dashboard on unused loopback ports. It uses a new SQLite database with normal migrations, fixture portfolio/market data, fake execution, and the default blocked trading safeguards. Its generated Vite config loads environment files only from the empty run directory, keeping the repository `.env` out of both processes. No existing services are stopped.
 
 Record the exact printed `RUN_DIR`, `DASHBOARD_URL`, and `EVIDENCE_DIR`. Ready means the process identities and port ownership match, API health works, dashboard HTML loads, the dashboard proxy returns the same account list as the API, the overview responds, and trading remains blocked. The account list starts empty; the **Refresh portfolio** user action makes it useful.
+
+### Alpaca paper launch
+
+For a paper order or Alpaca market-data check, bind the organization secrets to
+the launcher process via the session's secure environment injection, then run:
+
+```sh
+python3 .agents/skills/verify/scripts/verify_dashboard.py start --paper
+```
+
+For Devin's exec tool, set `env` to
+`{"ALPACA_PAPER_API_KEY":"secret:org:ALPACA_PAPER_API_KEY","ALPACA_PAPER_SECRET_KEY":"secret:org:ALPACA_PAPER_SECRET_KEY"}`.
+Do not echo the values or save them in files. If either binding is missing or
+rejected, report `BLOCKED` and ask the owner to provision or correct the paper
+secrets in the shared secret store; never substitute live keys.
+
+`--paper` pins the sole portfolio provider to Alpaca paper at
+`https://paper-api.alpaca.markets`, disables the live opt-in, and sends the keys
+only to FastAPI, not Vite. It connects and refreshes the paper account, verifies
+trading capability, enables that account's trading permission, and initializes
+the new database's safeguards for one share and $500 per order. The existing
+`live_trading_enabled` guard (shown as **Enable live trading**) controls order
+permission even on paper; enabling it here does not change the broker host.
+The launcher clears the local kill switch but never submits an order. Do not
+hand-enable any flags if setup fails, and do not use an existing dashboard or a
+hosted MCP instead.
+
+Follow the [paper verification steps](features/trading-safety.md#alpaca-paper-round-trip)
+after the launcher prints `Ready: Alpaca PAPER only`. Do not use the
+fixture-specific common path below as proof of the paper run. Run fixtures
+separately when needed.
 
 For chart changes, use a separate run instead:
 
@@ -37,7 +68,7 @@ Before driving, and after any startup concern:
 python3 .agents/skills/verify/scripts/verify_dashboard.py doctor RUN_DIR
 ```
 
-Substitute the exact path printed by `start`. This is read-only. It verifies recorded process creation times, process-group ownership of both ports, health, HTML, API proxy, overview, and the default blocked safeguards. It rejects unknown runs and mismatched checkout paths. If it fails, stop and diagnose the run; do not click refresh repeatedly or attach to an unrelated existing dashboard.
+Substitute the exact path printed by `start`. This is read-only. It verifies recorded process creation times, process-group ownership of both ports, health, HTML, API proxy, overview, and the expected safeguards for the selected mode. It rejects unknown runs and mismatched checkout paths. If it fails, stop and diagnose the run; do not click refresh repeatedly or attach to an unrelated existing dashboard.
 
 ## Drive
 
@@ -104,7 +135,7 @@ The helper checks the saved checkout/run paths and process creation stamps, sign
 
 ## Helpers
 
-- `scripts/verify_dashboard.py`: executable `start [--history]`, `doctor RUN_DIR`, and `cleanup RUN_DIR` commands above. Requires Python 3.12+, Node, locked project dependencies, and `lsof` on macOS/Linux.
+- `scripts/verify_dashboard.py`: executable `start [--history | --paper]`, `doctor RUN_DIR`, and `cleanup RUN_DIR` commands above. Requires Python 3.12+, Node, locked project dependencies, and `lsof` on macOS/Linux.
 - `scripts/seed_history.py`: executable setup invoked only by `start --history`. Refuses an existing database; writes only a new `portfolio.sqlite` inside a fixture run. Do not run it against user data.
 - [Overview and accounts](features/overview-accounts.md), [Connections](features/connections.md), [Positions](features/positions.md), [Activity](features/activity.md), [Market data](features/market-data.md), and [Trading safety](features/trading-safety.md) hold the maintained journeys.
 

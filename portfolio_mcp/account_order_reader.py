@@ -52,6 +52,7 @@ class AccountOrderReader:
         if (
             route.provider_route == "alpaca"
             and route.credential_reference == "server_env:alpaca"
+            and route.environment == self._alpaca.trading_environment
         ):
             return self._alpaca.order_reader(account_id, route.upstream_account_id)
         if route.provider_route == "fixture" and self._fallback is not None:

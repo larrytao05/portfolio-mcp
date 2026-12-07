@@ -233,7 +233,7 @@ def test_transport_uses_fixed_live_host_and_blocks_redirects():
         {"id": "broker-1"},
     )
     assert opener.request is not None
-    assert opener.request.full_url == "https://api.alpaca.markets/v2/orders"
+    assert opener.request.full_url == "https://paper-api.alpaca.markets/v2/orders"
     assert opener.request.method == "POST"
     assert opener.request.data == b'{"qty": "2"}'
     with pytest.raises(ExecutionError):

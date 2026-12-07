@@ -44,9 +44,15 @@ class AlpacaPortfolioProvider:
         }
         self._clock = clock or (lambda: datetime.now(UTC))
 
+    @property
+    def trading_environment(self) -> str:
+        return self._settings.trading_environment
+
     async def _get(self, path: str) -> object:
         status, body = await asyncio.to_thread(
-            self._client.request, f"https://api.alpaca.markets/v2/{path}", self._headers
+            self._client.request,
+            f"{self._settings.trading_base_url}/v2/{path}",
+            self._headers,
         )
         if status == 401:
             raise ProviderAuthenticationError("Unable to authenticate with Alpaca")

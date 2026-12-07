@@ -24,6 +24,7 @@ class AccountRoute:
     account_id: str
     connection_id: str
     provider_route: str
+    environment: str
     upstream_account_id: str
     credential_reference: str
     active: bool
@@ -238,7 +239,7 @@ class ConnectionStore:
     ) -> None:
         if provider_route not in {"alpaca", "snaptrade", "schwab", "fixture"}:
             raise ValueError("Unknown provider route")
-        if environment not in {"live", "fixture"}:
+        if environment not in {"live", "paper", "fixture"}:
             raise ValueError("Unknown connection environment")
         with self._claim_connection(connection_id):
             with self._sessions.begin() as session:
@@ -357,6 +358,7 @@ class ConnectionStore:
                 account_id=route.account_id,
                 connection_id=connection.id,
                 provider_route=connection.provider_route,
+                environment=connection.environment,
                 upstream_account_id=route.upstream_account_id,
                 credential_reference=connection.credential_reference,
                 active=connection.active,

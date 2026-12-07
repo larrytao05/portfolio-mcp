@@ -85,6 +85,12 @@ def create_dashboard_providers(
     source = os.environ if environment is None else environment
     if source.get("PORTFOLIO_PROVIDER") == "fixture":
         return {"fixture": FixturePortfolioProvider()}
+    if source.get("PORTFOLIO_PROVIDER") == "alpaca":
+        return {
+            "alpaca": AlpacaPortfolioProvider(
+                AlpacaMarketDataSettings.from_environment(source)
+            )
+        }
     providers: dict[str, PortfolioProvider] = {}
     try:
         providers["alpaca"] = AlpacaPortfolioProvider(

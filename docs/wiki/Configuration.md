@@ -9,11 +9,13 @@ brokerage environment.
 
 | Variable names | Purpose |
 | --- | --- |
-| `PORTFOLIO_PROVIDER` | Selects the MCP portfolio adapter. Fixture mode also restricts the dashboard provider registry to fixtures. Otherwise, the dashboard registers SnapTrade and Alpaca if their respective credentials are configured. |
+| `PORTFOLIO_PROVIDER` | Selects the MCP portfolio adapter. For the dashboard, `fixture` restricts the registry to fixtures and `alpaca` restricts it to Alpaca. Otherwise, the dashboard registers SnapTrade and Alpaca if their respective credentials are configured. |
 | `MARKET_DATA_PROVIDER` | Selects the quote/search adapter independently of portfolio reads. Intraday support depends on that adapter. |
 | `PORTFOLIO_DATABASE_URL` | SQLite location used by both entry points. Use a separate database for each unrelated test session. |
 | `SNAPTRADE_CLIENT_ID`, `SNAPTRADE_CONSUMER_KEY` | Server-side SnapTrade client credentials. |
-| `ALPACA_API_KEY`, `ALPACA_SECRET_KEY` | Server-side credentials used by the Alpaca adapters; this is not account-level authorization to trade. |
+| `ALPACA_PAPER_API_KEY`, `ALPACA_PAPER_SECRET_KEY` | Server-side credentials for the default Alpaca paper environment. |
+| `ALPACA_TRADING_BASE_URL`, `ALPACA_ALLOW_LIVE` | Defaults to `https://paper-api.alpaca.markets`. Only exact Alpaca hosts are accepted; selecting `https://api.alpaca.markets` also requires `ALPACA_ALLOW_LIVE=true`. Neither setting grants account-level trading permission. |
+| `ALPACA_API_KEY`, `ALPACA_SECRET_KEY` | Server-side live credentials, used only with explicit live configuration. Do not use them for verification. |
 | `SCHWAB_CLIENT_ID`, `SCHWAB_CLIENT_SECRET`, `SCHWAB_REFRESH_TOKEN`, `SCHWAB_CALLBACK_URL` | Schwab OAuth settings used for configured quotes, account mapping, and direct order reads. The callback is optional in application configuration. |
 | `SSL_CERT_FILE`, `SSL_CERT_DIR` | Optional certificate-trust sources used by Schwab HTTPS transport. |
 | `EXECUTION_PROVIDER`, `SCHWAB_EXECUTION_ENABLED` | Settings used in the API's Schwab readiness checks. They do not install a Schwab execution adapter or authorize a live order. |

@@ -50,6 +50,7 @@ class AlpacaOrderReader:
         if not account_id or not upstream_account_id:
             raise ValueError("Account IDs are required")
         self.account_id = account_id
+        self._base_url = settings.trading_base_url
         self._upstream_account_id = upstream_account_id
         self._client = http_client or UrllibAlpacaHttpClient()
         self._headers = {
@@ -60,7 +61,7 @@ class AlpacaOrderReader:
 
     async def _get(self, path: str) -> object:
         status, body = await asyncio.to_thread(
-            self._client.request, f"https://api.alpaca.markets/v2/{path}", self._headers
+            self._client.request, f"{self._base_url}/v2/{path}", self._headers
         )
         if status == 401:
             raise ProviderAuthenticationError("Unable to authenticate with Alpaca")

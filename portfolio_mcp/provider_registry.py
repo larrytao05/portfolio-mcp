@@ -2,6 +2,7 @@ from dataclasses import replace
 from datetime import date
 from typing import Literal
 
+from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
 from portfolio_mcp.connection_store import AccountRoute, ConnectionStore
 from portfolio_mcp.models import (
     Account,
@@ -41,13 +42,18 @@ class ProviderRegistry:
         provider = self._providers.get(route.provider_route)
         if provider is None:
             raise ProviderUnavailableError("Account provider is not configured")
+        if (
+            isinstance(provider, AlpacaPortfolioProvider)
+            and route.environment != provider.trading_environment
+        ):
+            raise ProviderUnavailableError("Alpaca connection environment differs")
         return provider
 
     async def _verified_route(self, account_id: str) -> AccountRoute:
         route = self._route(account_id)
+        provider = self.get_portfolio_provider(account_id)
         if route.provider_route != "snaptrade":
             return route
-        provider = self.get_portfolio_provider(account_id)
         if not isinstance(provider, SnapTradeProvider):
             raise ProviderUnavailableError("SnapTrade connection status is unavailable")
         connections = await provider.connection_accounts()
@@ -79,9 +85,11 @@ class ProviderRegistry:
             provider = self._providers.get(provider_route)
             if provider is None:
                 raise ProviderUnavailableError("Account provider is not configured")
-            accounts = {a.id: a for a in await provider.list_accounts()}
-            for route in (r for r in routes if r.provider_route == provider_route):
+            matching_routes = [r for r in routes if r.provider_route == provider_route]
+            for route in matching_routes:
                 await self._verified_route(route.account_id)
+            accounts = {a.id: a for a in await provider.list_accounts()}
+            for route in matching_routes:
                 account = accounts.get(route.upstream_account_id)
                 if account is None:
                     raise AccountNotFoundError("Mapped account is unavailable")
