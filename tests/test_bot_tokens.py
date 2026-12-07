@@ -2,6 +2,7 @@ import pytest
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from portfolio_mcp import bot_tokens
 from portfolio_mcp.api import create_app
@@ -315,3 +316,18 @@ def test_cli_creates_lists_and_revokes(tmp_path, monkeypatch, capsys) -> None:
     assert f"{token_id}\tmacro-bot\tmacro\tactive" in capsys.readouterr().out
     assert bot_tokens.main(["revoke", token_id]) == 0
     assert client.get("/api/overview", headers=bearer(token)).status_code == 401
+
+
+def test_database_refuses_a_second_active_token_for_one_bot(tmp_path) -> None:
+    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    BotTokenStore(database).create("macro-bot", "macro")
+    with pytest.raises(IntegrityError), database.sessions.begin() as session:
+        session.add(
+            BotTokenRecord(
+                id="racing",
+                name="macro-bot",
+                role="macro",
+                token_hash="0" * 64,
+                created_at=database.now(),
+            )
+        )

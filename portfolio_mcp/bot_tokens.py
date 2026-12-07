@@ -11,6 +11,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from starlette.routing import Match
 
 from portfolio_mcp.database import Database
@@ -113,26 +114,23 @@ class BotTokenStore:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", name):
             raise BotTokenError("Name must be 1-64 letters, digits, '.', '_' or '-'")
         token = TOKEN_PREFIX + secrets.token_urlsafe(32)
-        with self._db.sessions.begin() as session:
-            active = session.scalar(
-                select(BotTokenRecord.id).where(
-                    BotTokenRecord.name == name, BotTokenRecord.revoked_at.is_(None)
+        try:
+            with self._db.sessions.begin() as session:
+                record = BotTokenRecord(
+                    id=secrets.token_hex(8),
+                    name=name,
+                    role=role,
+                    token_hash=_hash(token),
+                    created_at=self._db.now(),
+                    revoked_at=None,
                 )
-            )
-            if active is not None:
-                raise BotTokenError(
-                    f"Bot '{name}' already has an active token; revoke it first"
-                )
-            record = BotTokenRecord(
-                id=secrets.token_hex(8),
-                name=name,
-                role=role,
-                token_hash=_hash(token),
-                created_at=self._db.now(),
-                revoked_at=None,
-            )
-            session.add(record)
-            return _stored(record), token
+                session.add(record)
+                session.flush()
+                return _stored(record), token
+        except IntegrityError:
+            raise BotTokenError(
+                f"Bot '{name}' already has an active token; revoke it first"
+            ) from None
 
     def all(self) -> list[BotToken]:
         with self._db.sessions() as session:

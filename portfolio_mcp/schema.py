@@ -11,6 +11,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
@@ -435,6 +436,13 @@ class BotTokenRecord(Base):
         CheckConstraint(
             "role IN ('macro', 'research', 'post_trade_review')",
             name="ck_bot_tokens_role",
+        ),
+        Index(
+            "ix_bot_tokens_active_name",
+            "name",
+            unique=True,
+            sqlite_where=text("revoked_at IS NULL"),
+            postgresql_where=text("revoked_at IS NULL"),
         ),
     )
 

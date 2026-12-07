@@ -24,6 +24,14 @@ def upgrade() -> None:
             name="ck_bot_tokens_role",
         ),
     )
+    op.create_index(
+        "ix_bot_tokens_active_name",
+        "bot_tokens",
+        ["name"],
+        unique=True,
+        sqlite_where=sa.text("revoked_at IS NULL"),
+        postgresql_where=sa.text("revoked_at IS NULL"),
+    )
     op.create_table(
         "bot_token_calls",
         sa.Column("id", sa.Integer(), primary_key=True),
@@ -43,4 +51,5 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index("ix_bot_token_calls_token_id", table_name="bot_token_calls")
     op.drop_table("bot_token_calls")
+    op.drop_index("ix_bot_tokens_active_name", table_name="bot_tokens")
     op.drop_table("bot_tokens")
