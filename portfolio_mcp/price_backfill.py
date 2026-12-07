@@ -27,6 +27,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     end = args.end or datetime.now(UTC).date()
     symbols = args.symbols.split(",") if args.symbols else None
+    if args.export and symbols is None:
+        parser.error("--export requires --symbols")
+    if args.export and args.export.suffix != ".csv":
+        parser.error("--export must name a .csv file")
     database = Database(create_database_url())
     provider = AlpacaDailyBarProvider(AlpacaMarketDataSettings.from_environment())
     result = backfill_daily_bars(database, provider, args.start, end, symbols)
@@ -36,8 +40,6 @@ def main(argv: list[str] | None = None) -> int:
         f"missing={','.join(result.missing_symbols) or 'none'}"
     )
     if args.export:
-        if symbols is None:
-            parser.error("--export requires --symbols")
         rows = write_bars_csv(
             args.export,
             (

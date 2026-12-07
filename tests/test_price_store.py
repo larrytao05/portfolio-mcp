@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from sqlalchemy import func, select
 
+from portfolio_mcp import price_backfill
 from portfolio_mcp.alpaca_daily_bars import AlpacaDailyBarProvider
 from portfolio_mcp.config import AlpacaMarketDataSettings
 from portfolio_mcp.database import Database
@@ -75,6 +76,58 @@ def test_backfill_is_idempotent_and_updates_changed_adjustments(tmp_path):
     assert (third.inserted, third.updated, third.unchanged) == (0, 1, 1)
     assert count(db) == 2
     assert read_daily_bars(db, "SPY") == bars["SPY"]
+
+
+def test_date_limited_backfill_restates_older_adjusted_closes(tmp_path):
+    db = database(tmp_path)
+    days = ["2024-01-02", "2024-01-03", "2024-01-04"]
+    bars = {"SPY": [bar("SPY", day) for day in days]}
+    backfill_daily_bars(
+        db, FakeProvider(bars), date(2024, 1, 1), date(2024, 1, 4), ["SPY"]
+    )
+    bars["SPY"] = [bar("SPY", day, adjusted="98") for day in days]
+    bars["SPY"].append(bar("SPY", "2024-01-05", adjusted="100"))
+
+    result = backfill_daily_bars(
+        db, FakeProvider(bars), date(2024, 1, 5), date(2024, 1, 5), ["SPY"]
+    )
+
+    assert (result.inserted, result.updated, result.unchanged) == (1, 3, 0)
+    assert read_daily_bars(db, "SPY") == bars["SPY"]
+
+
+def test_date_limited_backfill_leaves_unrestated_history_alone(tmp_path):
+    db = database(tmp_path)
+    bars = {"SPY": [bar("SPY", "2024-01-02"), bar("SPY", "2024-01-03")]}
+    backfill_daily_bars(
+        db, FakeProvider(bars), date(2024, 1, 1), date(2024, 1, 3), ["SPY"]
+    )
+    bars["SPY"].append(bar("SPY", "2024-01-05"))
+    provider = FakeProvider(bars)
+
+    result = backfill_daily_bars(
+        db, provider, date(2024, 1, 5), date(2024, 1, 5), ["SPY"]
+    )
+
+    assert (result.inserted, result.updated, result.unchanged) == (1, 0, 1)
+    assert len(provider.calls) == 1
+
+
+def test_export_refuses_a_non_csv_path(tmp_path, monkeypatch):
+    target = tmp_path / "prices.sqlite"
+    target.write_text("data")
+    monkeypatch.setenv("PORTFOLIO_DATABASE_URL", f"sqlite:///{tmp_path / 'db.sqlite'}")
+    monkeypatch.setattr(
+        price_backfill, "AlpacaDailyBarProvider", lambda settings: FakeProvider({})
+    )
+    monkeypatch.setattr(
+        price_backfill.AlpacaMarketDataSettings, "from_environment", lambda: None
+    )
+
+    with pytest.raises(SystemExit):
+        price_backfill.main(["--symbols", "SPY", "--export", str(target)])
+
+    assert target.read_text() == "data"
 
 
 def test_backfill_seeds_universe_and_reports_missing_symbols(tmp_path):
