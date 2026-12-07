@@ -184,12 +184,15 @@ class BotTokenStore:
                 )
             )
 
-    def calls(self, limit: int = 100) -> list[dict[str, object]]:
+    def calls(
+        self, limit: int = 100, before_id: int | None = None
+    ) -> list[dict[str, object]]:
+        query = select(BotTokenCallRecord)
+        if before_id is not None:
+            query = query.where(BotTokenCallRecord.id < before_id)
         with self._db.sessions() as session:
             records = session.scalars(
-                select(BotTokenCallRecord)
-                .order_by(BotTokenCallRecord.id.desc())
-                .limit(limit)
+                query.order_by(BotTokenCallRecord.id.desc()).limit(limit)
             )
             return [
                 {
@@ -294,8 +297,11 @@ def register_bot_token_routes(app: FastAPI, store: BotTokenStore) -> None:
     @app.get("/api/bot-token-calls")
     async def list_bot_token_calls(
         limit: int = Query(default=100, ge=1, le=500),
+        before_id: int | None = Query(default=None, ge=1),
     ) -> dict[str, object]:
-        return {"calls": store.calls(limit)}
+        calls = store.calls(limit, before_id)
+        next_before_id = calls[-1]["id"] if len(calls) == limit else None
+        return {"calls": calls, "next_before_id": next_before_id}
 
 
 def main(argv: list[str] | None = None) -> int:

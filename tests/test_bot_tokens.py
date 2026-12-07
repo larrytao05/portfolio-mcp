@@ -331,3 +331,23 @@ def test_database_refuses_a_second_active_token_for_one_bot(tmp_path) -> None:
                 created_at=database.now(),
             )
         )
+
+
+def test_audit_pages_back_to_the_oldest_call(tmp_path) -> None:
+    _, client = build(tmp_path)
+    _, token = issue(client, "macro-bot", "macro")
+    for _ in range(5):
+        client.get("/api/health", headers=bearer(token))
+
+    first = client.get("/api/bot-token-calls?limit=2").json()
+    second = client.get(
+        f"/api/bot-token-calls?limit=2&before_id={first['next_before_id']}"
+    ).json()
+    last = client.get(
+        f"/api/bot-token-calls?limit=2&before_id={second['next_before_id']}"
+    ).json()
+
+    assert [call["id"] for call in first["calls"]] == [5, 4]
+    assert [call["id"] for call in second["calls"]] == [3, 2]
+    assert [call["id"] for call in last["calls"]] == [1]
+    assert last["next_before_id"] is None

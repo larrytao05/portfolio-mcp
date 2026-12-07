@@ -59,7 +59,7 @@ only its SHA-256 hash is stored.
 | --- | --- |
 | `GET /bot-tokens`, `POST /bot-tokens` | List tokens, or issue one with `name` and `role` (`macro`, `research`, `post_trade_review`). A bot with an active token must be revoked first. |
 | `POST /bot-tokens/{token_id}/revoke` | Revoke a token; its next call returns 401. |
-| `GET /bot-token-calls` | Newest-first audit of every call made with a bot token, including denied, revoked and unknown tokens. |
+| `GET /bot-token-calls` | Newest-first audit of every call made with a bot token, including denied, revoked and unknown tokens. Page older entries with `limit` and `before_id` (`next_before_id` from the previous page). |
 
 `python -m portfolio_mcp.bot_tokens create --name NAME --role ROLE`, `list`
 and `revoke TOKEN_ID` do the same against `PORTFOLIO_DATABASE_URL`.
