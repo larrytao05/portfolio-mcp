@@ -85,9 +85,12 @@ class ProviderRegistry:
                 "No included connected accounts are available"
             )
         result: list[Account] = []
-        for provider_route in sorted({r.provider_route for r in routes}):
+        provider_routes = sorted({r.provider_route for r in routes})
+        for provider_route in provider_routes:
             provider = self._providers.get(provider_route)
             if provider is None:
+                if provider_route == "alpaca" and len(provider_routes) > 1:
+                    continue
                 raise ProviderUnavailableError("Account provider is not configured")
             matching_routes = [
                 r
