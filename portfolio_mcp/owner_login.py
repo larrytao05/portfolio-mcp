@@ -104,6 +104,9 @@ def _error(status_code: int, code: str, message: str) -> JSONResponse:
 
 
 def _cross_site(request: Request) -> bool:
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site is not None:
+        return fetch_site not in {"same-origin", "none"}
     origin = request.headers.get("origin")
     if origin is None:
         return False

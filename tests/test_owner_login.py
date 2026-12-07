@@ -185,3 +185,13 @@ def test_cross_site_writes_are_refused_even_with_a_session(tmp_path) -> None:
     assert refused.status_code == 403
     assert refused.json()["error"]["code"] == "cross_site_request"
     assert allowed.status_code != 403
+    browser_cross_site = client.post(
+        "/api/refresh",
+        headers={"Origin": "https://testserver", "Sec-Fetch-Site": "cross-site"},
+    )
+    proxied_same_origin = client.post(
+        "/api/refresh",
+        headers={"Origin": "http://localhost:5173", "Sec-Fetch-Site": "same-origin"},
+    )
+    assert browser_cross_site.status_code == 403
+    assert proxied_same_origin.status_code != 403
