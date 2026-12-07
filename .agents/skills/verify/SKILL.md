@@ -45,10 +45,13 @@ The launcher clears the local kill switch but never submits an order. Do not
 hand-enable any flags if setup fails, and do not use an existing dashboard or a
 hosted MCP instead.
 
-Follow the [paper verification steps](features/trading-safety.md#alpaca-paper-round-trip)
-after the launcher prints `Ready: Alpaca PAPER only`. Do not use the
-fixture-specific common path below as proof of the paper run. Run fixtures
-separately when needed.
+After the launcher prints `Ready: Alpaca PAPER only`, follow the
+[paper verification steps](features/trading-safety.md#alpaca-paper-round-trip)
+relevant to the change. For a market-data-only check, stop after verifying
+the account, quote, and chart; do not submit or cancel an order. Run the
+order round trip only when the change touches order or execution flow or the
+requester asks for it. Run fixtures separately when needed; the fixture
+common path below is not proof of Alpaca connectivity.
 
 For chart changes, use a separate run instead:
 

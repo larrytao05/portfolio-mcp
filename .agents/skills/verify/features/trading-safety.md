@@ -49,6 +49,9 @@ discard this database afterward; do not apply these changes to the user's app.
 
 ## Alpaca paper round-trip
 
+For market-data-only verification, do steps 1–2 and record the data coverage.
+Do steps 3–5 only for order or execution changes or at the requester's direction.
+
 1. Use the `--paper` launcher and run doctor. Open its dashboard. In
    **Connections**, verify the only account is Alpaca, connected, included, and
    trading-enabled. In **Trading safeguards**, verify the one-share/$500
