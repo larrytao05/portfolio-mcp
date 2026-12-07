@@ -98,6 +98,46 @@ def test_paper_launcher_pins_broker_and_passes_only_paper_keys(monkeypatch, tmp_
     assert not any(name.startswith("ALPACA_") for name in helper.environment(tmp_path))
 
 
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["start"],
+        ["start", "--history"],
+        ["doctor", "run"],
+        ["cleanup", "run"],
+        ["--help"],
+    ],
+)
+def test_other_launcher_commands_delete_paper_keys_without_reading(
+    arguments, monkeypatch
+):
+    for name in helper.PAPER_KEYS:
+        monkeypatch.setenv(name, "synthetic")
+    monkeypatch.setattr(sys, "argv", ["verify_dashboard.py", *arguments])
+    getitem = type(os.environ).__getitem__
+
+    def reject_paper_reads(environ, key):
+        assert key not in helper.PAPER_KEYS
+        return getitem(environ, key)
+
+    def assert_scrubbed(*args):
+        assert not set(helper.PAPER_KEYS) & set(os.environ)
+
+    with monkeypatch.context() as patches:
+        patches.setattr(type(os.environ), "__getitem__", reject_paper_reads)
+        patches.setattr(helper, "start", assert_scrubbed)
+        patches.setattr(helper, "load", assert_scrubbed)
+        patches.setattr(helper, "doctor", assert_scrubbed)
+        patches.setattr(helper, "cleanup", assert_scrubbed)
+        if arguments == ["--help"]:
+            with pytest.raises(SystemExit) as exit_info:
+                helper.main()
+            assert exit_info.value.code == 0
+            assert_scrubbed()
+        else:
+            helper.main()
+
+
 def test_paper_launcher_refuses_missing_paper_keys(monkeypatch, tmp_path):
     monkeypatch.delenv("ALPACA_PAPER_API_KEY", raising=False)
     monkeypatch.setenv("ALPACA_API_KEY", "live-key")

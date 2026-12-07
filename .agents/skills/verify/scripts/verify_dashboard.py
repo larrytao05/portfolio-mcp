@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from contextlib import suppress
 from pathlib import Path
 from urllib.parse import quote
 
@@ -368,7 +369,6 @@ def start(history, paper_credentials=None):
 
 
 def main():
-    paper_credentials = {name: os.environ.pop(name, "") for name in PAPER_KEYS}
     parser = argparse.ArgumentParser(
         description="Isolated fixture or Alpaca-paper dashboard verification."
     )
@@ -379,9 +379,17 @@ def main():
     mode.add_argument("--paper", action="store_true")
     for action in ("doctor", "cleanup"):
         commands.add_parser(action).add_argument("run_dir", type=Path)
-    args = parser.parse_args()
+    paper_credentials = None
+    try:
+        args = parser.parse_args()
+        if args.action == "start" and args.paper:
+            paper_credentials = {name: os.environ.get(name, "") for name in PAPER_KEYS}
+    finally:
+        for name in PAPER_KEYS:
+            with suppress(KeyError):
+                del os.environ[name]
     if args.action == "start":
-        start(args.history, paper_credentials if args.paper else None)
+        start(args.history, paper_credentials)
     elif args.action == "doctor":
         doctor(load(args.run_dir))
         print("Doctor passed: processes, port ownership, API, proxy and safeguards.")
