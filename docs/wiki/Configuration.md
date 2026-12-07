@@ -1,0 +1,32 @@
+# Configuration
+
+[Wiki home](Home.md)
+
+Keep credentials server-side. Do not copy values into source files, Vite
+client code, terminal transcripts, screenshots, or issues. For development,
+use the [fixture-only launcher](Getting-Started.md) rather than loading a
+brokerage environment.
+
+| Variable names | Purpose |
+| --- | --- |
+| `PORTFOLIO_PROVIDER` | Selects the MCP portfolio adapter. Fixture mode also restricts the dashboard provider registry to fixtures. Otherwise, the dashboard registers SnapTrade and Alpaca if their respective credentials are configured. |
+| `MARKET_DATA_PROVIDER` | Selects the quote/search adapter independently of portfolio reads. Intraday support depends on that adapter. |
+| `PORTFOLIO_DATABASE_URL` | SQLite location used by both entry points. Use a separate database for each unrelated test session. |
+| `SNAPTRADE_CLIENT_ID`, `SNAPTRADE_CONSUMER_KEY` | Server-side SnapTrade client credentials. |
+| `ALPACA_API_KEY`, `ALPACA_SECRET_KEY` | Server-side credentials used by the Alpaca adapters; this is not account-level authorization to trade. |
+| `SCHWAB_CLIENT_ID`, `SCHWAB_CLIENT_SECRET`, `SCHWAB_REFRESH_TOKEN`, `SCHWAB_CALLBACK_URL` | Schwab OAuth settings used for configured quotes, account mapping, and direct order reads. The callback is optional in application configuration. |
+| `SSL_CERT_FILE`, `SSL_CERT_DIR` | Optional certificate-trust sources used by Schwab HTTPS transport. |
+| `EXECUTION_PROVIDER`, `SCHWAB_EXECUTION_ENABLED` | Settings used in the API's Schwab readiness checks. They do not install a Schwab execution adapter or authorize a live order. |
+| `DASHBOARD_API_TARGET` | Vite's development proxy target for the dashboard's HTTP requests. |
+
+The MCP entry point constructs its selected adapters at startup. The HTTP
+entry point instead registers configured dashboard sources and substitutes an
+unavailable market-data provider when the chosen one cannot be configured.
+For providers already connected, account inclusion and trading permission are
+managed separately in the dashboard and stored locally.
+
+Sources: [bootstrap.py](../../portfolio_mcp/bootstrap.py),
+[config.py](../../portfolio_mcp/config.py),
+[api_main.py](../../api_main.py),
+[Schwab transport](../../portfolio_mcp/schwab_transport.py), and
+[Vite configuration](../../dashboard/vite.config.ts).

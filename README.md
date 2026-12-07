@@ -16,6 +16,8 @@ does not submit live orders.
 
 ## Guides
 
+- [Project wiki](docs/wiki/Home.md) is the starting point for local setup,
+  architecture, and the HTTP and MCP references.
 - [Frontend guide](dashboard/README.md) explains the React and TypeScript
   application, including data fetching, testing, and a beginner-friendly code
   tour.
