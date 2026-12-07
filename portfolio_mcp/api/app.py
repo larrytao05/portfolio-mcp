@@ -56,6 +56,7 @@ from portfolio_mcp.order_reconciliation import (
 )
 from portfolio_mcp.order_submission_store import recover_stranded_submissions
 from portfolio_mcp.overview import OverviewService
+from portfolio_mcp.owner_login import OwnerLogin, install_owner_login
 from portfolio_mcp.portfolio_store import (
     account_capability,
     account_detail,
@@ -262,6 +263,7 @@ def create_app(
     schwab_readiness_service: SchwabReadinessService | None = None,
     execution_settings: ExecutionSettings | None = None,
     schwab_settings: SchwabSettings | None = None,
+    owner_login: OwnerLogin | None = None,
 ) -> FastAPI:
 
     service_clock = clock or (lambda: datetime.now(UTC))
@@ -475,6 +477,7 @@ def create_app(
         allow_methods=["GET", "POST"],
         allow_headers=[],
     )
+    install_owner_login(app, owner_login)
 
     @app.post("/api/connections/snaptrade/portal")
     async def snaptrade_portal(

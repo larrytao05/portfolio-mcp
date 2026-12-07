@@ -11,7 +11,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sqlalchemy.engine import make_url
+from sqlalchemy import text
+from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.exc import SQLAlchemyError
 
 
 class SubmissionLockError(RuntimeError):
@@ -35,6 +37,12 @@ class SubmissionLocks:
         self._lock_directory = self._database_path.parent / (
             f".{self._database_path.name}.submission-locks"
         )
+
+    @classmethod
+    def for_engine(cls, engine: Engine) -> SubmissionLocks:
+        if engine.dialect.name == "postgresql":
+            return PostgresSubmissionLocks(engine)
+        return cls.from_database_url(engine.url.render_as_string(hide_password=False))
 
     @classmethod
     def from_database_url(cls, database_url: str) -> SubmissionLocks:
@@ -100,3 +108,62 @@ class SubmissionLocks:
                 os.close(descriptor)
             if keep_local_lock:
                 local.lock.release()
+
+
+class PostgresSubmissionLocks(SubmissionLocks):
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+        self._scope = engine.url.render_as_string(hide_password=True)
+
+    @contextmanager
+    def claim(self, draft_id: str) -> Iterator[bool]:
+        key = (self._scope, draft_id)
+        with _LOCAL_LOCKS_GUARD:
+            local = _LOCAL_LOCKS.get(key)
+            if local is None:
+                local = _LocalLock()
+                _LOCAL_LOCKS[key] = local
+
+        if not local.lock.acquire(blocking=False):
+            yield False
+            return
+
+        lock_id = int.from_bytes(
+            hashlib.sha256(f"submission:{draft_id}".encode()).digest()[:8],
+            "big",
+            signed=True,
+        )
+        try:
+            try:
+                connection = self._engine.connect().execution_options(
+                    isolation_level="AUTOCOMMIT"
+                )
+            except SQLAlchemyError as error:
+                raise SubmissionLockError(
+                    "Could not acquire submission lock"
+                ) from error
+            try:
+                try:
+                    claimed = connection.execute(
+                        text("SELECT pg_try_advisory_lock(:id)"), {"id": lock_id}
+                    ).scalar_one()
+                except SQLAlchemyError as error:
+                    raise SubmissionLockError(
+                        "Could not acquire submission lock"
+                    ) from error
+                if not claimed:
+                    yield False
+                    return
+                try:
+                    yield True
+                finally:
+                    try:
+                        connection.execute(
+                            text("SELECT pg_advisory_unlock(:id)"), {"id": lock_id}
+                        )
+                    except SQLAlchemyError:
+                        connection.invalidate()
+            finally:
+                connection.close()
+        finally:
+            local.lock.release()

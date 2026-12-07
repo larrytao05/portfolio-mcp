@@ -177,6 +177,7 @@ def test_failed_port_binding_leaves_evidence_and_no_scratch(tmp_path, monkeypatc
         datetime(2026, 3, 18, 4, 30, tzinfo=UTC),
     ],
 )
+@pytest.mark.sqlite_only
 def test_seed_history_has_real_persistence_gaps_and_partial_coverage(
     tmp_path, monkeypatch, instant
 ):

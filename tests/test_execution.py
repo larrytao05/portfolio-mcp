@@ -1118,6 +1118,7 @@ async def test_api_order_list_recovers_submission_after_app_startup(tmp_path) ->
 
 
 @pytest.mark.asyncio
+@pytest.mark.sqlite_only
 async def test_mcp_startup_does_not_recover_live_submission(tmp_path) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
     database_url = f"sqlite:///{tmp_path / 'portfolio.db'}"
@@ -1174,6 +1175,7 @@ async def test_mcp_startup_does_not_recover_live_submission(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.sqlite_only
 async def test_dead_submission_process_is_recovered_without_retry(tmp_path) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
     database_url = f"sqlite:///{tmp_path / 'portfolio.db'}"

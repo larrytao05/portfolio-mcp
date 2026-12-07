@@ -256,6 +256,7 @@ async def test_event_and_order_pages_are_tie_safe_and_filter_bound(tmp_path) -> 
 
 
 @pytest.mark.asyncio
+@pytest.mark.sqlite_only
 async def test_event_insert_failure_rolls_back_order_state_update(tmp_path) -> None:
     now = datetime(2026, 9, 25, 14, 0, tzinfo=UTC)
     database_path = tmp_path / "portfolio.db"
@@ -293,6 +294,7 @@ async def test_event_insert_failure_rolls_back_order_state_update(tmp_path) -> N
 
 
 @pytest.mark.asyncio
+@pytest.mark.sqlite_only
 async def test_event_rows_reject_updates_and_deletes(tmp_path) -> None:
     now = datetime(2026, 9, 25, 14, 0, tzinfo=UTC)
     database_path = tmp_path / "portfolio.db"
@@ -313,6 +315,7 @@ async def test_event_rows_reject_updates_and_deletes(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.sqlite_only
 async def test_event_reference_triggers_reject_unknown_drafts(tmp_path) -> None:
     now = datetime(2026, 9, 25, 14, 0, tzinfo=UTC)
     database_path = tmp_path / "portfolio.db"
@@ -390,6 +393,7 @@ async def test_stale_submission_result_cannot_overwrite_recovered_unknown(
 
 
 @pytest.mark.parametrize("base_revision", ["20260922_0009", "20260925_0010"])
+@pytest.mark.sqlite_only
 def test_pre_migration_order_remains_readable_without_synthetic_history(
     tmp_path, base_revision: str
 ) -> None:
@@ -474,6 +478,7 @@ def test_pre_migration_order_remains_readable_without_synthetic_history(
     assert list_order_events(database, order_id=order.id).items == ()
 
 
+@pytest.mark.sqlite_only
 def test_cancellation_audit_migration_preserves_events_and_append_only_triggers(
     tmp_path,
 ) -> None:

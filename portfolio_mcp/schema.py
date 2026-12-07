@@ -2,6 +2,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
@@ -381,7 +382,7 @@ class ReconciliationGateRecord(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     provider: Mapped[str] = mapped_column(String(64), nullable=False)
     account_id: Mapped[str] = mapped_column(String(128), nullable=False)
-    last_attempt_at_us: Mapped[int] = mapped_column(Integer, nullable=False)
+    last_attempt_at_us: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
 class ConnectionRecord(Base):

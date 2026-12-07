@@ -10,6 +10,13 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+def _exact_decimal_type() -> sa.types.TypeEngine[object]:
+    # Postgres would pad or round a NUMERIC; the model stores exact text.
+    if op.get_bind().dialect.name == "postgresql":
+        return sa.Text()
+    return sa.Numeric(18, 6)
+
+
 def upgrade() -> None:
     op.create_table(
         "cancellation_requests",
@@ -26,7 +33,7 @@ def upgrade() -> None:
         sa.Column("provider", sa.String(length=64), nullable=False),
         sa.Column("symbol", sa.String(length=32), nullable=False),
         sa.Column("broker_order_id", sa.String(length=128), nullable=True),
-        sa.Column("remaining_quantity", sa.Numeric(18, 6), nullable=False),
+        sa.Column("remaining_quantity", _exact_decimal_type(), nullable=False),
         sa.Column("action_fingerprint", sa.String(length=64), nullable=False),
         sa.Column("created_at", sa.String(length=32), nullable=False),
         sa.Column("expires_at", sa.String(length=32), nullable=False),

@@ -21,7 +21,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Integer(), primary_key=True),
         sa.Column("provider", sa.String(length=64), nullable=False),
         sa.Column("account_id", sa.String(length=128), nullable=False),
-        sa.Column("last_attempt_at_us", sa.Integer(), nullable=False),
+        sa.Column("last_attempt_at_us", sa.BigInteger(), nullable=False),
         sa.UniqueConstraint("provider", "account_id"),
     )
 

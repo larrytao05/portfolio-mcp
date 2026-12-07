@@ -1290,3 +1290,20 @@ input, select { border-radius: 5px; }
 .close-button:hover {
   color: #111;
 }
+
+.owner-gate {
+  max-width: 22rem;
+  margin: 18vh auto 0;
+  padding: 0 1.25rem;
+}
+.owner-gate form {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}
+.sign-out {
+  position: fixed;
+  top: 0.75rem;
+  right: 0.75rem;
+  z-index: 10;
+}

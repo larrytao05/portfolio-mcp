@@ -46,6 +46,7 @@ from portfolio_mcp.schema import (
     RefreshProviderOutcomeRecord,
     RefreshRunRecord,
 )
+from portfolio_mcp.schema_dialect import begin_read_snapshot
 
 
 def stored_account(db: Database, account_id: str) -> StoredAccount | None:
@@ -155,7 +156,7 @@ def current_capabilities(db: Database) -> list[AccountCapabilities]:
 
 def provider_health(db: Database) -> list[ProviderHealth]:
     with db.sessions() as session:
-        session.connection().exec_driver_sql("BEGIN")
+        begin_read_snapshot(session)
         accounts = list(
             session.scalars(select(AccountRecord).order_by(AccountRecord.provider))
         )
@@ -767,7 +768,10 @@ def _outcomes_for_refresh(
 def _save_transactions(
     session: Session, transactions: list[Transaction], imported_at: datetime
 ) -> None:
+    stored_accounts = set(session.scalars(select(AccountRecord.id)))
     for transaction in transactions:
+        if transaction.account_id not in stored_accounts:
+            continue
         record = session.scalar(
             select(ActivityRecord).where(
                 ActivityRecord.account_id == transaction.account_id,
@@ -794,7 +798,7 @@ def _save_transactions(
 
 def read_portfolio_view(db: Database, *, included_only: bool = False) -> PortfolioView:
     with db.sessions() as session:
-        session.connection().exec_driver_sql("BEGIN")
+        begin_read_snapshot(session)
         accounts = _list_accounts(session)
         positions = _all_positions(session)
         daily_values = _all_daily_values(session)
