@@ -24,6 +24,13 @@ from portfolio_mcp.snaptrade import SnapTradeProvider
 from portfolio_mcp.ticker import BrokerOrderHistory
 
 
+def _matches_environment(route: AccountRoute, provider: PortfolioProvider) -> bool:
+    return (
+        not isinstance(provider, AlpacaPortfolioProvider)
+        or route.environment == provider.trading_environment
+    )
+
+
 class ProviderRegistry:
     def __init__(
         self, repository: ConnectionStore, providers: dict[str, PortfolioProvider]
@@ -42,10 +49,7 @@ class ProviderRegistry:
         provider = self._providers.get(route.provider_route)
         if provider is None:
             raise ProviderUnavailableError("Account provider is not configured")
-        if (
-            isinstance(provider, AlpacaPortfolioProvider)
-            and route.environment != provider.trading_environment
-        ):
+        if not _matches_environment(route, provider):
             raise ProviderUnavailableError("Alpaca connection environment differs")
         return provider
 
@@ -85,7 +89,14 @@ class ProviderRegistry:
             provider = self._providers.get(provider_route)
             if provider is None:
                 raise ProviderUnavailableError("Account provider is not configured")
-            matching_routes = [r for r in routes if r.provider_route == provider_route]
+            matching_routes = [
+                r
+                for r in routes
+                if r.provider_route == provider_route
+                and _matches_environment(r, provider)
+            ]
+            if not matching_routes:
+                continue
             for route in matching_routes:
                 await self._verified_route(route.account_id)
             accounts = {a.id: a for a in await provider.list_accounts()}
@@ -94,6 +105,8 @@ class ProviderRegistry:
                 if account is None:
                     raise AccountNotFoundError("Mapped account is unavailable")
                 result.append(replace(account, id=route.account_id))
+        if not result:
+            raise ProviderUnavailableError("Alpaca connection environment differs")
         return result
 
     async def get_account_capabilities(
