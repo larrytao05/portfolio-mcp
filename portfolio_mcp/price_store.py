@@ -93,7 +93,7 @@ def backfill_daily_bars(
             anchor = anchors.get(symbol)
             first = anchor.bar_date if anchor else start
             bars = [bar for bar in fetched.get(symbol, ()) if bar.bar_date >= first]
-            if not bars:
+            if not any(bar.bar_date >= start for bar in bars):
                 missing.append(symbol)
                 continue
             if anchor and _restated(anchor, bars[0]):

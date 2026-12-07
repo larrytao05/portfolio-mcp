@@ -113,6 +113,21 @@ def test_date_limited_backfill_leaves_unrestated_history_alone(tmp_path):
     assert len(provider.calls) == 1
 
 
+def test_date_limited_backfill_reports_a_symbol_with_no_bars_in_range(tmp_path):
+    db = database(tmp_path)
+    bars = {"SPY": [bar("SPY", "2024-01-02")]}
+    backfill_daily_bars(
+        db, FakeProvider(bars), date(2024, 1, 1), date(2024, 1, 2), ["SPY"]
+    )
+
+    result = backfill_daily_bars(
+        db, FakeProvider(bars), date(2024, 1, 5), date(2024, 1, 5), ["SPY"]
+    )
+
+    assert result.missing_symbols == ("SPY",)
+    assert (result.inserted, result.updated, result.unchanged) == (0, 0, 0)
+
+
 def test_export_refuses_a_non_csv_path(tmp_path, monkeypatch):
     target = tmp_path / "prices.sqlite"
     target.write_text("data")
