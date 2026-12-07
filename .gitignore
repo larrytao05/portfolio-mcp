@@ -22,7 +22,8 @@ __pycache__/
 .audit/
 .worktrees/
 /scratch/
-/docs/
+/docs/*
+!/docs/wiki/
 /screenshots/
 /playwright-report/
 /test-results/
