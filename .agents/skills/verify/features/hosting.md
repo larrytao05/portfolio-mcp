@@ -34,12 +34,14 @@ Point Vite at it (`DASHBOARD_API_TARGET=http://127.0.0.1:8010`) and drive the
 browser:
 
 1. The page shows only **Owner password** and **Sign in**; no portfolio data
-   and no navigation. The network panel shows 401 for nothing but the session
-   probe returning `authenticated: false`.
+   and no navigation. The only API request is `GET /api/auth/session`, which
+   returns 200 with `authenticated: false`.
 2. A wrong password shows "Incorrect password" and stays on the form.
 3. The right password shows the dashboard and a **Sign out** button; reload
    keeps the session.
-4. **Sign out** returns to the form; the back button does not reveal data.
+4. Refresh the fixture portfolio and open **Positions** first, so there is
+   data to hide. **Sign out** returns to the form; the back button changes the
+   address but shows only the form.
 5. With `PORTFOLIO_SESSION_SECRET` unset, restart: the page shows that owner
    login is not configured and every `/api/*` call is 503.
 
