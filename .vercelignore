@@ -1,0 +1,9 @@
+.venv
+.audit
+.worktrees
+dashboard/node_modules
+dashboard/dist
+*.db
+*.sqlite
+tests
+docs

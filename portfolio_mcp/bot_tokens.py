@@ -236,7 +236,11 @@ def _rejection(status_code: int, code: str, message: str) -> JSONResponse:
 
 
 def install_bot_token_auth(
-    app: FastAPI, store: BotTokenStore, owner_token: str | None
+    app: FastAPI,
+    store: BotTokenStore,
+    owner_token: str | None,
+    owner_login_enforced: bool = False,
+    audit_unknown_tokens: bool = True,
 ) -> None:
     @app.middleware("http")
     async def authenticate(request: Request, call_next):
@@ -244,6 +248,9 @@ def install_bot_token_auth(
             return await call_next(request)
         scheme, _, credential = request.headers.get("authorization", "").partition(" ")
         if scheme.lower() != "bearer" or not credential.strip():
+            if owner_login_enforced:
+                # The owner-login middleware already required a session.
+                return await call_next(request)
             if owner_token and request.url.path != "/api/health":
                 return _rejection(401, "unauthenticated", "A bearer token is required")
             return await call_next(request)
@@ -258,7 +265,8 @@ def install_bot_token_auth(
         token = store.find(credential)
         if token is None or token.revoked_at is not None:
             outcome = "unknown_token" if token is None else "revoked_token"
-            store.record_call(token, method, path, route, outcome, 401)
+            if token is not None or audit_unknown_tokens:
+                store.record_call(token, method, path, route, outcome, 401)
             return _rejection(401, "invalid_token", "The token is invalid or revoked")
         if not bot_may_call(token.role, method, route, path_params):
             store.record_call(token, method, path, route, "denied", 403)

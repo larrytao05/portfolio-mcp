@@ -95,6 +95,24 @@ local SQLite database defaults to the ignored `portfolio.db`; set
 Activity section can filter saved transactions by account, provider, type,
 symbol, or date range; repeated refreshes do not duplicate activity.
 
+## Hosting on Vercel
+
+`vercel.json` builds the dashboard to static files and serves the FastAPI app
+from `api/index.py` under `/api/*`. A hosted deployment needs:
+
+- `PORTFOLIO_DATABASE_URL` (or Neon's `DATABASE_URL_UNPOOLED`): a direct
+  Postgres URL. Do not use a pooled (PgBouncer) URL; submission locks are
+  session advisory locks. Migrations run at startup. Without a database URL
+  the hosted app refuses to start rather than fall back to SQLite.
+- `PORTFOLIO_OWNER_PASSWORD` (12+ characters) and `PORTFOLIO_SESSION_SECRET`
+  (32+ random characters). On Vercel every route except the sign-in endpoints
+  requires the owner session cookie; if either value is missing or too short,
+  every request gets 503. Changing either value signs everyone out.
+- `PORTFOLIO_PROVIDER=alpaca`, `MARKET_DATA_PROVIDER=alpaca`, and the
+  `ALPACA_PAPER_*` keys. Hosted deployments hold paper keys only.
+
+Local runs with none of these set keep using SQLite with no login.
+
 ## SnapTrade configuration
 
 The SnapTrade adapter reads these local environment variables:

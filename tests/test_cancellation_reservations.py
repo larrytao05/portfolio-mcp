@@ -1,6 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
+import pytest
+
 from portfolio_mcp.connection_store import ConnectionStore
 from portfolio_mcp.database import Database
 from portfolio_mcp.order_submission_store import (
@@ -104,6 +106,7 @@ def test_cancellation_and_submission_cannot_both_reserve(tmp_path):
     assert sorted(results) == [False, True]
 
 
+@pytest.mark.sqlite_only
 def test_event_insert_failure_rolls_back_reservation_and_result(tmp_path):
     import pytest
     from sqlalchemy import text
@@ -222,6 +225,7 @@ def _disconnect_in_process(database_url, result_queue):
         result_queue.put("disconnected")
 
 
+@pytest.mark.sqlite_only
 def test_connection_dispatch_lock_is_shared_between_processes(tmp_path):
     import multiprocessing
     from threading import Event, Thread

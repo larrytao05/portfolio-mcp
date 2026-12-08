@@ -3,6 +3,11 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 
 from alembic import op
+from portfolio_mcp.migration_guards import (
+    create_postgresql_order_event_guards,
+    drop_order_event_guards,
+    is_postgresql,
+)
 
 revision: str = "20260925_0010"
 down_revision: str | None = "20260922_0009"
@@ -77,6 +82,9 @@ def upgrade() -> None:
         "order_events",
         ["account_id", "occurred_at", "event_id"],
     )
+    if is_postgresql():
+        create_postgresql_order_event_guards()
+        return
     op.execute(
         "CREATE TRIGGER order_events_no_update "
         "BEFORE UPDATE ON order_events BEGIN "
@@ -119,11 +127,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DROP TRIGGER IF EXISTS order_events_restrict_order_delete")
-    op.execute("DROP TRIGGER IF EXISTS order_events_restrict_draft_delete")
-    op.execute("DROP TRIGGER IF EXISTS order_events_validate_refs")
-    op.execute("DROP TRIGGER IF EXISTS order_events_no_delete")
-    op.execute("DROP TRIGGER IF EXISTS order_events_no_update")
+    drop_order_event_guards()
     op.drop_index(
         "ix_order_events_account_occurred_at_event_id", table_name="order_events"
     )

@@ -8,7 +8,6 @@ from sqlalchemy import (
     select,
     update,
 )
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
@@ -32,6 +31,7 @@ from portfolio_mcp.schema import (
     OrderRecord,
     ReconciliationGateRecord,
 )
+from portfolio_mcp.schema_dialect import upsert_insert
 from portfolio_mcp.stored_orders import (
     ConcurrentOrderUpdate,
     StoredOrder,
@@ -172,7 +172,7 @@ def _claim_order_reconciliation(
 ) -> "ReconciliationClaim | None":
     epoch_us = _epoch_microseconds(attempt_at)
     earliest_next_us = _epoch_microseconds(attempt_at - minimum_interval)
-    statement = sqlite_insert(ReconciliationGateRecord).values(
+    statement = upsert_insert(session, ReconciliationGateRecord).values(
         provider=record.provider,
         account_id=record.account_id,
         last_attempt_at_us=epoch_us,

@@ -489,6 +489,7 @@ async def test_legacy_schwab_mapping_requires_owner_reverification(
     assert result.ready is False
 
 
+@pytest.mark.sqlite_only
 def test_migration_0015_invalidates_existing_schwab_account_masks(
     tmp_path: Path,
 ) -> None:

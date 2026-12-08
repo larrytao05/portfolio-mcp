@@ -61,6 +61,7 @@ from portfolio_mcp.order_reconciliation import (
 )
 from portfolio_mcp.order_submission_store import recover_stranded_submissions
 from portfolio_mcp.overview import OverviewService
+from portfolio_mcp.owner_login import OwnerLogin, install_owner_login
 from portfolio_mcp.portfolio_store import (
     account_capability,
     account_detail,
@@ -267,6 +268,7 @@ def create_app(
     schwab_readiness_service: SchwabReadinessService | None = None,
     execution_settings: ExecutionSettings | None = None,
     schwab_settings: SchwabSettings | None = None,
+    owner_login: OwnerLogin | None = None,
     owner_token: str | None = None,
 ) -> FastAPI:
 
@@ -482,8 +484,15 @@ def create_app(
         allow_headers=[],
     )
     bot_tokens = BotTokenStore(database)
-    install_bot_token_auth(app, bot_tokens, owner_token)
+    install_bot_token_auth(
+        app,
+        bot_tokens,
+        owner_token,
+        owner_login_enforced=owner_login is not None,
+        audit_unknown_tokens=owner_login is None,
+    )
     register_bot_token_routes(app, bot_tokens)
+    install_owner_login(app, owner_login)
 
     @app.post("/api/connections/snaptrade/portal")
     async def snaptrade_portal(

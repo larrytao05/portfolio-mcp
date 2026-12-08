@@ -23,8 +23,9 @@ async def test_overview_keeps_one_read_snapshot_during_a_committed_refresh(tmp_p
     reader = Database(url, clock=lambda: now)
     writer = Database(url, clock=lambda: now + timedelta(minutes=1))
     engine = reader.engine
-    with engine.connect() as connection:
-        connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+    if engine.dialect.name == "sqlite":
+        with engine.connect() as connection:
+            connection.exec_driver_sql("PRAGMA journal_mode=WAL")
     await PortfolioRefreshService(
         FixturePortfolioProvider(), reader, lambda: now
     ).refresh()
@@ -127,8 +128,9 @@ async def test_provider_health_keeps_one_read_snapshot_during_committed_failure(
     url = f"sqlite:///{tmp_path / 'health-snapshot.db'}"
     reader = Database(url, lambda: now)
     writer = Database(url, lambda: later)
-    with reader.engine.connect() as connection:
-        connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+    if reader.engine.dialect.name == "sqlite":
+        with reader.engine.connect() as connection:
+            connection.exec_driver_sql("PRAGMA journal_mode=WAL")
     await PortfolioRefreshService(
         FixturePortfolioProvider(), reader, lambda: now
     ).refresh()

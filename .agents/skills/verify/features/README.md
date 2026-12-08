@@ -10,6 +10,7 @@ Run the common path in [verify](../SKILL.md), then every sub-feature relevant to
 | [Activity](activity.md) | Saved feed, filters, pagination, empty/failure states |
 | [Market data](market-data.md) | Search, intraday chart, quotes, positions, open/history orders, pagination and coverage |
 | [Trading safety](trading-safety.md) | Readiness, blocked safeguards, draft validation, fixture-only order review |
+| [Hosting](hosting.md) | Suite on Postgres, owner sign-in/sign-out, closed-by-default hosted API |
 | [Bot tokens](bot-tokens.md) | Per-role read scopes, rejected order/cancel/mandate/credential paths, revocation, call audit |
 | [Daily price store](price-store.md) | Universe, Alpaca daily-bar backfill and idempotency, frozen bar fixture (scripted, paper keys) |
 

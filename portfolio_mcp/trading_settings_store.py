@@ -6,13 +6,13 @@ from typing import cast
 from sqlalchemy import (
     update,
 )
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import CursorResult
 
 from portfolio_mcp.database import Database
 from portfolio_mcp.schema import (
     TradingSettingsRecord,
 )
+from portfolio_mcp.schema_dialect import upsert_insert
 
 
 @dataclass(frozen=True)
@@ -56,7 +56,7 @@ def replace_trading_settings(
             inserted = cast(
                 CursorResult[object],
                 session.execute(
-                    sqlite_insert(TradingSettingsRecord)
+                    upsert_insert(session, TradingSettingsRecord)
                     .values(id=1, **values)
                     .on_conflict_do_nothing(index_elements=("id",))
                 ),

@@ -1,6 +1,11 @@
 from collections.abc import Sequence
 
 from alembic import op
+from portfolio_mcp.migration_guards import (
+    create_postgresql_order_event_guards,
+    drop_order_event_guards,
+    is_postgresql,
+)
 
 revision: str = "20260930_0016"
 down_revision: str | None = "20260927_0015"
@@ -19,7 +24,7 @@ _EVENT_TYPES = (
 
 def upgrade() -> None:
     _drop_order_event_triggers()
-    with op.batch_alter_table("order_events", recreate="always") as batch_op:
+    with op.batch_alter_table("order_events", recreate=_recreate()) as batch_op:
         batch_op.drop_constraint("ck_order_events_type", type_="check")
         batch_op.create_check_constraint(
             "ck_order_events_type", f"event_type IN ({_EVENT_TYPES})"
@@ -31,7 +36,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     _drop_order_event_triggers()
 
-    with op.batch_alter_table("order_events", recreate="always") as batch_op:
+    with op.batch_alter_table("order_events", recreate=_recreate()) as batch_op:
         batch_op.drop_constraint("ck_order_events_type", type_="check")
         batch_op.create_check_constraint(
             "ck_order_events_type",
@@ -45,18 +50,18 @@ def downgrade() -> None:
     _create_order_event_triggers()
 
 
+def _recreate() -> str:
+    return "never" if is_postgresql() else "always"
+
+
 def _drop_order_event_triggers() -> None:
-    for trigger in (
-        "order_events_restrict_order_delete",
-        "order_events_restrict_draft_delete",
-        "order_events_validate_refs",
-        "order_events_no_delete",
-        "order_events_no_update",
-    ):
-        op.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+    drop_order_event_guards()
 
 
 def _create_order_event_triggers() -> None:
+    if is_postgresql():
+        create_postgresql_order_event_guards()
+        return
     op.execute(
         "CREATE TRIGGER order_events_no_update "
         "BEFORE UPDATE ON order_events BEGIN "

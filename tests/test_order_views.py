@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 
 from portfolio_mcp.api import create_app
@@ -256,6 +257,7 @@ def test_reconciliation_never_calls_submission_or_cancellation(tmp_path) -> None
     assert cancel_count_after == cancel_count_before
 
 
+@pytest.mark.sqlite_only
 def test_malformed_audit_details_returns_safe_500(tmp_path) -> None:
     import sqlite3
     import uuid

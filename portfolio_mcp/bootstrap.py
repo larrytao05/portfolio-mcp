@@ -74,7 +74,16 @@ def create_market_data_provider(
 
 def create_database_url(environment: Mapping[str, str] | None = None) -> str:
     source = os.environ if environment is None else environment
-    return source.get("PORTFOLIO_DATABASE_URL", "sqlite:///portfolio.db")
+    database_url = source.get("PORTFOLIO_DATABASE_URL") or source.get(
+        "DATABASE_URL_UNPOOLED"
+    )
+    if database_url:
+        return database_url
+    if source.get("VERCEL"):
+        raise ProviderConfigurationError(
+            "Hosted deployments require PORTFOLIO_DATABASE_URL (unpooled Postgres)"
+        )
+    return "sqlite:///portfolio.db"
 
 
 def create_dashboard_providers(

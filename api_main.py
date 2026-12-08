@@ -8,6 +8,7 @@ from portfolio_mcp.bootstrap import (
     create_database_url,
     create_market_data_provider,
 )
+from portfolio_mcp.owner_login import OwnerLogin
 from portfolio_mcp.provider import ProviderConfigurationError
 from portfolio_mcp.provider_registry import UnavailablePortfolioProvider
 
@@ -26,6 +27,7 @@ app = create_app(
     market_data_provider=market_data,
     configured_providers=providers,
     database_url=create_database_url(),
+    owner_login=OwnerLogin.from_environment(),
     owner_token=os.environ.get("PORTFOLIO_OWNER_TOKEN") or None,
 )
 
