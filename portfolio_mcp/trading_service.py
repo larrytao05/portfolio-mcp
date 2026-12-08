@@ -28,6 +28,7 @@ from portfolio_mcp.execution import (
     ExecutionResult,
     OrderState,
 )
+from portfolio_mcp.mandates import MandateError, MandateService
 from portfolio_mcp.mcp_authorization import McpAuthorizationService
 from portfolio_mcp.order_authorization_store import authorization_for_draft
 from portfolio_mcp.order_cancellation_store import (
@@ -70,6 +71,7 @@ from portfolio_mcp.stored_orders import (
 )
 from portfolio_mcp.submission_locks import SubmissionLockError
 from portfolio_mcp.trading_safety import (
+    RISK_MESSAGES,
     GuardDecision,
     TradeIntent,
     TradingGuard,
@@ -99,6 +101,14 @@ def _authorization_failure_code(value: str) -> OrderEventCode:
         return OrderEventCode(value)
     except ValueError:
         return OrderEventCode.VALIDATION_FAILED
+
+
+def _mandate_failure_code(value: str) -> OrderEventCode:
+    if value.startswith("mandate_"):
+        return OrderEventCode.MANDATE_REJECTED
+    if value in RISK_MESSAGES:
+        return OrderEventCode.RISK_LIMIT_REACHED
+    return _authorization_failure_code(value)
 
 
 class OrderDraftService:
@@ -238,8 +248,10 @@ class OrderSubmissionService:
         trading_guard: TradingGuard | None = None,
         mcp_auth_service: McpAuthorizationService | None = None,
         provider_for_account: Callable[[str], ExecutionProvider] | None = None,
+        mandate_service: MandateService | None = None,
     ) -> None:
         self._database = database
+        self._mandates = mandate_service or MandateService(database)
         self._execution_provider = execution_provider
         self._provider_for_account = provider_for_account or (
             lambda _account_id: execution_provider
@@ -341,6 +353,48 @@ class OrderSubmissionService:
             ) from error
 
         return await self._execute_submission(draft, OrderEventActor.MCP)
+
+    async def submit_by_mandate(
+        self, draft_id: str, mandate_id: str, run_id: str
+    ) -> StoredOrder:
+        """Submit a draft under a mandate's bounds instead of a one-time code."""
+        attempt_id = uuid4()
+        try:
+            with self._submission_claim(draft_id):
+                draft = order_draft(self._database, draft_id)
+                if draft is None:
+                    raise TradingValidationError(
+                        "draft_not_found", "Order draft not found"
+                    )
+                now = _utc_now(self._clock())
+                if now > draft.expires_at:
+                    raise TradingValidationError(
+                        "draft_expired", "Order draft has expired"
+                    )
+                if order_for_draft(self._database, draft_id) is not None:
+                    raise TradingValidationError(
+                        "draft_already_submitted",
+                        "An order has already been created for this draft",
+                    )
+                _require_guard(self._trading_guard, _trade_intent(draft))
+                try:
+                    self._mandates.authorize(draft, mandate_id, run_id, now)
+                except MandateError as error:
+                    raise TradingValidationError(error.code, str(error)) from error
+                return await self._execute_submission(draft, OrderEventActor.STRATEGY)
+        except TradingValidationError as error:
+            if error.code in {"submission_in_progress", "submission_lock_unavailable"}:
+                raise
+            record_authorization_failure(
+                self._database,
+                attempt_id=attempt_id,
+                draft_id=draft_id,
+                action="submit",
+                actor=OrderEventActor.STRATEGY,
+                code=_mandate_failure_code(error.code),
+                occurred_at=_utc_now(self._clock()),
+            )
+            raise
 
     @contextmanager
     def _submission_claim(self, draft_id: str) -> Iterator[None]:
@@ -821,8 +875,10 @@ class OrderCancellationService:
         clock: Callable[[], datetime] | None = None,
         mcp_auth_service: McpAuthorizationService | None = None,
         provider_for_account: Callable[[str], ExecutionProvider] | None = None,
+        mandate_service: MandateService | None = None,
     ) -> None:
         self._database = database
+        self._mandates = mandate_service or MandateService(database)
         self._execution_provider = execution_provider
         self._provider_for_account = provider_for_account
         self._clock = clock or (lambda: datetime.now(UTC))

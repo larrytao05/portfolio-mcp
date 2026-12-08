@@ -37,6 +37,9 @@ from portfolio_mcp.execution import (
     OrderState,
 )
 from portfolio_mcp.fixtures import FixtureMarketDataProvider, FixturePortfolioProvider
+from portfolio_mcp.mandate_api import register_mandate_routes
+from portfolio_mcp.mandate_runs import MandateRunner
+from portfolio_mcp.mandates import MandateService
 from portfolio_mcp.mcp_authorization import McpAuthorizationService
 from portfolio_mcp.order_history import (
     OrderAuditFilters,
@@ -493,6 +496,20 @@ def create_app(
     )
     register_bot_token_routes(app, bot_tokens)
     install_owner_login(app, owner_login)
+    mandate_service = MandateService(database)
+    register_mandate_routes(
+        app,
+        database,
+        mandate_service,
+        MandateRunner(
+            database,
+            mandate_service,
+            market_data,
+            draft_service,
+            submission_service,
+            service_clock,
+        ),
+    )
 
     @app.post("/api/connections/snaptrade/portal")
     async def snaptrade_portal(

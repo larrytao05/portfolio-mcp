@@ -6,8 +6,10 @@ from decimal import Decimal, InvalidOperation
 from portfolio_mcp.connection_store import ConnectionStore
 from portfolio_mcp.database import Database
 from portfolio_mcp.models import AccountCapabilities
+from portfolio_mcp.portfolio_risk import RISK_STATE_UNAVAILABLE, buy_violation
 from portfolio_mcp.portfolio_store import account_capability
 from portfolio_mcp.portfolio_store import list_positions as load_positions
+from portfolio_mcp.risk_state import account_snapshot, risk_limits
 from portfolio_mcp.trading_settings_store import (
     StoredTradingSettings,
     replace_trading_settings,
@@ -119,6 +121,14 @@ def _utc_now(clock: Callable[[], datetime]) -> datetime:
     return value.astimezone(UTC)
 
 
+RISK_MESSAGES = {
+    "daily_loss_limit_reached": "The daily loss limit has halted new buys.",
+    "drawdown_limit_reached": "The drawdown breaker has halted new buys.",
+    "position_cap_exceeded": "Order would exceed the position cap.",
+    "risk_state_unavailable": "Current account risk state is unavailable.",
+}
+
+
 @dataclass(frozen=True)
 class TradeIntent:
     account_id: str
@@ -183,7 +193,26 @@ class TradingGuard:
             )
         violations.extend(self._limit_violations(settings, intent, estimated_notional))
         violations.extend(self._holdings_violations(intent))
+        violations.extend(self._risk_violations(intent, estimated_notional))
         return GuardDecision(tuple(violations), estimated_notional)
+
+    def _risk_violations(
+        self, intent: TradeIntent, estimated_notional: Decimal | None
+    ) -> list[GuardViolation]:
+        limits = risk_limits(self._database)[0]
+        if intent.side != "buy" or not limits.configured:
+            return []
+        snapshot = account_snapshot(
+            self._database, intent.account_id, self._database.now()
+        )
+        code = (
+            RISK_STATE_UNAVAILABLE
+            if snapshot is None or estimated_notional is None
+            else buy_violation(snapshot, limits, intent.symbol, estimated_notional)
+        )
+        if code is None:
+            return []
+        return [GuardViolation(code, RISK_MESSAGES[code])]
 
     def _route_violations(self, intent: TradeIntent) -> list[GuardViolation]:
         route = self._connections.account_route(intent.account_id)
