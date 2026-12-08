@@ -79,6 +79,9 @@ class OwnerLogin:
             signature.encode(), self._signature(expires_at).encode()
         )
 
+    def request_has_session(self, request: Request) -> bool:
+        return self.session_is_valid(request.cookies.get(SESSION_COOKIE))
+
     def locked_out(self) -> bool:
         return self.clock() < self._locked_until
 
@@ -111,6 +114,13 @@ def _cross_site(request: Request) -> bool:
     if origin is None:
         return False
     return urlsplit(origin).netloc != request.headers.get("host")
+
+
+def _has_bearer(request: Request) -> bool:
+    # Bearer callers are judged by the bot-token middleware, which refuses
+    # every credential that is not the owner token or an active bot token.
+    scheme, _, credential = request.headers.get("authorization", "").partition(" ")
+    return scheme.lower() == "bearer" and bool(credential.strip())
 
 
 def install_owner_login(app: FastAPI, owner_login: OwnerLogin | None) -> None:
@@ -172,6 +182,6 @@ def install_owner_login(app: FastAPI, owner_login: OwnerLogin | None) -> None:
             return _error(403, "cross_site_request", "Cross-site request refused")
         if request.url.path in _OPEN_PATHS:
             return await call_next(request)
-        if not owner_login.session_is_valid(request.cookies.get(SESSION_COOKIE)):
-            return _error(401, "owner_login_required", "Sign in as the owner")
-        return await call_next(request)
+        if owner_login.request_has_session(request) or _has_bearer(request):
+            return await call_next(request)
+        return _error(401, "owner_login_required", "Sign in as the owner")

@@ -102,14 +102,14 @@ def test_every_route_refuses_callers_without_a_session(tmp_path) -> None:
         if path in open_paths:
             continue
         for method in getattr(route, "methods", None) or {"GET"}:
-            response = client.request(
-                method,
-                path,
-                headers={"Authorization": "Bearer not-a-session"},
-            )
-            assert response.status_code == 401, (method, path)
-            if method != "HEAD":
-                assert response.json()["error"]["code"] == "owner_login_required"
+            for headers, code in (
+                ({}, "owner_login_required"),
+                ({"Authorization": "Bearer not-a-session"}, "invalid_token"),
+            ):
+                response = client.request(method, path, headers=headers)
+                assert response.status_code == 401, (method, path)
+                if method != "HEAD":
+                    assert response.json()["error"]["code"] == code
             checked += 1
     assert checked > 30
     assert client.get("/api/auth/session").json() == {
@@ -195,3 +195,71 @@ def test_cross_site_writes_are_refused_even_with_a_session(tmp_path) -> None:
     )
     assert browser_cross_site.status_code == 403
     assert proxied_same_origin.status_code != 403
+
+
+def bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def bot_call_count(client: TestClient) -> int:
+    return len(client.get("/api/bot-token-calls").json()["calls"])
+
+
+def test_bot_tokens_pass_the_owner_login_within_their_scope(tmp_path) -> None:
+    client = make_client(tmp_path, owner())
+    sign_in(client)
+    created = client.post("/api/bot-tokens", json={"name": "macro", "role": "macro"})
+    assert created.status_code == 201
+    token = created.json()["token"]
+    token_id = created.json()["bot_token"]["id"]
+    bot = TestClient(client.app, base_url="https://testserver")
+
+    assert bot.get("/api/overview", headers=bearer(token)).status_code == 200
+    assert bot.get("/api/accounts", headers=bearer(token)).status_code == 403
+    assert bot.post("/api/refresh", headers=bearer(token)).status_code == 403
+    assert bot.get("/api/bot-tokens", headers=bearer(token)).status_code == 403
+    assert bot.get("/api/auth/session", headers=bearer(token)).status_code == 403
+    assert bot.cookies.get(SESSION_COOKIE) is None
+
+    assert client.post(f"/api/bot-tokens/{token_id}/revoke").status_code == 200
+    assert bot.get("/api/overview", headers=bearer(token)).status_code == 401
+
+
+def test_unknown_bearer_tokens_are_refused_and_not_stored(tmp_path) -> None:
+    client = make_client(tmp_path, owner())
+    stranger = TestClient(client.app, base_url="https://testserver")
+
+    for path in ("/api/health", "/api/overview", "/api/bot-tokens"):
+        assert stranger.get(path, headers=bearer("guess")).status_code == 401
+    assert stranger.post("/api/refresh", headers=bearer("guess")).status_code == 401
+    assert (
+        stranger.get("/api/overview", headers={"Authorization": "Bearer "}).status_code
+        == 401
+    )
+    assert (
+        stranger.get("/api/overview", headers={"Authorization": "Basic x"}).status_code
+        == 401
+    )
+
+    sign_in(client)
+    assert bot_call_count(client) == 0
+
+
+def test_owner_session_works_when_an_owner_token_is_also_configured(tmp_path) -> None:
+    app = create_app(
+        FixturePortfolioProvider(),
+        database_url=f"sqlite:///{tmp_path / 'portfolio.db'}",
+        owner_login=owner(),
+        owner_token="owner-test-token",
+    )
+    client = TestClient(app, base_url="https://testserver")
+
+    assert client.get("/api/overview").status_code == 401
+    assert client.get("/api/health").status_code == 401
+    assert (
+        client.get("/api/overview", headers=bearer("owner-test-token")).status_code
+        == 200
+    )
+    sign_in(client)
+    assert client.get("/api/overview").status_code == 200
+    assert client.post("/api/refresh").status_code == 200
