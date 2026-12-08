@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
 DAILY_LOSS_LIMIT_REACHED = "daily_loss_limit_reached"
@@ -46,11 +46,12 @@ def tightest(*limits: RiskLimits) -> RiskLimits:
 @dataclass(frozen=True)
 class PortfolioSnapshot:
     equity: Decimal
-    day_start_equity: Decimal
+    day_start_equity: Decimal | None
     peak_equity: Decimal
     holdings: Mapping[str, Decimal]
     prices: Mapping[str, Decimal]
     committed_buys: Mapping[str, Decimal]
+    pending_sells: Mapping[str, Decimal] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -87,15 +88,14 @@ def breaker(snapshot: PortfolioSnapshot, limits: RiskLimits) -> str | None:
     """The tripped breaker, or None. Unknown or malformed equity trips it."""
     if limits.max_daily_loss_pct is None and limits.max_drawdown_pct is None:
         return None
-    if not (
-        _positive(snapshot.equity)
-        and _positive(snapshot.day_start_equity)
-        and _positive(snapshot.peak_equity)
-    ):
+    if not _positive(snapshot.equity) or not _positive(snapshot.peak_equity):
         return RISK_STATE_UNAVAILABLE
     if limits.max_daily_loss_pct is not None:
-        loss = snapshot.day_start_equity - snapshot.equity
-        if loss * _HUNDRED >= limits.max_daily_loss_pct * snapshot.day_start_equity:
+        day_start = snapshot.day_start_equity
+        if day_start is None or not _positive(day_start):
+            return RISK_STATE_UNAVAILABLE
+        loss = day_start - snapshot.equity
+        if loss * _HUNDRED >= limits.max_daily_loss_pct * day_start:
             return DAILY_LOSS_LIMIT_REACHED
     if limits.max_drawdown_pct is not None:
         drawdown = snapshot.peak_equity - snapshot.equity
@@ -180,7 +180,11 @@ def plan_orders(
         if limits.max_position_weight is not None:
             weight = min(weight, limits.max_position_weight)
         target_value = weight * snapshot.equity
-        held = max(snapshot.holdings.get(symbol, _ZERO), _ZERO)
+        pending = snapshot.pending_sells.get(symbol, _ZERO)
+        if not pending.is_finite() or pending < 0:
+            skipped.append((symbol, "price_unavailable"))
+            continue
+        held = max(snapshot.holdings.get(symbol, _ZERO) - pending, _ZERO)
         if exposure < target_value:
             quantity = ((target_value - exposure) / price).to_integral_value(
                 ROUND_FLOOR

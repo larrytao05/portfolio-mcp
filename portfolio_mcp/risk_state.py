@@ -1,9 +1,9 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.engine import CursorResult
 
 from portfolio_mcp.database import Database
@@ -27,6 +27,7 @@ _OPEN_STATES = (
     OrderState.CANCEL_PENDING,
     OrderState.UNKNOWN,
 )
+_MAX_BALANCE_AGE = timedelta(days=1)
 _DEAD_STATES = (OrderState.REJECTED, OrderState.CANCELED, OrderState.EXPIRED)
 
 
@@ -140,13 +141,17 @@ def risk_limits_dict(db: Database) -> dict[str, object]:
 
 
 def account_snapshot(
-    db: Database, account_id: str, now: datetime
+    db: Database, account_id: str, now: datetime, exclude_draft_id: str | None = None
 ) -> PortfolioSnapshot | None:
-    """Saved equity, holdings and unsettled buys; None when unknown or stale."""
+    """Saved equity, holdings and orders not yet in them; None when unknown or stale."""
     today = now.astimezone(MARKET_TIME_ZONE).date()
     with db.sessions() as session:
         account = session.get(AccountRecord, account_id)
-        if account is None or account.is_stale:
+        if (
+            account is None
+            or account.is_stale
+            or account.refreshed_at < now - _MAX_BALANCE_AGE
+        ):
             return None
         positions = list(
             session.scalars(
@@ -179,27 +184,42 @@ def account_snapshot(
             )
         )
         earlier = [value.value for value in values if value.snapshot_date < today]
-        day_start = earlier[-1] if earlier else equity
+        day_start = earlier[-1] if earlier else None
         peak = max([equity, *(value.value for value in values)])
         committed: dict[str, Decimal] = {}
-        unsettled = session.execute(
+        pending_sells: dict[str, Decimal] = {}
+        recent = session.execute(
             select(OrderRecord, OrderDraftRecord.estimated_notional)
             .join(OrderDraftRecord, OrderDraftRecord.id == OrderRecord.draft_id)
             .where(
                 OrderRecord.account_id == account_id,
-                OrderRecord.side == "buy",
-                OrderRecord.state.not_in(_DEAD_STATES),
+                or_(
+                    OrderRecord.state.in_(_OPEN_STATES),
+                    OrderRecord.updated_at >= account.refreshed_at,
+                ),
             )
         )
-        for order, estimated_notional in unsettled:
-            if (
-                order.state not in _OPEN_STATES
-                and order.updated_at < account.refreshed_at
-            ):
+        for order, estimated_notional in recent:
+            if order.draft_id == exclude_draft_id:
                 continue
-            if estimated_notional is None:
+            quantity = order.quantity
+            if order.state in _DEAD_STATES:
+                quantity = order.filled_quantity or Decimal("0")
+            if not quantity.is_finite() or quantity < 0:
+                return None
+            if quantity == 0:
+                continue
+            if order.side == "sell":
+                pending_sells[order.symbol] = (
+                    pending_sells.get(order.symbol, Decimal("0")) + quantity
+                )
+                continue
+            if estimated_notional is None or order.quantity <= 0:
                 return None
             committed[order.symbol] = (
-                committed.get(order.symbol, Decimal("0")) + estimated_notional
+                committed.get(order.symbol, Decimal("0"))
+                + estimated_notional * quantity / order.quantity
             )
-    return PortfolioSnapshot(equity, day_start, peak, holdings, prices, committed)
+    return PortfolioSnapshot(
+        equity, day_start, peak, holdings, prices, committed, pending_sells
+    )

@@ -28,7 +28,11 @@ from portfolio_mcp.risk_state import (
     parse_bound,
     risk_limits,
 )
-from portfolio_mcp.schema import MandateOrderRecord, StrategyMandateRecord
+from portfolio_mcp.schema import (
+    MandateOrderRecord,
+    OrderRecord,
+    StrategyMandateRecord,
+)
 from portfolio_mcp.stored_orders import OrderDraft
 
 MANDATE_ENVIRONMENTS = frozenset({"paper", "fixture"})
@@ -273,19 +277,18 @@ class MandateService:
         if notional is None or not notional.is_finite() or notional <= 0:
             raise MandateError("quote_unavailable", "The order has no price estimate")
         route = self._connections.account_route(draft.account_id)
-        snapshot = account_snapshot(self._database, draft.account_id, now)
         authorization_id = str(uuid4())
         with self._database.sessions.begin() as session:
             locked = cast(
                 CursorResult[object],
                 session.execute(
                     update(StrategyMandateRecord)
-                    .where(StrategyMandateRecord.id == mandate_id)
+                    .where(StrategyMandateRecord.account_id == draft.account_id)
                     .values(version=StrategyMandateRecord.version)
                 ),
             )
             record = session.get(StrategyMandateRecord, mandate_id)
-            if locked.rowcount != 1 or record is None:
+            if locked.rowcount < 1 or record is None:
                 raise MandateError("mandate_not_found", "Mandate not found")
             mandate = _mandate(record)
             if not mandate.enabled:
@@ -313,12 +316,18 @@ class MandateService:
                     "The mandate only trades in regular market hours",
                 )
             limits = self.effective_limits(mandate)
+            snapshot = account_snapshot(self._database, draft.account_id, now)
             if snapshot is None:
                 raise MandateError(
                     "risk_state_unavailable", "Current account risk state is unknown"
                 )
             violation = (
-                buy_violation(snapshot, limits, draft.symbol, notional)
+                buy_violation(
+                    snapshot,
+                    limits,
+                    draft.symbol,
+                    notional + self._reserved_buys(session, draft),
+                )
                 if draft.side == "buy"
                 else breaker(snapshot, limits)
             )
@@ -366,6 +375,24 @@ class MandateService:
                 },
                 deduplication_key=f"authorization:{authorization_id}:consumed",
             )
+
+    def _reserved_buys(self, session, draft: OrderDraft) -> Decimal:
+        """Mandate buys on this account and symbol that have no order yet."""
+        rows = session.scalars(
+            select(MandateOrderRecord.notional_usd)
+            .join(
+                StrategyMandateRecord,
+                StrategyMandateRecord.id == MandateOrderRecord.mandate_id,
+            )
+            .where(
+                StrategyMandateRecord.account_id == draft.account_id,
+                MandateOrderRecord.symbol == draft.symbol,
+                MandateOrderRecord.side == "buy",
+                MandateOrderRecord.draft_id != draft.id,
+                MandateOrderRecord.draft_id.not_in(select(OrderRecord.draft_id)),
+            )
+        ).all()
+        return sum(rows, start=Decimal("0"))
 
     def _usage(self, session, mandate_id: str, now: datetime) -> tuple[int, Decimal]:
         rows = session.scalars(

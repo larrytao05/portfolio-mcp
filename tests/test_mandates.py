@@ -1,6 +1,6 @@
 import asyncio
 import tempfile
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from portfolio_mcp import bot_tokens
 from portfolio_mcp.api.app import create_app
@@ -22,11 +22,13 @@ from portfolio_mcp.order_history import (
     OrderEventType,
 )
 from portfolio_mcp.order_query_store import list_order_events
+from portfolio_mcp.portfolio_risk import RiskLimits, breaker
 from portfolio_mcp.risk_state import account_snapshot, replace_risk_limits
 from portfolio_mcp.schema import (
     DailyAccountValueRecord,
     MandateOrderRecord,
     McpAuthorizationRecord,
+    OrderRecord,
 )
 from portfolio_mcp.trading_service import TradingValidationError
 from portfolio_mcp.trading_settings_store import (
@@ -63,6 +65,7 @@ def build(tmp_path: Path, now: datetime = NOW, owner_token: str | None = None):
         mcp_auth_service=ctx.authorization,
         owner_token=owner_token,
     )
+    seed_value(ctx, date(2026, 9, 9), equity(ctx))
     return ctx, TestClient(app)
 
 
@@ -108,17 +111,21 @@ def refused(ctx: McpTradingContext, draft_id: str, mandate_id: str) -> str:
     return error.value.code
 
 
-def set_prior_close(ctx: McpTradingContext, value: Decimal) -> None:
+def seed_value(ctx: McpTradingContext, day: date, value: Decimal) -> None:
     with ctx.database.sessions.begin() as session:
         session.add(
             DailyAccountValueRecord(
                 account_id=ACCOUNT,
-                snapshot_date=date(2026, 9, 10),
+                snapshot_date=day,
                 value=value,
                 currency="USD",
                 recorded_at=NOW,
             )
         )
+
+
+def set_prior_close(ctx: McpTradingContext, value: Decimal) -> None:
+    seed_value(ctx, date(2026, 9, 10), value)
 
 
 def submits(ctx: McpTradingContext) -> list[tuple[str, str]]:
@@ -444,6 +451,85 @@ def test_hard_limits_override_every_submission_path(tmp_path) -> None:
     assert not submits(ctx)
 
 
+def test_buy_that_fits_the_hard_cap_is_not_counted_twice(tmp_path) -> None:
+    ctx, client = build(tmp_path)
+    total = equity(ctx)
+    held = Decimal("9") * Decimal("333.33")
+    cap = ((held + Decimal("333.36") * Decimal("1.5")) / total).quantize(
+        Decimal("0.0001")
+    )
+    replace_risk_limits(
+        ctx.database,
+        max_position_weight=str(cap),
+        max_daily_loss_pct=None,
+        max_drawdown_pct=None,
+        version=0,
+    )
+    mandate = create(client, max_position_weight="1")
+
+    assert submit(ctx, draft(ctx, "1").id, mandate["id"]).state == OrderState.ACCEPTED
+    with pytest.raises(TradingValidationError) as error:
+        draft(ctx, "1")
+    assert error.value.code == "position_cap_exceeded"
+
+
+def test_missing_or_old_balances_fail_closed(tmp_path) -> None:
+    ctx = asyncio.run(setup_mcp_services(tmp_path, NOW))
+    fresh = account_snapshot(ctx.database, ACCOUNT, NOW)
+    assert fresh is not None and fresh.day_start_equity is None
+    limits = RiskLimits(max_daily_loss_pct=Decimal("3"))
+    assert breaker(fresh, limits) == "risk_state_unavailable"
+    assert breaker(fresh, RiskLimits(max_drawdown_pct=Decimal("3"))) is None
+    assert account_snapshot(ctx.database, ACCOUNT, NOW + timedelta(days=2)) is None
+
+
+def test_orders_not_yet_in_holdings_are_counted(tmp_path) -> None:
+    ctx, client = build(tmp_path)
+    mandate = create(client)
+    first = run(client, mandate["id"], {"VTI": "0.70", "NVDA": "0"})
+    assert [(o["symbol"], o["side"]) for o in first["orders"]] == [
+        ("NVDA", "sell"),
+        ("VTI", "buy"),
+    ]
+    assert (
+        run(client, mandate["id"], {"VTI": "0.70", "NVDA": "0"}, "run-2")["orders"]
+        == []
+    )
+
+    snapshot = account_snapshot(ctx.database, ACCOUNT, NOW)
+    assert snapshot is not None
+    assert snapshot.pending_sells == {"NVDA": Decimal("2")}
+    order_id = first["orders"][1]["order_id"]
+    bought = snapshot.committed_buys["VTI"]
+    with ctx.database.sessions.begin() as session:
+        session.execute(
+            update(OrderRecord)
+            .where(OrderRecord.id == order_id)
+            .values(state=OrderState.CANCELED, filled_quantity=Decimal("1"))
+        )
+    partial = account_snapshot(ctx.database, ACCOUNT, NOW)
+    assert partial is not None
+    quantity = Decimal(first["orders"][1]["quantity"])
+    assert partial.committed_buys["VTI"] == bought / quantity
+
+    with ctx.database.sessions.begin() as session:
+        session.add(
+            MandateOrderRecord(
+                id="pending",
+                draft_id=draft(ctx, "1", "NVDA").id,
+                mandate_id=mandate["id"],
+                mandate_version=1,
+                run_id="other",
+                symbol="VTI",
+                side="buy",
+                notional_usd=equity(ctx),
+                trading_date=NOW.date(),
+                created_at=NOW,
+            )
+        )
+    assert refused(ctx, draft(ctx, "1").id, mandate["id"]) == "position_cap_exceeded"
+
+
 def test_kill_switch_overrides_the_mandate(tmp_path) -> None:
     ctx, client = build(tmp_path)
     mandate = create(client)
@@ -503,6 +589,7 @@ def test_random_runs_never_leave_the_mandate_or_the_caps(
 ) -> None:
     with tempfile.TemporaryDirectory() as directory:
         ctx = asyncio.run(setup_mcp_services(Path(directory), NOW))
+        seed_value(ctx, date(2026, 9, 9), equity(ctx))
         service = MandateService(ctx.database)
         if hard_cap is not None:
             replace_risk_limits(

@@ -469,7 +469,11 @@ class OrderSubmissionService:
             self._require_fresh_market_quote(draft, final_now)
             checked = await self._validator(draft, final_now)
             _require_guard(
-                self._trading_guard, checked.intent if checked else _trade_intent(draft)
+                self._trading_guard,
+                replace(
+                    checked.intent if checked else _trade_intent(draft),
+                    draft_id=draft.id,
+                ),
             )
             command = replace(
                 command,

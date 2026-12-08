@@ -141,6 +141,7 @@ class TradeIntent:
     bid_price: Decimal | None
     ask_price: Decimal | None
     last_price: Decimal | None
+    draft_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -203,7 +204,10 @@ class TradingGuard:
         if intent.side != "buy" or not limits.configured:
             return []
         snapshot = account_snapshot(
-            self._database, intent.account_id, self._database.now()
+            self._database,
+            intent.account_id,
+            self._database.now(),
+            exclude_draft_id=intent.draft_id,
         )
         code = (
             RISK_STATE_UNAVAILABLE
