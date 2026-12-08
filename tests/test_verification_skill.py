@@ -27,6 +27,8 @@ def load_helper(name):
 helper = load_helper("verify_dashboard")
 seeder = load_helper("seed_history")
 bot_token_check = load_helper("check_bot_tokens")
+sys.path.insert(0, str(SCRIPTS))
+memo_check = load_helper("check_memos")
 
 
 def state_for(tmp_path, monkeypatch):
@@ -313,3 +315,27 @@ def test_bot_token_check_passes_against_the_real_api(tmp_path, monkeypatch):
     monkeypatch.setitem(bot_token_check.READS, "/api/accounts", {"macro", "research"})
     with pytest.raises(RuntimeError, match="macro GET /api/accounts"):
         bot_token_check.check("", "-again")
+
+
+def test_memo_check_passes_against_the_real_api(tmp_path, monkeypatch):
+    client = TestClient(
+        create_app(
+            FixturePortfolioProvider(),
+            database_url=f"sqlite:///{tmp_path / 'portfolio.db'}",
+        )
+    )
+
+    def call(api, method, path, token=None, payload=None):
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        response = client.request(method, path, json=payload, headers=headers)
+        return response.status_code, response.json()
+
+    monkeypatch.setattr(memo_check.check_bot_tokens, "call", call)
+
+    assert memo_check.check("") == 35
+    assert len(client.get("/api/memos").json()["memos"]) == 4
+    monkeypatch.setitem(
+        memo_check.REJECTED, "macro", [memo_check.VALID["macro"], *[{}] * 5]
+    )
+    with pytest.raises(RuntimeError, match="macro rejected memo 0"):
+        memo_check.check("", "-again")

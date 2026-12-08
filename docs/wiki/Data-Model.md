@@ -15,6 +15,7 @@ preserve precision and timezone-aware timestamps normalized to UTC.
 | `trading_settings`, `order_drafts`, `orders`, `order_events` | Owner safeguards, reviewed order inputs, tracked orders, and their audit events. |
 | `mcp_authorizations`, `order_authorizations`, `cancellation_requests`, `order_reconciliation_gates` | Authorization, pending cancellation requests, and reconciliation state. |
 | `cancellation_attempts`, `imported_cancellation_events` | Cancellation state and event history for imported broker orders. |
+| `research_theses` | Schema-checked analyst memos: one row per macro regime call, per-symbol research thesis (score from -1 to 1, earnings flag) or daily post-trade review, with the writing bot token. Check constraints enforce the regime values, score range and per-role shape. |
 | `daily_bars`, `universe_symbols` | Daily price history for the fixed trading-desk universe: raw OHLCV plus adjusted close per symbol and session, and each symbol's asset class and average dollar volume. |
 
 [Portfolio refresh](../../portfolio_mcp/refresh.py) and the

@@ -471,6 +471,48 @@ class BotTokenCallRecord(Base):
     occurred_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
 
 
+class ResearchThesisRecord(Base):
+    __tablename__ = "research_theses"
+    __table_args__ = (
+        CheckConstraint(
+            "(memo_role = 'macro' AND regime IS NOT NULL"
+            " AND regime IN ('risk_on', 'neutral', 'defensive')"
+            " AND symbol IS NULL AND score IS NULL AND earnings_flag IS NULL)"
+            " OR (memo_role = 'research' AND regime IS NULL AND symbol IS NOT NULL"
+            " AND score IS NOT NULL AND earnings_flag IS NOT NULL)"
+            " OR (memo_role = 'post_trade_review' AND regime IS NULL"
+            " AND symbol IS NULL AND score IS NULL AND earnings_flag IS NULL)",
+            name="ck_research_theses_shape",
+        ),
+        CheckConstraint(
+            "score IS NULL OR CAST(score AS REAL) BETWEEN -1 AND 1",
+            name="ck_research_theses_score",
+        ),
+        CheckConstraint(
+            "confidence IS NULL OR CAST(confidence AS REAL) BETWEEN 0 AND 1",
+            name="ck_research_theses_confidence",
+        ),
+        Index("ix_research_theses_role", "memo_role", "id"),
+        Index("ix_research_theses_symbol", "symbol", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    memo_role: Mapped[str] = mapped_column(String(32), nullable=False)
+    token_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    token_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    as_of: Mapped[date] = mapped_column(Date, nullable=False)
+    symbol: Mapped[str | None] = mapped_column(String(16))
+    regime: Mapped[str | None] = mapped_column(String(16))
+    score: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    earnings_flag: Mapped[bool | None] = mapped_column(Boolean)
+    confidence: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    catalysts_json: Mapped[str | None] = mapped_column(Text)
+    invalidation_rule: Mapped[str | None] = mapped_column(Text)
+    sources_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+
+
 class DailyBarRecord(Base):
     __tablename__ = "daily_bars"
 

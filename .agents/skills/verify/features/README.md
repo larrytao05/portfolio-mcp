@@ -12,6 +12,7 @@ Run the common path in [verify](../SKILL.md), then every sub-feature relevant to
 | [Trading safety](trading-safety.md) | Readiness, blocked safeguards, draft validation, fixture-only order review |
 | [Hosting](hosting.md) | Suite on Postgres, owner sign-in/sign-out, closed-by-default hosted API |
 | [Bot tokens](bot-tokens.md) | Per-role read scopes, rejected order/cancel/mandate/credential paths, revocation, call audit |
+| [Analyst memos](memos.md) | Own-role writes only, malformed/injected memos rejected and not stored, owner reads of stored values (scripted) |
 | [Daily price store](price-store.md) | Universe, Alpaca daily-bar backfill and idempotency, frozen bar fixture (scripted, paper keys) |
 
 A journey without its required fixture/precondition is `BLOCKED`, not passed. The default fixture has nine positions and six activities; it cannot prove a second activity page without extra fixture setup. A single refreshed day cannot prove a multi-day chart. The `--history` run supplies chart gaps and partial coverage; component/API tests cover additional failure states and must be labeled as that evidence.

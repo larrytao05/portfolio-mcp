@@ -10,6 +10,7 @@ from portfolio_mcp.bot_tokens import ROLES, BotTokenError, BotTokenStore
 from portfolio_mcp.database import Database
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.schema import BotTokenCallRecord, BotTokenRecord
+from tests.test_memos import VALID_MEMOS
 
 OWNER_TOKEN = "owner-test-token"
 FORBIDDEN = {"code": "bot_token_forbidden"}
@@ -61,10 +62,6 @@ def build(tmp_path, owner_token=None):
         owner_token=owner_token,
     )
 
-    @app.post("/api/memos/{memo_role}")
-    async def write_memo(memo_role: str) -> dict[str, str]:
-        return {"memo_role": memo_role}
-
     @app.post("/api/mandates")
     async def create_mandate() -> dict[str, str]:
         return {"mandate": "created"}
@@ -104,6 +101,7 @@ def concrete(path):
         "connection_id",
         "provider_route",
         "token_id",
+        "memo_id",
     ):
         path = path.replace(f"{{{name}}}", "example")
     assert "{" not in path, path
@@ -185,8 +183,15 @@ def test_memo_write_is_limited_to_the_tokens_own_role(tmp_path) -> None:
     for role in ROLES:
         token = issue(client, f"{role}-bot", role)[1]
         for memo_role in ROLES:
-            response = client.post(f"/api/memos/{memo_role}", headers=bearer(token))
-            assert response.status_code == (200 if memo_role == role else 403)
+            response = client.post(
+                f"/api/memos/{memo_role}",
+                json=VALID_MEMOS[memo_role],
+                headers=bearer(token),
+            )
+            assert response.status_code == (201 if memo_role == role else 403)
+    stored = client.get("/api/memos").json()["memos"]
+    assert {memo["memo_role"] for memo in stored} == set(ROLES)
+    assert all(memo["token_name"] == f"{memo['memo_role']}-bot" for memo in stored)
 
 
 def test_allowed_reads_return_the_same_data_as_the_owner(tmp_path) -> None:
