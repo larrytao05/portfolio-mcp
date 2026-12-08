@@ -562,6 +562,23 @@ def test_open_broker_buy_placed_outside_the_app_counts_toward_the_cap(tmp_path) 
     assert refused(ctx, draft(ctx, "1").id, mandate["id"]) == "position_cap_exceeded"
 
     ctx.execution._snapshots_by_broker_id["outside"] = replace(
+        ctx.execution._snapshots_by_broker_id["outside"],
+        order_type="market",
+        limit_price=None,
+    )
+    low = asyncio.run(
+        ctx.drafts.create(
+            account_id=ACCOUNT,
+            instrument_id="us-etf:VTI",
+            side="buy",
+            order_type="limit",
+            quantity="1",
+            limit_price="270.00",
+        )
+    )
+    assert refused(ctx, low.id, mandate["id"]) == "position_cap_exceeded"
+
+    ctx.execution._snapshots_by_broker_id["outside"] = replace(
         ctx.execution._snapshots_by_broker_id["outside"], quantity=None
     )
     assert refused(ctx, draft(ctx, "1").id, mandate["id"]) == "risk_state_unavailable"

@@ -440,13 +440,13 @@ class OrderSubmissionService:
         unavailable = TradingValidationError(
             RISK_STATE_UNAVAILABLE, RISK_MESSAGES[RISK_STATE_UNAVAILABLE]
         )
-        price = (
-            draft.estimated_notional / draft.quantity
-            if draft.estimated_notional is not None and draft.quantity > 0
-            else None
-        )
-        if self._open_orders is None or price is None:
+        if self._open_orders is None or draft.estimated_notional is None:
             raise unavailable
+        price = max(
+            draft.estimated_notional / draft.quantity,
+            draft.quote_ask_price or zero,
+            draft.quote_last_price or zero,
+        )
         try:
             orders = await self._open_orders.open_orders(draft.account_id, draft.symbol)
         except Exception as error:
