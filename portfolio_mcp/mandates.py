@@ -30,6 +30,7 @@ from portfolio_mcp.risk_state import (
 )
 from portfolio_mcp.schema import (
     MandateOrderRecord,
+    OrderDraftRecord,
     OrderRecord,
     StrategyMandateRecord,
 )
@@ -326,7 +327,7 @@ class MandateService:
                     snapshot,
                     limits,
                     draft.symbol,
-                    notional + self._reserved_buys(session, draft),
+                    notional + self._reserved_buys(session, draft, now),
                 )
                 if draft.side == "buy"
                 else breaker(snapshot, limits)
@@ -376,16 +377,18 @@ class MandateService:
                 deduplication_key=f"authorization:{authorization_id}:consumed",
             )
 
-    def _reserved_buys(self, session, draft: OrderDraft) -> Decimal:
-        """Mandate buys on this account and symbol that have no order yet."""
+    def _reserved_buys(self, session, draft: OrderDraft, now: datetime) -> Decimal:
+        """Mandate buys on this account and symbol that may still become orders."""
         rows = session.scalars(
             select(MandateOrderRecord.notional_usd)
             .join(
                 StrategyMandateRecord,
                 StrategyMandateRecord.id == MandateOrderRecord.mandate_id,
             )
+            .join(OrderDraftRecord, OrderDraftRecord.id == MandateOrderRecord.draft_id)
             .where(
                 StrategyMandateRecord.account_id == draft.account_id,
+                OrderDraftRecord.expires_at >= now,
                 MandateOrderRecord.symbol == draft.symbol,
                 MandateOrderRecord.side == "buy",
                 MandateOrderRecord.draft_id != draft.id,

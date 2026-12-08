@@ -28,6 +28,7 @@ from portfolio_mcp.schema import (
     DailyAccountValueRecord,
     MandateOrderRecord,
     McpAuthorizationRecord,
+    OrderDraftRecord,
     OrderRecord,
 )
 from portfolio_mcp.trading_service import TradingValidationError
@@ -512,6 +513,10 @@ def test_orders_not_yet_in_holdings_are_counted(tmp_path) -> None:
     quantity = Decimal(first["orders"][1]["quantity"])
     assert partial.committed_buys["VTI"] == bought / quantity
 
+
+def test_reserved_buy_counts_until_its_draft_expires(tmp_path) -> None:
+    ctx, client = build(tmp_path)
+    mandate = create(client)
     with ctx.database.sessions.begin() as session:
         session.add(
             MandateOrderRecord(
@@ -522,12 +527,19 @@ def test_orders_not_yet_in_holdings_are_counted(tmp_path) -> None:
                 run_id="other",
                 symbol="VTI",
                 side="buy",
-                notional_usd=equity(ctx),
+                notional_usd=Decimal("400"),
                 trading_date=NOW.date(),
                 created_at=NOW,
             )
         )
     assert refused(ctx, draft(ctx, "1").id, mandate["id"]) == "position_cap_exceeded"
+    with ctx.database.sessions.begin() as session:
+        session.execute(
+            update(OrderDraftRecord)
+            .where(OrderDraftRecord.symbol == "NVDA")
+            .values(expires_at=NOW - timedelta(minutes=1))
+        )
+    assert submit(ctx, draft(ctx, "1").id, mandate["id"]).state == OrderState.ACCEPTED
 
 
 def test_kill_switch_overrides_the_mandate(tmp_path) -> None:
