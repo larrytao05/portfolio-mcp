@@ -306,6 +306,11 @@ def test_holdout_sessions_need_an_explicit_holdout_run(tmp_path):
         run_backtest(database, BuyAndHold("SPY"), START, date(2025, 1, 1))
     assert list_backtest_runs(database) == []
 
+    for window in [(START, date(2025, 1, 31)), (START, END)]:
+        with pytest.raises(HoldoutError, match="must start on or after 2025-01-01"):
+            run_backtest(database, BuyAndHold("SPY"), *window, holdout=True)
+    assert list_backtest_runs(database) == []
+
     in_sample = run_backtest(database, BuyAndHold("SPY"), START, END)
     held_out = run_backtest(
         database, BuyAndHold("SPY"), date(2025, 1, 1), date(2025, 1, 31), holdout=True
@@ -361,3 +366,18 @@ def test_cli_records_a_run_and_reports_rejections(tmp_path, monkeypatch, capsys)
         == 1
     )
     assert "held out" in capsys.readouterr().out
+    assert (
+        cli.main(
+            [
+                "--strategy",
+                "buy_and_hold",
+                "--holdout",
+                "--start",
+                "2024-06-01",
+                "--end",
+                "2025-06-30",
+            ]
+        )
+        == 1
+    )
+    assert "must start on or after 2025-01-01" in capsys.readouterr().out

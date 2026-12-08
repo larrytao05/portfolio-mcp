@@ -133,10 +133,16 @@ def main() -> int:
             held = "not rejected"
         except HoldoutError as error:
             held = str(error)
+        try:
+            run_backtest(database, BuyAndHold("SPY"), START, END, holdout=True)
+            mixed = "not rejected"
+        except HoldoutError as error:
+            mixed = str(error)
         check(
             "holdout",
-            held != "not rejected" and len(list_backtest_runs(database)) == before,
-            held,
+            "not rejected" not in (held, mixed)
+            and len(list_backtest_runs(database)) == before,
+            f"{held}; {mixed}",
         )
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
