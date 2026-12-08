@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -42,6 +43,12 @@ def _source_url(value: str) -> str:
     if not value.startswith(("https://", "http://")) or any(
         char.isspace() for char in value
     ):
+        raise ValueError("Sources must be http(s) URLs")
+    try:
+        host = urlsplit(value).hostname
+    except ValueError:
+        host = None
+    if not host:
         raise ValueError("Sources must be http(s) URLs")
     return value
 
