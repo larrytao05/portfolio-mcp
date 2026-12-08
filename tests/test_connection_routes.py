@@ -2,8 +2,8 @@ from datetime import UTC, date, datetime
 
 import pytest
 
+from portfolio_mcp import bootstrap
 from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
-from portfolio_mcp.config import AlpacaMarketDataSettings
 from portfolio_mcp.connection_store import ConnectionStore
 from portfolio_mcp.database import Database
 from portfolio_mcp.fixtures import FixturePortfolioProvider
@@ -136,15 +136,15 @@ async def test_registry_rejects_mismatched_provider_ownership(tmp_path, method, 
 
 
 @pytest.mark.asyncio
-async def test_snaptrade_refresh_skips_saved_alpaca_route_in_other_environment(
-    tmp_path,
+@pytest.mark.parametrize("has_paper_keys", [True, False])
+async def test_snaptrade_refresh_skips_unavailable_saved_alpaca_route(
+    tmp_path, monkeypatch, has_paper_keys
 ):
-    class PaperAlpaca(AlpacaPortfolioProvider):
-        async def list_accounts(self):
-            pytest.fail("A saved live route must not use the paper adapter")
+    async def unexpected_alpaca_read(self):
+        pytest.fail("A saved live route must not use the paper adapter")
 
     class HealthySnapTrade(SnapTradeProvider):
-        def __init__(self):
+        def __init__(self, settings):
             self._fixture = FixturePortfolioProvider()
 
         async def connection_accounts(self):
@@ -173,15 +173,31 @@ async def test_snaptrade_refresh_skips_saved_alpaca_route_in_other_environment(
     repository.save_account_route(
         "snaptrade:account", "snaptrade:healthy", "schwab-taxable-demo"
     )
-    registry = ProviderRegistry(
-        repository,
-        {
-            "alpaca": PaperAlpaca(AlpacaMarketDataSettings("synthetic", "synthetic")),
-            "snaptrade": HealthySnapTrade(),
-        },
+    monkeypatch.setattr(
+        AlpacaPortfolioProvider, "list_accounts", unexpected_alpaca_read
     )
+    monkeypatch.setattr(bootstrap, "SnapTradeProvider", HealthySnapTrade)
+    environment = {
+        "ALPACA_API_KEY": "synthetic-live-key",
+        "ALPACA_SECRET_KEY": "synthetic-live-secret",
+        "SNAPTRADE_CLIENT_ID": "synthetic-client-id",
+        "SNAPTRADE_CONSUMER_KEY": "synthetic-consumer-key",
+    }
+    if has_paper_keys:
+        environment.update(
+            ALPACA_PAPER_API_KEY="synthetic-paper-key",
+            ALPACA_PAPER_SECRET_KEY="synthetic-paper-secret",
+        )
+    providers = bootstrap.create_dashboard_providers(environment)
+    assert ("alpaca" in providers) == has_paper_keys
+    registry = ProviderRegistry(repository, providers)
 
-    with pytest.raises(ProviderUnavailableError, match="Alpaca connection environment"):
+    error = (
+        "Alpaca connection environment"
+        if has_paper_keys
+        else "provider is not configured"
+    )
+    with pytest.raises(ProviderUnavailableError, match=error):
         await registry.get_holdings("alpaca:live")
     result = await PortfolioRefreshService(registry, database).refresh()
     assert result.status == "success"

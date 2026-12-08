@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from contextlib import suppress
 from pathlib import Path
 from urllib.parse import quote
 
@@ -20,9 +21,13 @@ PAPER_KEYS = ("ALPACA_PAPER_API_KEY", "ALPACA_PAPER_SECRET_KEY")
 PAPER_LIMITS = {"max_order_shares": "1", "max_order_notional_usd": "500"}
 
 
-def environment(run_dir, *, paper_api=False):
+def tool_environment():
     safe = ("PATH", "HOME", "TMPDIR", "SYSTEMROOT", "LANG", "LC_ALL")
-    env = {key: os.environ[key] for key in safe if key in os.environ}
+    return {key: os.environ[key] for key in safe if key in os.environ}
+
+
+def environment(run_dir, *, paper_credentials=None):
+    env = tool_environment()
     env.update(
         PORTFOLIO_PROVIDER="fixture",
         MARKET_DATA_PROVIDER="fixture",
@@ -32,12 +37,12 @@ def environment(run_dir, *, paper_api=False):
         PYTHONPATH=str(ROOT),
         PYTHONUNBUFFERED="1",
     )
-    if paper_api:
-        if any(not os.environ.get(name) for name in PAPER_KEYS):
+    if paper_credentials is not None:
+        if any(not paper_credentials.get(name) for name in PAPER_KEYS):
             raise RuntimeError(
                 "Paper credentials missing; bind " + " and ".join(PAPER_KEYS)
             )
-        env.update({name: os.environ[name] for name in PAPER_KEYS})
+        env.update({name: paper_credentials[name] for name in PAPER_KEYS})
         env.update(
             PORTFOLIO_PROVIDER="alpaca",
             MARKET_DATA_PROVIDER="alpaca",
@@ -56,6 +61,7 @@ def free_port():
 def stamp(pid):
     result = subprocess.run(
         ["ps", "-p", str(pid), "-o", "lstart="],
+        env=tool_environment(),
         capture_output=True,
         text=True,
         check=False,
@@ -183,6 +189,7 @@ def doctor(state, *, before_setup=False):
             raise RuntimeError(f"The {name} process is not running.")
         listeners = subprocess.run(
             ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"],
+            env=tool_environment(),
             capture_output=True,
             text=True,
             check=False,
@@ -244,7 +251,8 @@ def cleanup(state):
     print(f"Scratch removed; evidence remains at {state['evidence_dir']}")
 
 
-def start(history, paper=False):
+def start(history, paper_credentials=None):
+    paper = paper_credentials is not None
     python = ROOT / ".venv/bin/python"
     vite = ROOT / "dashboard/node_modules/vite/bin/vite.js"
     if not python.is_file() or not vite.is_file() or not shutil.which("lsof"):
@@ -266,7 +274,7 @@ def start(history, paper=False):
     print(f"RUN_DIR={run_dir}", flush=True)
     print(f"EVIDENCE_DIR={evidence_dir}", flush=True)
     try:
-        api_environment = environment(run_dir, paper_api=paper)
+        api_environment = environment(run_dir, paper_credentials=paper_credentials)
         state["api_port"] = free_port()
         state["dashboard_port"] = free_port()
         while state["dashboard_port"] == state["api_port"]:
@@ -371,9 +379,17 @@ def main():
     mode.add_argument("--paper", action="store_true")
     for action in ("doctor", "cleanup"):
         commands.add_parser(action).add_argument("run_dir", type=Path)
-    args = parser.parse_args()
+    paper_credentials = None
+    try:
+        args = parser.parse_args()
+        if args.action == "start" and args.paper:
+            paper_credentials = {name: os.environ.get(name, "") for name in PAPER_KEYS}
+    finally:
+        for name in PAPER_KEYS:
+            with suppress(KeyError):
+                del os.environ[name]
     if args.action == "start":
-        start(args.history, args.paper)
+        start(args.history, paper_credentials)
     elif args.action == "doctor":
         doctor(load(args.run_dir))
         print("Doctor passed: processes, port ownership, API, proxy and safeguards.")
