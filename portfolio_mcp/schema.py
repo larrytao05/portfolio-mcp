@@ -2,6 +2,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
@@ -427,3 +428,27 @@ class ImportedCancellationEventRecord(Base):
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     state: Mapped[str] = mapped_column(String(32), nullable=False)
     occurred_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+
+
+class DailyBarRecord(Base):
+    __tablename__ = "daily_bars"
+
+    symbol: Mapped[str] = mapped_column(String(32), primary_key=True)
+    bar_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    open: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    high: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    low: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    close: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    volume: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    adjusted_close: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    source: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class UniverseSymbolRecord(Base):
+    __tablename__ = "universe_symbols"
+
+    symbol: Mapped[str] = mapped_column(String(32), primary_key=True)
+    asset_class: Mapped[str] = mapped_column(String(64), nullable=False)
+    avg_dollar_volume: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
