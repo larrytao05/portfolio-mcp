@@ -223,3 +223,14 @@ def account_snapshot(
     return PortfolioSnapshot(
         equity, day_start, peak, holdings, prices, committed, pending_sells
     )
+
+
+def own_order_ids(db: Database, account_id: str) -> set[str]:
+    """Broker and client order ids of every order this app placed on the account."""
+    with db.sessions() as session:
+        rows = session.execute(
+            select(OrderRecord.broker_order_id, OrderRecord.client_order_id).where(
+                OrderRecord.account_id == account_id
+            )
+        )
+        return {value for row in rows for value in row if value}

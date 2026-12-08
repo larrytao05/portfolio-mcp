@@ -1,5 +1,5 @@
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import select
 
@@ -12,6 +12,8 @@ from portfolio_mcp.execution import (
     BrokerOrderSnapshot,
     ExecutionError,
     FillSummary,
+    OpenBrokerOrder,
+    OpenOrderReader,
     OrderReadProvider,
     OrderState,
 )
@@ -169,7 +171,35 @@ class AccountOrderReader:
             True,
         )
 
+    async def open_orders(
+        self, account_id: str, symbol: str
+    ) -> tuple[OpenBrokerOrder, ...]:
+        reader = self._reader(account_id)
+        if reader is None:
+            if not isinstance(self._fallback, OpenOrderReader):
+                raise ExecutionError("Open orders are unavailable")
+            return await self._fallback.open_orders(account_id, symbol)
+        return tuple(
+            OpenBrokerOrder(
+                order.id,
+                order.client_order_id,
+                order.side or "",
+                _decimal(order.quantity),
+                _decimal(order.limit_price),
+            )
+            for order in await reader.list_orders(symbol, "open")
+        )
+
     async def search_orders(
         self, account_id: str, start_at: datetime, end_at: datetime
     ) -> BrokerOrderSearch:
         raise ExecutionError("Account order search is unavailable")
+
+
+def _decimal(value: str | None) -> Decimal | None:
+    if value is None:
+        return None
+    try:
+        return Decimal(value)
+    except InvalidOperation as error:
+        raise ExecutionError("Open order is malformed") from error

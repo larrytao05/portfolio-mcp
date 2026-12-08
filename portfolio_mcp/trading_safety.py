@@ -142,6 +142,7 @@ class TradeIntent:
     ask_price: Decimal | None
     last_price: Decimal | None
     draft_id: str | None = None
+    external_buy_notional: Decimal = Decimal("0")
 
 
 @dataclass(frozen=True)
@@ -212,7 +213,12 @@ class TradingGuard:
         code = (
             RISK_STATE_UNAVAILABLE
             if snapshot is None or estimated_notional is None
-            else buy_violation(snapshot, limits, intent.symbol, estimated_notional)
+            else buy_violation(
+                snapshot,
+                limits,
+                intent.symbol,
+                estimated_notional + intent.external_buy_notional,
+            )
         )
         if code is None:
             return []

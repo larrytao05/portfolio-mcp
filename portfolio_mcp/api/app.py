@@ -33,6 +33,7 @@ from portfolio_mcp.direct_schwab_orders import DirectSchwabOrders
 from portfolio_mcp.execution import (
     ExecutionProvider,
     FixtureExecutionProvider,
+    OpenOrderReader,
     OrderReadProvider,
     OrderState,
 )
@@ -418,6 +419,14 @@ def create_app(
     if direct_schwab_orders is None and schwab_transport is not None:
         direct_schwab_orders = DirectSchwabOrders(database, schwab_transport)
 
+    order_reader = order_read_provider
+    if order_reader is None and type(execution) is FixtureExecutionProvider:
+        order_reader = execution
+    alpaca_source = sources.get("alpaca")
+    if order_read_provider is None and isinstance(
+        alpaca_source, AlpacaPortfolioProvider
+    ):
+        order_reader = AccountOrderReader(database, alpaca_source, order_reader)
     recover_on_reads = submission_service is None
     submission_service = (
         submission_service
@@ -430,6 +439,9 @@ def create_app(
             trading_guard,
             mcp_auth_service=active_mcp_auth,
             provider_for_account=execution_for_account,
+            open_order_reader=(
+                order_reader if isinstance(order_reader, OpenOrderReader) else None
+            ),
         )
     )
     active_cancellation_service = (
@@ -452,14 +464,6 @@ def create_app(
             provider_for_account=execution_for_account,
         )
     )
-    order_reader = order_read_provider
-    if order_reader is None and type(execution) is FixtureExecutionProvider:
-        order_reader = execution
-    alpaca_source = sources.get("alpaca")
-    if order_read_provider is None and isinstance(
-        alpaca_source, AlpacaPortfolioProvider
-    ):
-        order_reader = AccountOrderReader(database, alpaca_source, order_reader)
     reconciliation = (
         OrderReconciliationService(database, order_reader, service_clock)
         if order_reader is not None

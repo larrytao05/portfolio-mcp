@@ -26,6 +26,8 @@ from portfolio_mcp.execution import (
     ExecutionPreflightError,
     ExecutionProvider,
     ExecutionResult,
+    FixtureExecutionProvider,
+    OpenOrderReader,
     OrderState,
 )
 from portfolio_mcp.mandates import MandateError, MandateService
@@ -58,11 +60,13 @@ from portfolio_mcp.order_submission_store import (
     record_draft_expiry,
     save_order_draft,
 )
+from portfolio_mcp.portfolio_risk import RISK_STATE_UNAVAILABLE
 from portfolio_mcp.portfolio_store import (
     account_capability,
 )
 from portfolio_mcp.portfolio_store import stored_account as load_stored_account
 from portfolio_mcp.provider import MarketDataProvider, PortfolioProvider
+from portfolio_mcp.risk_state import own_order_ids, risk_limits
 from portfolio_mcp.stored_orders import (
     ConcurrentOrderUpdate,
     OrderDraft,
@@ -249,8 +253,14 @@ class OrderSubmissionService:
         mcp_auth_service: McpAuthorizationService | None = None,
         provider_for_account: Callable[[str], ExecutionProvider] | None = None,
         mandate_service: MandateService | None = None,
+        open_order_reader: OpenOrderReader | None = None,
     ) -> None:
         self._database = database
+        if open_order_reader is None and isinstance(
+            execution_provider, FixtureExecutionProvider
+        ):
+            open_order_reader = execution_provider
+        self._open_orders = open_order_reader
         self._mandates = mandate_service or MandateService(database)
         self._execution_provider = execution_provider
         self._provider_for_account = provider_for_account or (
@@ -376,12 +386,18 @@ class OrderSubmissionService:
                         "draft_already_submitted",
                         "An order has already been created for this draft",
                     )
-                _require_guard(self._trading_guard, _trade_intent(draft))
+                external = await self._external_buys(draft, mandated=True)
+                _require_guard(
+                    self._trading_guard,
+                    replace(_trade_intent(draft), external_buy_notional=external),
+                )
                 try:
-                    self._mandates.authorize(draft, mandate_id, run_id, now)
+                    self._mandates.authorize(draft, mandate_id, run_id, now, external)
                 except MandateError as error:
                     raise TradingValidationError(error.code, str(error)) from error
-                return await self._execute_submission(draft, OrderEventActor.STRATEGY)
+                return await self._execute_submission(
+                    draft, OrderEventActor.STRATEGY, external
+                )
         except TradingValidationError as error:
             if error.code in {"submission_in_progress", "submission_lock_unavailable"}:
                 raise
@@ -413,8 +429,53 @@ class OrderSubmissionService:
                 "be acquired",
             ) from error
 
+    async def _external_buys(self, draft: OrderDraft, *, mandated: bool) -> Decimal:
+        """Notional of open broker buys in this symbol placed outside this app."""
+        zero = Decimal("0")
+        if draft.side != "buy":
+            return zero
+        capped = risk_limits(self._database)[0].max_position_weight is not None
+        if not mandated and not capped:
+            return zero
+        unavailable = TradingValidationError(
+            RISK_STATE_UNAVAILABLE, RISK_MESSAGES[RISK_STATE_UNAVAILABLE]
+        )
+        price = (
+            draft.estimated_notional / draft.quantity
+            if draft.estimated_notional is not None and draft.quantity > 0
+            else None
+        )
+        if self._open_orders is None or price is None:
+            raise unavailable
+        try:
+            orders = await self._open_orders.open_orders(draft.account_id, draft.symbol)
+        except Exception as error:
+            raise unavailable from error
+        own = own_order_ids(self._database, draft.account_id)
+        total = zero
+        for order in orders:
+            if order.broker_order_id in own or order.client_order_id in own:
+                continue
+            if order.side == "sell":
+                continue
+            quantity = order.quantity
+            limit = order.limit_price
+            if (
+                order.side != "buy"
+                or quantity is None
+                or not quantity.is_finite()
+                or quantity <= 0
+                or (limit is not None and (not limit.is_finite() or limit <= 0))
+            ):
+                raise unavailable
+            total += quantity * (limit if limit is not None else price)
+        return total
+
     async def _execute_submission(
-        self, draft: OrderDraft, actor: OrderEventActor
+        self,
+        draft: OrderDraft,
+        actor: OrderEventActor,
+        external_buys: Decimal | None = None,
     ) -> StoredOrder:
         await self._validator(draft, _utc_now(self._clock()))
         execution_provider = self._provider_for_account(draft.account_id)
@@ -437,6 +498,8 @@ class OrderSubmissionService:
             raise TradingValidationError(
                 "execution_unsupported", "This account cannot submit orders"
             )
+        if external_buys is None:
+            external_buys = await self._external_buys(draft, mandated=False)
         now = _utc_now(self._clock())
         if now > draft.expires_at:
             raise TradingValidationError("draft_expired", "Order draft has expired")
@@ -473,6 +536,7 @@ class OrderSubmissionService:
                 replace(
                     checked.intent if checked else _trade_intent(draft),
                     draft_id=draft.id,
+                    external_buy_notional=external_buys,
                 ),
             )
             command = replace(

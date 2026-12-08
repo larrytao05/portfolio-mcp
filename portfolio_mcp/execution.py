@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 
 class OrderState(StrEnum):
@@ -181,6 +181,30 @@ class OrderReadProvider(Protocol):
     ) -> BrokerOrderSearch: ...
 
 
+_OPEN_BROKER_STATES = (
+    OrderState.ACCEPTED,
+    OrderState.PARTIALLY_FILLED,
+    OrderState.CANCEL_PENDING,
+    OrderState.UNKNOWN,
+)
+
+
+@dataclass(frozen=True)
+class OpenBrokerOrder:
+    broker_order_id: str
+    client_order_id: str | None
+    side: str
+    quantity: Decimal | None
+    limit_price: Decimal | None
+
+
+@runtime_checkable
+class OpenOrderReader(Protocol):
+    async def open_orders(
+        self, account_id: str, symbol: str
+    ) -> tuple[OpenBrokerOrder, ...]: ...
+
+
 class ExecutionProvider(Protocol):
     async def get_execution_capability(
         self, account_id: str
@@ -354,6 +378,24 @@ class FixtureExecutionProvider:
             and start_at <= snapshot.submitted_at <= end_at
         )
         return BrokerOrderSearch(snapshots, complete=True)
+
+    async def open_orders(
+        self, account_id: str, symbol: str
+    ) -> tuple[OpenBrokerOrder, ...]:
+        self.invocations.append(("read_open_orders", symbol))
+        return tuple(
+            OpenBrokerOrder(
+                snapshot.broker_order_id,
+                snapshot.client_order_id,
+                snapshot.side,
+                snapshot.quantity,
+                snapshot.limit_price,
+            )
+            for snapshot in self._snapshots_by_broker_id.values()
+            if snapshot.account_id == account_id
+            and snapshot.instrument_id.rpartition(":")[2] == symbol
+            and snapshot.state in _OPEN_BROKER_STATES
+        )
 
     supports_client_order_id_lookup: bool = True
 

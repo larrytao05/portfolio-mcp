@@ -269,7 +269,12 @@ class MandateService:
         return tightest(risk_limits(self._database)[0], mandate.limits)
 
     def authorize(
-        self, draft: OrderDraft, mandate_id: str, run_id: str, now: datetime
+        self,
+        draft: OrderDraft,
+        mandate_id: str,
+        run_id: str,
+        now: datetime,
+        external_buys: Decimal = Decimal("0"),
     ) -> None:
         """Reserve this draft against the mandate's daily budget, or refuse."""
         if not _IDENTIFIER.fullmatch(run_id):
@@ -327,7 +332,7 @@ class MandateService:
                     snapshot,
                     limits,
                     draft.symbol,
-                    notional + self._reserved_buys(session, draft, now),
+                    notional + external_buys + self._reserved_buys(session, draft, now),
                 )
                 if draft.side == "buy"
                 else breaker(snapshot, limits)

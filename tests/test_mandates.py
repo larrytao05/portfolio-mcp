@@ -1,5 +1,6 @@
 import asyncio
 import tempfile
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -13,7 +14,7 @@ from sqlalchemy import select, update
 from portfolio_mcp import bot_tokens
 from portfolio_mcp.api.app import create_app
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.execution import OrderState
+from portfolio_mcp.execution import BrokerOrderSnapshot, OrderState
 from portfolio_mcp.mandate_runs import MandateRunner
 from portfolio_mcp.mandates import MandateService
 from portfolio_mcp.order_history import (
@@ -540,6 +541,40 @@ def test_reserved_buy_counts_until_its_draft_expires(tmp_path) -> None:
             .values(expires_at=NOW - timedelta(minutes=1))
         )
     assert submit(ctx, draft(ctx, "1").id, mandate["id"]).state == OrderState.ACCEPTED
+
+
+def test_open_broker_buy_placed_outside_the_app_counts_toward_the_cap(tmp_path) -> None:
+    ctx, client = build(tmp_path)
+    mandate = create(client)
+    ctx.execution._snapshots_by_broker_id["outside"] = BrokerOrderSnapshot(
+        broker_order_id="outside",
+        client_order_id=None,
+        account_id=ACCOUNT,
+        instrument_id="us-etf:VTI",
+        side="buy",
+        order_type="limit",
+        quantity=Decimal("1"),
+        limit_price=Decimal("333.36"),
+        time_in_force="day",
+        submitted_at=NOW,
+        state=OrderState.ACCEPTED,
+    )
+    assert refused(ctx, draft(ctx, "1").id, mandate["id"]) == "position_cap_exceeded"
+
+    ctx.execution._snapshots_by_broker_id["outside"] = replace(
+        ctx.execution._snapshots_by_broker_id["outside"], quantity=None
+    )
+    assert refused(ctx, draft(ctx, "1").id, mandate["id"]) == "risk_state_unavailable"
+
+    del ctx.execution._snapshots_by_broker_id["outside"]
+    assert submit(ctx, draft(ctx, "1").id, mandate["id"]).state == OrderState.ACCEPTED
+    assert refused(ctx, draft(ctx, "1").id, mandate["id"]) == "position_cap_exceeded"
+    assert len(submits(ctx)) == 1
+
+    ctx.submission._open_orders = None
+    assert refused(ctx, draft(ctx, "1", "NVDA").id, mandate["id"]) == (
+        "risk_state_unavailable"
+    )
 
 
 def test_kill_switch_overrides_the_mandate(tmp_path) -> None:
