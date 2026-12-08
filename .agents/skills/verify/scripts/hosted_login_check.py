@@ -3,13 +3,15 @@
 
 Usage: hosted_login_check.py https://deployment.example
 Reads the owner password from PORTFOLIO_OWNER_PASSWORD when present; never prints
-it. Read-only: it signs in, reads health and connections, and signs out.
+it. Read-only: it signs in, reads health and connections, and signs out. The
+password is only sent over HTTPS (or to a loopback address).
 """
 
 import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.cookiejar import CookieJar
 
@@ -21,6 +23,7 @@ CLOSED_PATHS = [
     "/api/orders",
     "/api/trading/status",
 ]
+LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 # Not routed to the API on Vercel; must never serve the schema anonymously.
 SCHEMA_PATHS = ["/openapi.json", "/docs", "/api/openapi.json", "/api/docs"]
 
@@ -70,6 +73,10 @@ def main() -> int:
         anonymous, base, "/api/health", headers={"Authorization": "Bearer guess"}
     )
     check("bearer guess is 401", status == 401)
+    if failures:
+        # An open deployment would run the refresh; stop before any write.
+        print("BLOCKED  anonymous write and owner sign-in (deployment is not closed)")
+        return 1
     status, _ = call(anonymous, base, "/api/refresh", body={})
     check("anonymous write is 401", status == 401)
     status, body = call(anonymous, base, "/api/auth/login", {"password": "wrong"})
@@ -79,6 +86,10 @@ def main() -> int:
     if not password:
         print("BLOCKED  owner sign-in (PORTFOLIO_OWNER_PASSWORD not provided)")
         return 1 if failures else 2
+    target = urllib.parse.urlsplit(base)
+    if target.scheme != "https" and target.hostname not in LOOPBACK_HOSTS:
+        print("BLOCKED  owner sign-in (refusing to send the password without TLS)")
+        return 1
     jar = CookieJar()
     owner = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
     status, _ = call(owner, base, "/api/auth/login", {"password": password})
@@ -95,7 +106,11 @@ def main() -> int:
     status, body = call(owner, base, "/api/connections")
     check("signed-in connections read works (database up)", status == 200)
     status, _ = call(
-        owner, base, "/api/refresh", body={}, headers={"Origin": "https://evil.example"}
+        owner,
+        base,
+        "/api/auth/logout",
+        body={},
+        headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"},
     )
     check("cross-site write is 403", status == 403)
     call(owner, base, "/api/auth/logout", body={})
