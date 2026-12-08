@@ -75,7 +75,9 @@ class FakeWrite:
                 "id": "broker-id",
                 "client_order_id": body["client_order_id"],
                 "symbol": "VTI",
-                "status": "new",
+                "status": "pending_new",
+                "filled_qty": "0",
+                "filled_avg_price": None,
             }
         if method == "GET":
             return 200, {"id": "broker-id", "status": "new"}
@@ -141,11 +143,13 @@ def test_alpaca_order_and_cancel_use_shared_guards(tmp_path):
         )
         assert response.status_code == 200, response.text
         draft = response.json()["draft"]
+        assert draft["execution_environment"] == "paper"
         assert draft["quote"]["source"] == "alpaca_iex_single_exchange"
         payload = {"expected_fingerprint": draft["fingerprint"], "confirmed": True}
         first = client.post(f"/api/order-drafts/{draft['id']}/confirm", json=payload)
         assert first.status_code == 200, first.text
         assert first.json()["order"]["state"] == "ACCEPTED"
+        assert first.json()["order"]["fill"] is None
         assert (
             client.post(
                 f"/api/order-drafts/{draft['id']}/confirm", json=payload

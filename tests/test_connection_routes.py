@@ -1,10 +1,17 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 
+from portfolio_mcp import bootstrap
+from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
 from portfolio_mcp.connection_store import ConnectionStore
 from portfolio_mcp.database import Database
+from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.portfolio_store import daily_values, list_positions, save_refresh
+from portfolio_mcp.provider import ProviderUnavailableError
+from portfolio_mcp.provider_registry import ProviderRegistry
+from portfolio_mcp.refresh import PortfolioRefreshService
+from portfolio_mcp.snaptrade import SnapTradeProvider
 
 
 def test_routes_persist_and_disconnect_without_deleting_history(tmp_path):
@@ -126,6 +133,76 @@ async def test_registry_rejects_mismatched_provider_ownership(tmp_path, method, 
             )
         else:
             await registry.get_broker_orders("canonical", "VTI")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_paper_keys", [True, False])
+async def test_snaptrade_refresh_skips_unavailable_saved_alpaca_route(
+    tmp_path, monkeypatch, has_paper_keys
+):
+    async def unexpected_alpaca_read(self):
+        pytest.fail("A saved live route must not use the paper adapter")
+
+    class HealthySnapTrade(SnapTradeProvider):
+        def __init__(self, settings):
+            self._fixture = FixturePortfolioProvider()
+
+        async def connection_accounts(self):
+            return [("healthy", True, ["schwab-taxable-demo"])]
+
+        async def list_accounts(self):
+            return await self._fixture.list_accounts()
+
+        async def get_holdings(self, account_id: str):
+            return await self._fixture.get_holdings(account_id)
+
+        async def get_transactions(
+            self, account_id: str, start_date: date, end_date: date
+        ):
+            return await self._fixture.get_transactions(
+                account_id, start_date, end_date
+            )
+
+    database = Database(f"sqlite:///{tmp_path / 'portfolio.sqlite'}")
+    repository = ConnectionStore(database)
+    repository.save_connection("alpaca", "alpaca", "live", "server_env:alpaca", True)
+    repository.save_account_route("alpaca:live", "alpaca", "live")
+    repository.save_connection(
+        "snaptrade:healthy", "snaptrade", "live", "server_env:snaptrade", True
+    )
+    repository.save_account_route(
+        "snaptrade:account", "snaptrade:healthy", "schwab-taxable-demo"
+    )
+    monkeypatch.setattr(
+        AlpacaPortfolioProvider, "list_accounts", unexpected_alpaca_read
+    )
+    monkeypatch.setattr(bootstrap, "SnapTradeProvider", HealthySnapTrade)
+    environment = {
+        "ALPACA_API_KEY": "synthetic-live-key",
+        "ALPACA_SECRET_KEY": "synthetic-live-secret",
+        "SNAPTRADE_CLIENT_ID": "synthetic-client-id",
+        "SNAPTRADE_CONSUMER_KEY": "synthetic-consumer-key",
+    }
+    if has_paper_keys:
+        environment.update(
+            ALPACA_PAPER_API_KEY="synthetic-paper-key",
+            ALPACA_PAPER_SECRET_KEY="synthetic-paper-secret",
+        )
+    providers = bootstrap.create_dashboard_providers(environment)
+    assert ("alpaca" in providers) == has_paper_keys
+    registry = ProviderRegistry(repository, providers)
+
+    error = (
+        "Alpaca connection environment"
+        if has_paper_keys
+        else "provider is not configured"
+    )
+    with pytest.raises(ProviderUnavailableError, match=error):
+        await registry.get_holdings("alpaca:live")
+    result = await PortfolioRefreshService(registry, database).refresh()
+    assert result.status == "success"
+    assert result.account_count == 1
+    assert list_positions(database, "snaptrade:account")
 
 
 def test_hiding_and_disconnecting_clear_trade_permission(tmp_path):

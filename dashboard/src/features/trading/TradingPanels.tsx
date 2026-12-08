@@ -357,9 +357,9 @@ export function TradingSettingsPanel() {
     </section>
   );
 }
-function outcomeMessage(order: Order | null, live: boolean): string | null {
+function outcomeMessage(order: Order | null, alpaca: boolean): string | null {
   if (order === null) return null;
-  const provider = live ? "Alpaca" : "Fake execution";
+  const provider = alpaca ? "Alpaca" : "Fake execution";
   if (order.state === "UNKNOWN") {
     return "The outcome is unknown. Reconciliation is required; do not resubmit.";
   }
@@ -454,9 +454,10 @@ export function TradeSection({ accounts }: { accounts: Account[] }) {
     if (submittedInstrumentQuery === instrumentQuery) void instruments.refetch();
     setSubmittedInstrumentQuery(instrumentQuery);
   }
-  const live = draft?.account.provider.toLowerCase() === "alpaca";
-  const selectedLive = accounts.find((account) => account.id === form.account_id)?.provider.toLowerCase() === "alpaca";
-  const outcome = outcomeMessage(order, live);
+  const alpaca = draft?.account.provider.toLowerCase() === "alpaca";
+  const selectedAlpaca = accounts.find((account) => account.id === form.account_id)?.provider.toLowerCase() === "alpaca";
+  const executionLabel = draft?.execution_environment === "paper" ? "PAPER" : "LIVE";
+  const outcome = outcomeMessage(order, alpaca);
   return (
     <section className="content-section" id="trade" aria-labelledby="trade-heading">
       <div className="section-heading">
@@ -571,16 +572,16 @@ export function TradeSection({ accounts }: { accounts: Account[] }) {
           </label>
         )}
         <button type="submit" disabled={createDraft.isPending || accounts.length === 0 || !form.instrument_id}>
-          {createDraft.isPending ? "Creating draft…" : selectedLive ? "Review live order" : "Review fake order"}
+          {createDraft.isPending ? "Creating draft…" : selectedAlpaca ? "Review Alpaca order" : "Review fake order"}
         </button>
       </form>
       {createDraft.isError && <p className="inline-alert" role="alert">{createDraft.error.message}</p>}
       {draft !== null && (
         <article className="quote-card" aria-label="Order review">
           <div>
-            <h3>{live ? "Confirm LIVE Alpaca order" : "Confirm fake order"}</h3>
+            <h3>{alpaca ? `Confirm ${executionLabel} Alpaca order` : "Confirm fake order"}</h3>
             <p>
-              {live ? `LIVE Alpaca · ${draft.account.label} · account ••••${draft.account.id.slice(-4)}` : `Fake execution provider · ${draft.account.label}`} · {draft.instruction.side.toUpperCase()} {draft.instruction.quantity} {draft.instruction.type.toUpperCase()} · {draft.instruction.limit_price ?? "market price"}
+              {alpaca ? `${executionLabel} Alpaca · ${draft.account.label} · account ••••${draft.account.id.slice(-4)}` : `Fake execution provider · ${draft.account.label}`} · {draft.instruction.side.toUpperCase()} {draft.instruction.quantity} {draft.instruction.type.toUpperCase()} · {draft.instruction.limit_price ?? "market price"}
             </p>
             <dl>
               <div><dt>Instrument</dt><dd>{draft.instrument.name} ({draft.instrument.symbol})</dd></div>
@@ -600,7 +601,7 @@ export function TradeSection({ accounts }: { accounts: Account[] }) {
             {draft.warnings.length > 0 && <p>Warnings: {draft.warnings.join(", ")}</p>}
           </div>
           <button type="button" disabled={confirm.isPending || order !== null} onClick={() => confirm.mutate()}>
-            {confirm.isPending ? "Confirming…" : live ? "Confirm LIVE order" : "Confirm fake order"}
+            {confirm.isPending ? "Confirming…" : alpaca ? `Confirm ${executionLabel} order` : "Confirm fake order"}
           </button>
         </article>
       )}

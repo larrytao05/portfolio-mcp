@@ -10,16 +10,24 @@ import sys
 import tempfile
 import time
 import urllib.request
+from contextlib import suppress
 from pathlib import Path
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[4]
 RUNS = Path(tempfile.gettempdir()) / "portfolio-fixture-verification"
 EVIDENCE = ROOT / ".audit" / "verification-evidence"
+PAPER_KEYS = ("ALPACA_PAPER_API_KEY", "ALPACA_PAPER_SECRET_KEY")
+PAPER_LIMITS = {"max_order_shares": "1", "max_order_notional_usd": "500"}
 
 
-def environment(run_dir):
+def tool_environment():
     safe = ("PATH", "HOME", "TMPDIR", "SYSTEMROOT", "LANG", "LC_ALL")
-    env = {key: os.environ[key] for key in safe if key in os.environ}
+    return {key: os.environ[key] for key in safe if key in os.environ}
+
+
+def environment(run_dir, *, paper_credentials=None):
+    env = tool_environment()
     env.update(
         PORTFOLIO_PROVIDER="fixture",
         MARKET_DATA_PROVIDER="fixture",
@@ -29,6 +37,18 @@ def environment(run_dir):
         PYTHONPATH=str(ROOT),
         PYTHONUNBUFFERED="1",
     )
+    if paper_credentials is not None:
+        if any(not paper_credentials.get(name) for name in PAPER_KEYS):
+            raise RuntimeError(
+                "Paper credentials missing; bind " + " and ".join(PAPER_KEYS)
+            )
+        env.update({name: paper_credentials[name] for name in PAPER_KEYS})
+        env.update(
+            PORTFOLIO_PROVIDER="alpaca",
+            MARKET_DATA_PROVIDER="alpaca",
+            ALPACA_TRADING_BASE_URL="https://paper-api.alpaca.markets",
+            ALPACA_ALLOW_LIVE="false",
+        )
     return env
 
 
@@ -41,6 +61,7 @@ def free_port():
 def stamp(pid):
     result = subprocess.run(
         ["ps", "-p", str(pid), "-o", "lstart="],
+        env=tool_environment(),
         capture_output=True,
         text=True,
         check=False,
@@ -57,7 +78,7 @@ def load(run_dir):
         state["root"] != str(ROOT)
         or state["run_dir"] != str(run_dir)
         or state["evidence_dir"] != str(EVIDENCE / run_dir.name)
-        or state["mode"] != "fixture"
+        or state["mode"] not in {"fixture", "paper"}
     ):
         raise ValueError("Run state does not match this checkout.")
     for key in ("api_port", "dashboard_port"):
@@ -93,9 +114,72 @@ def get(url):
         return response.read()
 
 
-def doctor(state):
+def api_request(api, path, method, payload=None):
+    request = urllib.request.Request(
+        api + path,
+        data=json.dumps(payload).encode() if payload is not None else None,
+        headers={"Content-Type": "application/json"},
+        method=method,
+    )
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return json.load(response)
+
+
+def paper_account(api):
+    connections = json.loads(get(f"{api}/api/connections"))
+    if connections["configured"] != {
+        "alpaca": True,
+        "snaptrade": False,
+        "fixture": False,
+    }:
+        raise RuntimeError(
+            "Paper requires Alpaca as the only configured portfolio provider."
+        )
+    accounts = connections["accounts"]
+    if len(accounts) != 1 or not (
+        accounts[0]["provider_route"] == "alpaca"
+        and accounts[0]["environment"] == "paper"
+        and accounts[0]["active"]
+        and accounts[0]["included"]
+    ):
+        raise RuntimeError(
+            "Expected exactly one included, connected Alpaca paper account."
+        )
+    return accounts[0]
+
+
+def prepare_paper(api):
+    api_request(api, "/api/connections/alpaca", "POST")
+    account = paper_account(api)
+    refresh = api_request(api, "/api/refresh", "POST")["refresh"]
+    if refresh["status"] != "success":
+        raise RuntimeError("Alpaca paper portfolio refresh was not successful.")
+    account_path = f"/api/accounts/{quote(account['account_id'], safe='')}"
+    capability = json.loads(get(f"{api}{account_path}/capabilities"))["capability"]
+    if not capability["is_trade_capable"]:
+        raise RuntimeError("Alpaca paper account is not currently eligible to trade.")
+    api_request(
+        api,
+        f"{account_path}/connection-settings",
+        "PUT",
+        {"trade_enabled": True, "version": account["version"]},
+    )
+    api_request(
+        api,
+        "/api/trading/settings",
+        "PUT",
+        {
+            "live_trading_enabled": True,
+            "kill_switch_active": False,
+            "version": 0,
+            **PAPER_LIMITS,
+        },
+    )
+
+
+def doctor(state, *, before_setup=False):
     if len(state["processes"]) != 2:
-        raise RuntimeError("Two fixture service processes must be recorded.")
+        raise RuntimeError("Two verification service processes must be recorded.")
     for name, port in (
         ("api", state["api_port"]),
         ("dashboard", state["dashboard_port"]),
@@ -105,6 +189,7 @@ def doctor(state):
             raise RuntimeError(f"The {name} process is not running.")
         listeners = subprocess.run(
             ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"],
+            env=tool_environment(),
             capture_output=True,
             text=True,
             check=False,
@@ -122,10 +207,19 @@ def doctor(state):
         raise RuntimeError("Dashboard proxy targets a different API.")
     json.loads(get(f"{web}/api/overview"))["overview"]["status"]
     settings = json.loads(get(f"{api}/api/trading/settings"))["settings"]
-    if settings["live_trading_enabled"] or not settings["kill_switch_active"]:
-        raise RuntimeError(
-            "Safeguards differ from the blocked fixture launch baseline."
-        )
+    if state["mode"] == "paper" and not before_setup:
+        if (
+            not paper_account(api)["trade_enabled"]
+            or not settings["live_trading_enabled"]
+            or settings["kill_switch_active"]
+            or any(settings[name] != limit for name, limit in PAPER_LIMITS.items())
+        ):
+            raise RuntimeError(
+                "Paper account permission or safeguards differ from setup."
+            )
+    elif settings["live_trading_enabled"] or not settings["kill_switch_active"]:
+        raise RuntimeError("Safeguards differ from the blocked launch baseline.")
+    return api
 
 
 def vite_config(run_dir, api_port):
@@ -157,7 +251,8 @@ def cleanup(state):
     print(f"Scratch removed; evidence remains at {state['evidence_dir']}")
 
 
-def start(history):
+def start(history, paper_credentials=None):
+    paper = paper_credentials is not None
     python = ROOT / ".venv/bin/python"
     vite = ROOT / "dashboard/node_modules/vite/bin/vite.js"
     if not python.is_file() or not vite.is_file() or not shutil.which("lsof"):
@@ -172,13 +267,14 @@ def start(history):
         "root": str(ROOT),
         "run_dir": str(run_dir),
         "evidence_dir": str(evidence_dir),
-        "mode": "fixture",
+        "mode": "paper" if paper else "fixture",
         "history_seeded": history,
         "processes": [],
     }
     print(f"RUN_DIR={run_dir}", flush=True)
     print(f"EVIDENCE_DIR={evidence_dir}", flush=True)
     try:
+        api_environment = environment(run_dir, paper_credentials=paper_credentials)
         state["api_port"] = free_port()
         state["dashboard_port"] = free_port()
         while state["dashboard_port"] == state["api_port"]:
@@ -230,7 +326,7 @@ def start(history):
                 process = subprocess.Popen(
                     command,
                     cwd=run_dir if name == "dashboard" else ROOT,
-                    env=environment(run_dir),
+                    env=api_environment if name == "api" else environment(run_dir),
                     stdin=subprocess.DEVNULL,
                     stdout=log,
                     stderr=subprocess.STDOUT,
@@ -243,7 +339,7 @@ def start(history):
         deadline = time.monotonic() + 30
         while True:
             try:
-                doctor(state)
+                api = doctor(state, before_setup=True)
                 break
             except (OSError, RuntimeError, ValueError, StopIteration):
                 if (
@@ -251,11 +347,18 @@ def start(history):
                     or time.monotonic() > deadline
                 ):
                     raise RuntimeError(
-                        "Fixture services failed readiness; see retained logs."
+                        "Verification services failed readiness; see retained logs."
                     ) from None
                 time.sleep(0.3)
+        if paper:
+            prepare_paper(api)
+            doctor(state)
         print(f"DASHBOARD_URL=http://127.0.0.1:{state['dashboard_port']}")
-        print("Ready: fixture reads, fake execution, blocked safeguards.")
+        print(
+            "Ready: Alpaca PAPER only, trading permitted for up to one share and $500."
+            if paper
+            else "Ready: fixture reads, fake execution, blocked safeguards."
+        )
     except Exception as error:
         (evidence_dir / "launch-failure.txt").write_text(
             f"BLOCKED: {type(error).__name__}: {error}\n"
@@ -267,21 +370,29 @@ def start(history):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Isolated fixture-only dashboard verification."
+        description="Isolated fixture or Alpaca-paper dashboard verification."
     )
     commands = parser.add_subparsers(dest="action", required=True)
     launch = commands.add_parser("start")
-    launch.add_argument("--history", action="store_true")
+    mode = launch.add_mutually_exclusive_group()
+    mode.add_argument("--history", action="store_true")
+    mode.add_argument("--paper", action="store_true")
     for action in ("doctor", "cleanup"):
         commands.add_parser(action).add_argument("run_dir", type=Path)
-    args = parser.parse_args()
+    paper_credentials = None
+    try:
+        args = parser.parse_args()
+        if args.action == "start" and args.paper:
+            paper_credentials = {name: os.environ.get(name, "") for name in PAPER_KEYS}
+    finally:
+        for name in PAPER_KEYS:
+            with suppress(KeyError):
+                del os.environ[name]
     if args.action == "start":
-        start(args.history)
+        start(args.history, paper_credentials)
     elif args.action == "doctor":
         doctor(load(args.run_dir))
-        print(
-            "Doctor passed: processes, port ownership, API, proxy, blocked safeguards."
-        )
+        print("Doctor passed: processes, port ownership, API, proxy and safeguards.")
     else:
         cleanup(load(args.run_dir))
 

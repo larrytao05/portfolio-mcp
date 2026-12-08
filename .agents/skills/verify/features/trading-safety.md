@@ -47,13 +47,43 @@ discard this database afterward; do not apply these changes to the user's app.
    dispatch-time expiry/safeguard checks, duplicate/concurrent protection and
    uncertain outcomes. A fake UI result does not prove live connectivity.
 
-Live order reviews identify **LIVE Alpaca**, a masked account and limited IEX
-quote coverage. Delayed SIP display data does not satisfy the market-order
-freshness requirement. Never submit or cancel a real order in this workflow.
+## Alpaca paper round-trip
+
+For market-data-only verification, do steps 1–2 and record the data coverage.
+Do steps 3–5 only for order or execution changes or at the requester's direction.
+
+1. Use the `--paper` launcher and run doctor. Open its dashboard. In
+   **Connections**, verify the only account is Alpaca, connected, included, and
+   trading-enabled. In **Trading safeguards**, verify the one-share/$500
+   limits and the cleared kill switch. Refresh once in the UI and confirm the
+   paper account is still present. Do not proceed if another provider appears.
+2. In **Market data**, search for and select a liquid ETF such as VTI. Verify
+   the Alpaca quote reports delayed SIP (15 minutes) and the chart reports SIP
+   bars with an end at least 15 minutes behind the current time. On a closed
+   session or before the delay window opens, an empty chart is expected but
+   does not prove bar retrieval. Report a refusal or missing entitlement
+   instead of substituting a different provider. Market orders separately
+   require a fresh, limited-coverage IEX quote; delayed SIP is for display.
+3. In **Trade**, select the paper account, search for the same ETF, and
+   review one whole-share **DAY limit buy**, below the market and within
+   the displayed limits, so it can be canceled without expecting a fill.
+   Confirm only if the review explicitly says **PAPER Alpaca** and the
+   masked account and instruction match. Submit once and observe the result.
+4. In **Market data → Orders → Open Orders**, locate that broker order for
+   the same account and symbol. Review cancellation, confirm it says
+   **PAPER Alpaca**, then cancel that specific test order. Refresh or reconcile
+   as needed and confirm a terminal broker status in order history. Never
+   cancel a pre-existing order or retry an unknown submission/cancellation.
+   If filled instead, report the fill (and any paper position left); do not
+   place an offsetting order without explicit authorization.
+5. Record the observed order and cancellation states and the delayed-data
+   coverage, without credentials or unmasked account details. Clean up only
+   after checking the remote order; deleting the scratch database does not
+   cancel an Alpaca order.
 
 ## Gotchas
 
-- Doctor expects blocked safeguards; a modified safeguard state should fail doctor until the run is discarded and relaunched.
+- Doctor expects blocked safeguards in fixture mode and the initialized bounded permissions in paper mode. A modified safeguard state should fail doctor until restored or relaunched.
 - SnapTrade monitoring and market-data health do not imply execution capability. Never call a provider directly to bypass a blocked UI/API action.
 - Fake rejection/unknown results are meaningful outcomes. Never retry an unknown confirmation as a new order.
 - This workflow supplies no live brokerage credentials and authorizes no real order, cancellation or trading enablement.

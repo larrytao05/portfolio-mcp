@@ -1,7 +1,9 @@
 import asyncio
 import importlib.util
 import json
+import os
 import subprocess
+import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -62,6 +64,108 @@ def test_launcher_environment_uses_allowlist_and_fixed_fixture_modes(
     assert env["MARKET_DATA_PROVIDER"] == "fixture"
     assert env["EXECUTION_PROVIDER"] == "fixture"
     assert env["PORTFOLIO_DATABASE_URL"] == f"sqlite:///{tmp_path}/portfolio.sqlite"
+
+
+def test_paper_launcher_pins_broker_and_passes_only_paper_keys(monkeypatch, tmp_path):
+    for name, value in {
+        "ALPACA_PAPER_API_KEY": "paper-key",
+        "ALPACA_PAPER_SECRET_KEY": "paper-secret",
+        "ALPACA_API_KEY": "live-key",
+        "ALPACA_SECRET_KEY": "live-secret",
+        "ALPACA_TRADING_BASE_URL": "https://api.alpaca.markets",
+        "ALPACA_ALLOW_LIVE": "true",
+        "SNAPTRADE_CLIENT_ID": "other-provider",
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(sys, "argv", ["verify_dashboard.py", "start", "--paper"])
+    api = {}
+
+    def start(history, paper_credentials):
+        assert not history
+        assert not set(helper.PAPER_KEYS) & os.environ.keys()
+        api.update(helper.environment(tmp_path, paper_credentials=paper_credentials))
+
+    monkeypatch.setattr(helper, "start", start)
+    helper.main()
+    assert api["PORTFOLIO_PROVIDER"] == api["MARKET_DATA_PROVIDER"] == "alpaca"
+    assert api["ALPACA_TRADING_BASE_URL"] == "https://paper-api.alpaca.markets"
+    assert api["ALPACA_ALLOW_LIVE"] == "false"
+    assert api["ALPACA_PAPER_API_KEY"] == "paper-key"
+    assert api["ALPACA_PAPER_SECRET_KEY"] == "paper-secret"
+    assert (
+        not {"ALPACA_API_KEY", "ALPACA_SECRET_KEY", "SNAPTRADE_CLIENT_ID"} & api.keys()
+    )
+    assert not any(name.startswith("ALPACA_") for name in helper.environment(tmp_path))
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["start"],
+        ["start", "--history"],
+        ["doctor", "run"],
+        ["cleanup", "run"],
+        ["--help"],
+    ],
+)
+def test_other_launcher_commands_delete_paper_keys_without_reading(
+    arguments, monkeypatch
+):
+    for name in helper.PAPER_KEYS:
+        monkeypatch.setenv(name, "synthetic")
+    monkeypatch.setattr(sys, "argv", ["verify_dashboard.py", *arguments])
+    getitem = type(os.environ).__getitem__
+
+    def reject_paper_reads(environ, key):
+        assert key not in helper.PAPER_KEYS
+        return getitem(environ, key)
+
+    def assert_scrubbed(*args):
+        assert not set(helper.PAPER_KEYS) & set(os.environ)
+
+    with monkeypatch.context() as patches:
+        patches.setattr(type(os.environ), "__getitem__", reject_paper_reads)
+        patches.setattr(helper, "start", assert_scrubbed)
+        patches.setattr(helper, "load", assert_scrubbed)
+        patches.setattr(helper, "doctor", assert_scrubbed)
+        patches.setattr(helper, "cleanup", assert_scrubbed)
+        if arguments == ["--help"]:
+            with pytest.raises(SystemExit) as exit_info:
+                helper.main()
+            assert exit_info.value.code == 0
+            assert_scrubbed()
+        else:
+            helper.main()
+
+
+def test_paper_launcher_refuses_missing_paper_keys(monkeypatch, tmp_path):
+    monkeypatch.delenv("ALPACA_PAPER_API_KEY", raising=False)
+    monkeypatch.setenv("ALPACA_API_KEY", "live-key")
+    with pytest.raises(RuntimeError, match="Paper credentials missing"):
+        helper.environment(tmp_path, paper_credentials={})
+
+
+def test_doctor_subprocesses_never_inherit_paper_keys(tmp_path, monkeypatch):
+    _, _, state = state_for(tmp_path, monkeypatch)
+    for name in helper.PAPER_KEYS:
+        monkeypatch.setenv(name, "synthetic")
+    state["processes"] = [
+        {"name": name, "pid": pid, "stamp": "started"}
+        for name, pid in (("api", 5001), ("dashboard", 5002))
+    ]
+    invoked = []
+
+    def run(command, *, env, **kwargs):
+        assert not set(helper.PAPER_KEYS) & env.keys()
+        invoked.append(command[0])
+        stdout = "started" if command[0] == "ps" else "5001"
+        return subprocess.CompletedProcess(command, 0, stdout=stdout)
+
+    monkeypatch.setattr(helper.subprocess, "run", run)
+    monkeypatch.setattr(helper.os, "getpgid", lambda pid: pid)
+    with pytest.raises(RuntimeError, match="dashboard port is not owned"):
+        helper.doctor(state)
+    assert invoked == ["ps", "lsof", "ps", "lsof"]
 
 
 def test_generated_vite_config_loads_with_isolated_environment_and_proxy(tmp_path):

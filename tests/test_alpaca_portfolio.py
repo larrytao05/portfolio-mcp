@@ -48,7 +48,7 @@ async def test_account_and_positions_preserve_decimal_strings_and_nulls() -> Non
     cash = snapshot.positions[1]
     assert cash.asset_class == "cash"
     assert str(cash.market_value) == "12.3400"
-    assert client.urls[-1] == "https://api.alpaca.markets/v2/positions"
+    assert client.urls[-1] == "https://paper-api.alpaca.markets/v2/positions"
     with pytest.raises(AccountNotFoundError):
         await provider.get_holdings("different-id")
 

@@ -5,6 +5,8 @@ from typing import Mapping, Self
 from portfolio_mcp.provider import ProviderConfigurationError
 
 DEFAULT_SCHWAB_CALLBACK_URL = "https://127.0.0.1:8182"
+ALPACA_PAPER_URL = "https://paper-api.alpaca.markets"
+ALPACA_LIVE_URL = "https://api.alpaca.markets"
 
 
 @dataclass(frozen=True)
@@ -91,19 +93,39 @@ class ExecutionSettings:
 class AlpacaMarketDataSettings:
     api_key: str
     secret_key: str
+    trading_base_url: str = ALPACA_PAPER_URL
+    allow_live: bool = False
+
+    def __post_init__(self) -> None:
+        if self.trading_base_url not in {ALPACA_PAPER_URL, ALPACA_LIVE_URL}:
+            raise ProviderConfigurationError("Invalid ALPACA_TRADING_BASE_URL")
+        if self.trading_base_url == ALPACA_LIVE_URL and not self.allow_live:
+            raise ProviderConfigurationError(
+                "Live Alpaca requires ALPACA_ALLOW_LIVE=true"
+            )
+
+    @property
+    def trading_environment(self) -> str:
+        return "paper" if self.trading_base_url == ALPACA_PAPER_URL else "live"
 
     @classmethod
     def from_environment(
         cls, environment: Mapping[str, str] | None = None
     ) -> "AlpacaMarketDataSettings":
         source = os.environ if environment is None else environment
-        missing = [
-            name
-            for name in ("ALPACA_API_KEY", "ALPACA_SECRET_KEY")
-            if not source.get(name)
-        ]
+        base_url = source.get("ALPACA_TRADING_BASE_URL", ALPACA_PAPER_URL).rstrip("/")
+        allow_live = source.get("ALPACA_ALLOW_LIVE", "").lower() == "true"
+        key, secret = (
+            ("ALPACA_PAPER_API_KEY", "ALPACA_PAPER_SECRET_KEY")
+            if base_url == ALPACA_PAPER_URL
+            else ("ALPACA_API_KEY", "ALPACA_SECRET_KEY")
+        )
+        settings = cls(
+            source.get(key, ""), source.get(secret, ""), base_url, allow_live
+        )
+        missing = [name for name in (key, secret) if not source.get(name)]
         if missing:
             raise ProviderConfigurationError(
                 f"Missing required Alpaca configuration: {', '.join(missing)}"
             )
-        return cls(source["ALPACA_API_KEY"], source["ALPACA_SECRET_KEY"])
+        return settings

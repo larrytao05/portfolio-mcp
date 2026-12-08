@@ -156,6 +156,7 @@ export type TradingSettings = {
 
 export type OrderDraft = {
   id: string;
+  execution_environment?: "live" | "paper";
   account: { id: string; label: string; provider: string };
   instrument: { id: string; symbol: string; name: string; asset_class: string };
   instruction: {
@@ -445,6 +446,7 @@ export type IntradayHistory = {
 };
 
 export type BrokerOrderHistory = {
+  execution_environment?: "live" | "paper";
   account: Pick<Account, "id" | "label" | "provider">;
   coverage: "open_and_executed" | "executed_only" | "unsupported";
   freshness: string;

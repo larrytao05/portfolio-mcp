@@ -160,15 +160,41 @@ async def test_feed_denial_is_explicit_and_does_not_fallback():
     assert len(http.urls) == 2
 
 
-def test_alpaca_is_live_default_and_missing_configuration_is_explicit():
-    with pytest.raises(ProviderConfigurationError, match="ALPACA_API_KEY"):
+def test_alpaca_defaults_to_paper_and_does_not_fall_back_to_live_keys():
+    with pytest.raises(ProviderConfigurationError, match="ALPACA_PAPER_API_KEY"):
+        create_market_data_provider(
+            {"ALPACA_API_KEY": "synthetic", "ALPACA_SECRET_KEY": "synthetic"}
+        )
+    with pytest.raises(ProviderConfigurationError, match="ALPACA_PAPER_API_KEY"):
         create_market_data_provider({})
     assert isinstance(
         create_market_data_provider(
-            {"ALPACA_API_KEY": "synthetic", "ALPACA_SECRET_KEY": "synthetic"}
+            {
+                "ALPACA_PAPER_API_KEY": "synthetic",
+                "ALPACA_PAPER_SECRET_KEY": "synthetic",
+            }
         ),
         AlpacaMarketDataProvider,
     )
+
+
+def test_alpaca_accepts_only_known_hosts_and_requires_live_opt_in():
+    env = {
+        "ALPACA_TRADING_BASE_URL": "https://api.alpaca.markets",
+        "ALPACA_API_KEY": "synthetic",
+        "ALPACA_SECRET_KEY": "synthetic",
+    }
+    with pytest.raises(ProviderConfigurationError, match="ALPACA_ALLOW_LIVE"):
+        AlpacaMarketDataSettings.from_environment(env)
+    live = AlpacaMarketDataSettings.from_environment(
+        env | {"ALPACA_ALLOW_LIVE": "true"}
+    )
+    assert live.trading_environment == "live"
+    with pytest.raises(ProviderConfigurationError, match="ALPACA_TRADING_BASE_URL"):
+        AlpacaMarketDataSettings.from_environment(
+            env
+            | {"ALPACA_TRADING_BASE_URL": "https://paper-api.alpaca.markets.example"}
+        )
 
 
 def test_fixture_ticker_api_keeps_account_ownership_and_coverage(tmp_path):

@@ -60,6 +60,7 @@ class AlpacaMarketDataProvider:
         http_client: AlpacaHttpClient | None = None,
         clock: Callable[[], datetime] | None = None,
     ):
+        self._base_url = settings.trading_base_url
         self._client = http_client or UrllibAlpacaHttpClient()
         self._headers = {
             "APCA-API-KEY-ID": settings.api_key,
@@ -95,7 +96,7 @@ class AlpacaMarketDataProvider:
         ):
             return self._assets
         body = await self._get(
-            "https://api.alpaca.markets/v2/assets?status=active&asset_class=us_equity"
+            f"{self._base_url}/v2/assets?status=active&asset_class=us_equity"
         )
         if not isinstance(body, list):
             raise ProviderResponseError("Alpaca returned invalid assets")
@@ -202,7 +203,7 @@ class AlpacaMarketDataProvider:
         instrument = await self._instrument(instrument_id)
         now = self._now().astimezone(NY)
         calendar = await self._get(
-            "https://api.alpaca.markets/v2/calendar?"
+            f"{self._base_url}/v2/calendar?"
             + urlencode(
                 {"start": now.date().isoformat(), "end": now.date().isoformat()}
             )

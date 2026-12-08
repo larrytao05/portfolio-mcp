@@ -36,7 +36,7 @@ async def test_unknown_alpaca_order_reconciles_by_exact_client_id_and_is_throttl
     database = Database(f"sqlite:///{tmp_path / 'orders.sqlite'}")
     order = await create_unknown_order(database, now)
     routes = ConnectionStore(database)
-    routes.save_connection("live", "alpaca", "live", "server_env:alpaca", True)
+    routes.save_connection("live", "alpaca", "paper", "server_env:alpaca", True)
     with database.sessions.begin() as session:
         session.execute(
             update(AccountRouteRecord)
@@ -86,7 +86,7 @@ async def test_alpaca_reader_rejects_wrong_upstream_or_client_identity(tmp_path)
     database = Database(f"sqlite:///{tmp_path / 'orders.sqlite'}")
     order = await create_unknown_order(database, now)
     routes = ConnectionStore(database)
-    routes.save_connection("live", "alpaca", "live", "server_env:alpaca", True)
+    routes.save_connection("live", "alpaca", "paper", "server_env:alpaca", True)
     with database.sessions.begin() as session:
         session.execute(
             update(AccountRouteRecord)
