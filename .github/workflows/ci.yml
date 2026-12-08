@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: uv sync --locked
+      # The verify skill's own tests launch Vite and need lsof.
+      - run: npm --prefix dashboard ci
+      - run: command -v lsof || (sudo apt-get update && sudo apt-get install -y lsof)
+      - name: ruff format
+        run: uv run ruff format --check .
+      - name: ruff check
+        if: ${{ !cancelled() }}
+        run: uv run ruff check .
+      - name: pyright
+        if: ${{ !cancelled() }}
+        run: uv run pyright
+      - name: pytest
+        if: ${{ !cancelled() }}
+        run: uv run pytest
+
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: npm --prefix dashboard ci
+      - name: typecheck
+        run: npm --prefix dashboard run typecheck
+      - name: lint
+        if: ${{ !cancelled() }}
+        run: npm --prefix dashboard run lint
+      - name: test
+        if: ${{ !cancelled() }}
+        run: npm --prefix dashboard test -- --run
+      - name: build
+        if: ${{ !cancelled() }}
+        run: npm --prefix dashboard run build

@@ -215,7 +215,14 @@ def _make_tls_certificates(tmp_path: Path) -> tuple[Path, Path, Path]:
     server_csr = tmp_path / "server.csr"
     server_cert = tmp_path / "server.pem"
     extensions = tmp_path / "server.ext"
-    extensions.write_text("subjectAltName=DNS:localhost\n")
+    extensions.write_text(
+        "subjectAltName=DNS:localhost\n"
+        "basicConstraints=critical,CA:FALSE\n"
+        "keyUsage=critical,digitalSignature,keyEncipherment\n"
+        "extendedKeyUsage=serverAuth\n"
+        "subjectKeyIdentifier=hash\n"
+        "authorityKeyIdentifier=keyid\n"
+    )
     _openssl(
         "req",
         "-x509",
@@ -230,6 +237,8 @@ def _make_tls_certificates(tmp_path: Path) -> tuple[Path, Path, Path]:
         "1",
         "-subj",
         "/CN=Portfolio MCP test CA",
+        "-addext",
+        "keyUsage=critical,keyCertSign,cRLSign",
     )
     _openssl(
         "req",
