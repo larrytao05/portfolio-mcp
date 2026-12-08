@@ -7,14 +7,19 @@ const LEFT = 24, RIGHT = 876, TOP = 35, BOTTOM = 235;
 export function BacktestChart({ run, strategyName }: { run: BacktestRun; strategyName: string }) {
   const [inspection, setInspection] = useState<number | null>(null);
   const points = run.points.filter((point) =>
-    Number.isFinite(Number(point.strategy)) && Number.isFinite(Number(point.benchmark)));
+    Number.isFinite(Number(point.strategy)) && Number.isFinite(Number(point.benchmark))
+    && Number.isFinite(Date.parse(point.date)));
   if (points.length < 2) return <p className="chart-empty">This run has no equity curve to chart.</p>;
   const selectedIndex = Math.min(inspection ?? points.length - 1, points.length - 1);
   const selected = points[selectedIndex];
   const values = points.flatMap((point) => [Number(point.strategy), Number(point.benchmark)]);
   const min = Math.min(...values), max = Math.max(...values);
   const span = max - min || 1;
-  const x = (index: number) => LEFT + index / (points.length - 1) * (RIGHT - LEFT);
+  const times = points.map((point) => Date.parse(point.date));
+  const firstTime = times[0], timeSpan = times[times.length - 1] - firstTime;
+  const x = (index: number) => LEFT + (timeSpan > 0
+    ? (times[index] - firstTime) / timeSpan
+    : index / (points.length - 1)) * (RIGHT - LEFT);
   const y = (value: string) => BOTTOM - (Number(value) - min) / span * (BOTTOM - TOP);
   const path = (key: "strategy" | "benchmark") =>
     points.map((point, index) => `${index ? "L" : "M"} ${x(index).toFixed(1)} ${y(point[key]).toFixed(1)}`).join(" ");
@@ -46,7 +51,9 @@ export function BacktestChart({ run, strategyName }: { run: BacktestRun; strateg
               const box = event.currentTarget.getBoundingClientRect();
               if (!box.width) return;
               const ratio = Math.min(Math.max((event.clientX - box.left) / box.width, 0), 1);
-              setInspection(Math.round(ratio * (points.length - 1)));
+              const pointerX = LEFT + ratio * (RIGHT - LEFT);
+              setInspection(points.reduce((nearest, _point, index) =>
+                Math.abs(x(index) - pointerX) < Math.abs(x(nearest) - pointerX) ? index : nearest, 0));
             }} />
         </svg>
         <div className="chart-axis" aria-hidden="true">

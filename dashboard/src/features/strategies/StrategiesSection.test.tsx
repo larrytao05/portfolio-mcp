@@ -90,6 +90,7 @@ describe("StrategiesSection", () => {
 
     expect(await screen.findByRole("img", { name: "Alpha backtest against SPY, growth of 100" })).toBeTruthy();
     expect(container.querySelectorAll("path[data-series]")).toHaveLength(2);
+    expect(container.querySelector('path[data-series="strategy"]')?.getAttribute("d")).toContain("L 658.3 ");
     const metrics = screen.getByLabelText("Backtest metrics");
     expect(within(metrics).getByText("28.98%")).toBeTruthy();
     expect(within(metrics).getByText("58.240%")).toBeTruthy();
