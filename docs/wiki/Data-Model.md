@@ -11,6 +11,7 @@ preserve precision and timezone-aware timestamps normalized to UTC.
 | `accounts`, `positions`, `daily_account_values` | Saved accounts, one position per account and symbol, and one value per account and snapshot date. Refresh determines the snapshot date in America/New_York. Missing price, market value, or cost basis can be null. |
 | `refresh_runs`, `refresh_provider_outcomes`, `activities` | Saved refresh status, provider outcomes, and transaction history. |
 | `connections`, `account_routes`, `account_capabilities`, `schwab_account_mappings` | Connection and route state, account capabilities, and verified Schwab mappings. |
+| `bot_tokens`, `bot_token_calls` | Hashed, revocable per-bot API tokens and the audit of every call made with one. |
 | `trading_settings`, `order_drafts`, `orders`, `order_events` | Owner safeguards, reviewed order inputs, tracked orders, and their audit events. |
 | `mcp_authorizations`, `order_authorizations`, `cancellation_requests`, `order_reconciliation_gates` | Authorization, pending cancellation requests, and reconciliation state. |
 | `cancellation_attempts`, `imported_cancellation_events` | Cancellation state and event history for imported broker orders. |

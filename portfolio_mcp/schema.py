@@ -12,6 +12,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
@@ -427,6 +428,46 @@ class ImportedCancellationEventRecord(Base):
     broker_order_id: Mapped[str] = mapped_column(String(128), nullable=False)
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     state: Mapped[str] = mapped_column(String(32), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+
+
+class BotTokenRecord(Base):
+    __tablename__ = "bot_tokens"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('macro', 'research', 'post_trade_review')",
+            name="ck_bot_tokens_role",
+        ),
+        Index(
+            "ix_bot_tokens_active_name",
+            "name",
+            unique=True,
+            sqlite_where=text("revoked_at IS NULL"),
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    created_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(UtcTimestamp())
+
+
+class BotTokenCallRecord(Base):
+    __tablename__ = "bot_token_calls"
+    __table_args__ = (Index("ix_bot_token_calls_token_id", "token_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    token_id: Mapped[str | None] = mapped_column(String(32))
+    token_name: Mapped[str | None] = mapped_column(String(64))
+    role: Mapped[str | None] = mapped_column(String(32))
+    method: Mapped[str] = mapped_column(String(16), nullable=False)
+    path: Mapped[str] = mapped_column(String(512), nullable=False)
+    route: Mapped[str | None] = mapped_column(String(256))
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    status_code: Mapped[int] = mapped_column(Integer, nullable=False)
     occurred_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
 
 

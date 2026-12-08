@@ -1,3 +1,5 @@
+import os
+
 import uvicorn
 
 from portfolio_mcp.api import create_app
@@ -24,6 +26,7 @@ app = create_app(
     market_data_provider=market_data,
     configured_providers=providers,
     database_url=create_database_url(),
+    owner_token=os.environ.get("PORTFOLIO_OWNER_TOKEN") or None,
 )
 
 if __name__ == "__main__":

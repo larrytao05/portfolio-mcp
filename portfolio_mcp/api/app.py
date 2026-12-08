@@ -20,6 +20,11 @@ from portfolio_mcp.bootstrap import (
     create_schwab_settings,
     resolve_submission_validator,
 )
+from portfolio_mcp.bot_tokens import (
+    BotTokenStore,
+    install_bot_token_auth,
+    register_bot_token_routes,
+)
 from portfolio_mcp.cancellation_service import CancellationService
 from portfolio_mcp.config import ExecutionSettings, SchwabSettings
 from portfolio_mcp.connection_store import ConnectionBusyError, ConnectionStore
@@ -262,6 +267,7 @@ def create_app(
     schwab_readiness_service: SchwabReadinessService | None = None,
     execution_settings: ExecutionSettings | None = None,
     schwab_settings: SchwabSettings | None = None,
+    owner_token: str | None = None,
 ) -> FastAPI:
 
     service_clock = clock or (lambda: datetime.now(UTC))
@@ -475,6 +481,9 @@ def create_app(
         allow_methods=["GET", "POST"],
         allow_headers=[],
     )
+    bot_tokens = BotTokenStore(database)
+    install_bot_token_auth(app, bot_tokens, owner_token)
+    register_bot_token_routes(app, bot_tokens)
 
     @app.post("/api/connections/snaptrade/portal")
     async def snaptrade_portal(
