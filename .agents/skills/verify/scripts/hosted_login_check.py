@@ -20,9 +20,9 @@ CLOSED_PATHS = [
     "/api/connections",
     "/api/orders",
     "/api/trading/status",
-    "/openapi.json",
-    "/docs",
 ]
+# Not routed to the API on Vercel; must never serve the schema anonymously.
+SCHEMA_PATHS = ["/openapi.json", "/docs", "/api/openapi.json", "/api/docs"]
 
 
 def call(opener, base, path, body=None, headers=None):
@@ -60,6 +60,12 @@ def main() -> int:
     for path in CLOSED_PATHS:
         status, _ = call(anonymous, base, path)
         check(f"anonymous {path} is 401", status == 401)
+    for path in SCHEMA_PATHS:
+        status, body = call(anonymous, base, path)
+        check(
+            f"anonymous {path} does not serve the API schema",
+            status in {401, 404} and "openapi" not in body.lower(),
+        )
     status, _ = call(
         anonymous, base, "/api/health", headers={"Authorization": "Bearer guess"}
     )
