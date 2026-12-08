@@ -1307,3 +1307,29 @@ input, select { border-radius: 5px; }
   right: 0.75rem;
   z-index: 10;
 }
+.strategies-layout { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.strategy-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.strategy-card { display: grid; gap: 8px; width: 100%; text-align: left; border: 1px solid var(--line); border-radius: 8px; background: white; color: var(--ink); padding: 14px 16px; cursor: pointer; }
+.strategy-card:hover { background: #fafafa; }
+.strategy-card[aria-pressed="true"] { border-color: #b38a13; background: #fffaf1; }
+.strategy-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.strategy-card-summary { font-size: 13px; line-height: 1.5; }
+.strategy-card .muted { font-size: 12px; }
+.strategy-detail { min-width: 0; }
+.strategy-detail h4 { margin: 0; font-size: 14px; font-weight: 500; color: var(--muted); }
+.strategy-mandate { border-block: 1px solid var(--line); padding-block: 16px; margin-block: 16px 20px; }
+.strategy-mandate p { margin: 8px 0 14px; font-size: 14px; }
+.mandate-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px 16px; margin: 0; }
+.mandate-grid dt { font-size: 12px; color: var(--muted); }
+.mandate-grid dd { margin: 2px 0 0; font-size: 14px; font-weight: 500; }
+.backtest-run-picker { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.backtest-legend { list-style: none; display: flex; gap: 18px; flex-wrap: wrap; margin: 14px 0 0; padding: 0; font-size: 12px; }
+.backtest-legend li { display: flex; align-items: center; gap: 6px; }
+.legend-swatch { width: 16px; height: 3px; border-radius: 2px; }
+.legend-strategy { background: #b38a13; }
+.legend-benchmark { background: #596579; }
+.backtest-line-strategy { fill: none; stroke: #b38a13; stroke-width: 2.5; stroke-linejoin: round; }
+.backtest-line-benchmark { fill: none; stroke: #596579; stroke-width: 1.75; stroke-linejoin: round; stroke-dasharray: 5 4; }
+.backtest-chart .chart-axis { min-width: 56px; }
+.backtest-metrics { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-top: 20px; border-top: 1px solid var(--line); padding-top: 18px; }
+@media (max-width: 900px) { .strategies-layout { grid-template-columns: minmax(0, 1fr); } }
