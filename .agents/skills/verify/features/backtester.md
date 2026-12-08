@@ -33,6 +33,6 @@ Exit 0 with `RESULT: PASS` passes. `backtest_runs` is a new table, so also run t
 ## Gotchas
 
 - The golden return depends on the frozen fixture's adjusted closes. Do not regenerate the fixture or edit the golden figure to make the check pass; a different figure means the fill, cost or adjustment rules changed.
-- Every symbol a strategy names, plus SPY, needs a stored bar on every session of the window; a gap rejects the run instead of filling forward.
+- Every symbol a strategy names, plus SPY, needs a stored bar on every session of the window, where the sessions are the dates any stored symbol has a bar; a gap rejects the run instead of filling forward. A date missing from the whole store cannot be detected.
 - The decision on the last session is never filled, and the first session is always all cash.
 - A holdout run is still counted as a trial. Repeated holdout runs of one strategy defeat the holdout; the count makes that visible but does not block it.

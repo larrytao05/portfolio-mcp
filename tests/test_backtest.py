@@ -3,6 +3,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 
 from portfolio_mcp.backtest import (
@@ -24,7 +25,7 @@ from portfolio_mcp.price_store import (
     sync_universe,
     upsert_daily_bars,
 )
-from portfolio_mcp.schema import BacktestRunRecord
+from portfolio_mcp.schema import BacktestRunRecord, DailyBarRecord
 
 FIXTURE = Path(__file__).parent / "fixtures" / "daily_bars_2023_2024.csv"
 NOW = datetime(2026, 12, 8, 20, tzinfo=UTC)
@@ -275,6 +276,21 @@ def test_missing_or_misaligned_bars_fail_closed(tmp_path):
         run_backtest(database, BuyAndHold("IWM"), START, END)
     with pytest.raises(BacktestError, match="No stored bars for SPY"):
         run_backtest(database, BuyAndHold("SPY"), date(2022, 1, 1), date(2022, 6, 1))
+    assert list_backtest_runs(database) == []
+
+
+def test_session_missing_from_every_loaded_symbol_is_rejected(tmp_path):
+    database = fixture_database(tmp_path)
+    with database.sessions.begin() as session:
+        session.execute(
+            delete(DailyBarRecord).where(
+                DailyBarRecord.symbol == "SPY",
+                DailyBarRecord.bar_date == date(2023, 6, 1),
+            )
+        )
+
+    with pytest.raises(BacktestError, match="SPY has no stored bar for 2023-06-01"):
+        run_backtest(database, BuyAndHold("SPY"), START, END)
     assert list_backtest_runs(database) == []
 
 

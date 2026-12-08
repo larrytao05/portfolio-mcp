@@ -19,7 +19,7 @@ from portfolio_mcp.backtest.engine import (
 from portfolio_mcp.backtest.strategies import BuyAndHold
 from portfolio_mcp.database import Database
 from portfolio_mcp.price_store import DailyBar, read_daily_bars
-from portfolio_mcp.schema import BacktestRunRecord
+from portfolio_mcp.schema import BacktestRunRecord, DailyBarRecord
 
 BENCHMARK_SYMBOL = "SPY"
 # Sessions from this date on are the holdout: closed to ordinary runs.
@@ -72,6 +72,7 @@ def run_backtest(
         )
     symbols = sorted({*strategy.symbols, BENCHMARK_SYMBOL})
     bars = {symbol: read_daily_bars(database, symbol, start, end) for symbol in symbols}
+    _require_every_stored_session(database, bars, start, end)
     result = simulate(strategy, bars, initial_cash, costs)
     benchmark = simulate(
         BuyAndHold(BENCHMARK_SYMBOL),
@@ -129,6 +130,30 @@ def trial_count(database: Database, strategy: str) -> int:
             )
             or 0
         )
+
+
+def _require_every_stored_session(
+    database: Database,
+    bars: Mapping[str, Sequence[DailyBar]],
+    start: date,
+    end: date,
+) -> None:
+    """The sessions any stored symbol traded are the calendar for the window."""
+    with database.sessions() as session:
+        sessions = set(
+            session.scalars(
+                select(DailyBarRecord.bar_date)
+                .where(DailyBarRecord.bar_date >= start, DailyBarRecord.bar_date <= end)
+                .distinct()
+            )
+        )
+    for symbol, series in bars.items():
+        missing = sessions - {bar.bar_date for bar in series}
+        if series and missing:
+            raise BacktestError(
+                f"{symbol} has no stored bar for {min(missing)} "
+                f"({len(missing)} sessions missing in the window)"
+            )
 
 
 def _fingerprint(bars: Mapping[str, Sequence[DailyBar]]) -> str:
