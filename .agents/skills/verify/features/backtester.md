@@ -8,7 +8,7 @@ No dashboard surface yet: this is a backend check, not a browser journey. Run it
 - `look-ahead`: asking the view for a later date raises `LookAheadError`; the run is not recorded.
 - `runs`: `run_backtest` stores one `backtest_runs` row per run with annual return, maximum drawdown, Sharpe ratio, annual turnover, the equity curve, and the same figures for buy-and-hold SPY.
 - `trials`: `trial_number` counts every recorded run of a strategy name, whatever its parameters.
-- `holdout`: sessions from `HOLDOUT_START` (2025-01-01) are refused unless the run passes `holdout=True` (`--holdout`), and the row is flagged.
+- `holdout`: sessions from `HOLDOUT_START` (2025-01-01) are refused unless the run passes `holdout=True` (`--holdout`), and the row is flagged. A holdout run must start on or after `HOLDOUT_START`, so in-sample sessions never count toward holdout results.
 - `cli`: `uv run python -m portfolio_mcp.backtest --strategy buy_and_hold --start 2023-01-01 --end 2024-12-31` against the configured database.
 
 ## How to verify
@@ -26,7 +26,7 @@ It loads the frozen fixture into a new scratch SQLite database that it deletes a
 - `deterministic`: a repeated run has the same metrics and equity curve.
 - `trials`: four recorded runs give trial number 4.
 - `look-ahead`: a strategy that reads tomorrow's bar is rejected and nothing is recorded.
-- `holdout`: a window reaching 2025 is rejected without the holdout flag.
+- `holdout`: a window reaching 2025 is rejected without the holdout flag, and a holdout run starting before 2025 is rejected.
 
 Exit 0 with `RESULT: PASS` passes. `backtest_runs` is a new table, so also run the [Postgres suite](hosting.md#both-databases) for any change to it.
 

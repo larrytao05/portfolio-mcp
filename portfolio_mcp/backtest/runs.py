@@ -70,6 +70,11 @@ def run_backtest(
             f"Sessions from {HOLDOUT_START} are held out; "
             "pass holdout=True for a final out-of-sample run"
         )
+    if holdout and start < HOLDOUT_START:
+        raise HoldoutError(
+            f"A holdout run must start on or after {HOLDOUT_START}; "
+            "in-sample sessions would be recorded as holdout results"
+        )
     symbols = sorted({*strategy.symbols, BENCHMARK_SYMBOL})
     bars = {symbol: read_daily_bars(database, symbol, start, end) for symbol in symbols}
     _require_every_stored_session(database, bars, start, end)
