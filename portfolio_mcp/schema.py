@@ -535,3 +535,45 @@ class UniverseSymbolRecord(Base):
     avg_dollar_volume: Mapped[Decimal | None] = mapped_column(ExactDecimal())
     active: Mapped[bool] = mapped_column(Boolean, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+
+
+class BacktestRunRecord(Base):
+    __tablename__ = "backtest_runs"
+    __table_args__ = (UniqueConstraint("strategy", "trial_number"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    strategy: Mapped[str] = mapped_column(String(64), nullable=False)
+    params: Mapped[str] = mapped_column(Text, nullable=False)
+    trial_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    holdout: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    sessions: Mapped[int] = mapped_column(Integer, nullable=False)
+    initial_cash: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    fee_bps: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    slippage_bps: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    trade_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    final_equity: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    total_return: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    annual_return: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    max_drawdown: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    sharpe: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    turnover: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    benchmark_symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    benchmark_final_equity: Mapped[Decimal] = mapped_column(
+        ExactDecimal(), nullable=False
+    )
+    benchmark_total_return: Mapped[Decimal] = mapped_column(
+        ExactDecimal(), nullable=False
+    )
+    benchmark_annual_return: Mapped[Decimal] = mapped_column(
+        ExactDecimal(), nullable=False
+    )
+    benchmark_max_drawdown: Mapped[Decimal] = mapped_column(
+        ExactDecimal(), nullable=False
+    )
+    benchmark_sharpe: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    benchmark_turnover: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    data_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    equity_curve: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)

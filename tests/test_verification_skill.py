@@ -29,6 +29,7 @@ seeder = load_helper("seed_history")
 bot_token_check = load_helper("check_bot_tokens")
 sys.path.insert(0, str(SCRIPTS))
 memo_check = load_helper("check_memos")
+backtester_check = load_helper("verify_backtester")
 
 
 def state_for(tmp_path, monkeypatch):
@@ -339,3 +340,11 @@ def test_memo_check_passes_against_the_real_api(tmp_path, monkeypatch):
     )
     with pytest.raises(RuntimeError, match="macro rejected memo 0"):
         memo_check.check("", "-again")
+
+
+def test_backtester_check_passes_on_the_frozen_fixture(capsys):
+    assert backtester_check.main() == 0
+    output = capsys.readouterr().out
+    assert "PASS golden: buy-and-hold SPY returned 0.571730" in output
+    assert "PASS look-ahead" in output
+    assert output.strip().endswith("RESULT: PASS")
