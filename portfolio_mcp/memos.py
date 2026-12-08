@@ -324,9 +324,11 @@ def register_memo_routes(app: FastAPI, store: MemoStore) -> None:
                 "memo_requires_bot_token",
                 "Memos are written with the bot token for that memo type",
             )
-        body = await request.body()
-        if len(body) > MAX_BODY_BYTES:
-            return _error(413, "memo_too_large", "The memo is too large")
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > MAX_BODY_BYTES:
+                return _error(413, "memo_too_large", "The memo is too large")
         try:
             payload = json.loads(body, parse_constant=_reject_constant)
         except (ValueError, RecursionError):
