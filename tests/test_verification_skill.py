@@ -27,6 +27,7 @@ def load_helper(name):
 helper = load_helper("verify_dashboard")
 seeder = load_helper("seed_history")
 bot_token_check = load_helper("check_bot_tokens")
+backtester_check = load_helper("verify_backtester")
 
 
 def state_for(tmp_path, monkeypatch):
@@ -313,3 +314,11 @@ def test_bot_token_check_passes_against_the_real_api(tmp_path, monkeypatch):
     monkeypatch.setitem(bot_token_check.READS, "/api/accounts", {"macro", "research"})
     with pytest.raises(RuntimeError, match="macro GET /api/accounts"):
         bot_token_check.check("", "-again")
+
+
+def test_backtester_check_passes_on_the_frozen_fixture(capsys):
+    assert backtester_check.main() == 0
+    output = capsys.readouterr().out
+    assert "PASS golden: buy-and-hold SPY returned 0.571730" in output
+    assert "PASS look-ahead" in output
+    assert output.strip().endswith("RESULT: PASS")

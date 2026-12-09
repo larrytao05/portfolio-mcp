@@ -176,7 +176,7 @@ describe("App", () => {
     const { container } = renderApp();
     await screen.findByRole("heading", { name: "Portfolio Dashboard" });
     const panels = Array.from(container.querySelectorAll<HTMLDetailsElement>(".workspace-panel"));
-    expect(panels).toHaveLength(6);
+    expect(panels).toHaveLength(7);
     expect(panels.every((panel) => !panel.open)).toBe(true);
     const overview = container.querySelector("#overview")!;
     const positions = container.querySelector("#positions")!;
@@ -187,6 +187,9 @@ describe("App", () => {
     expect(panels[1].open).toBe(false);
     fireEvent.click(screen.getByRole("link", { name: "Accounts" }));
     expect(panels[1].open).toBe(true);
+    fireEvent.click(screen.getByRole("link", { name: "Strategies" }));
+    expect(panels[5].open).toBe(true);
+    expect(await screen.findByRole("heading", { name: "Strategies" })).toBeTruthy();
   });
 
   it("starts with visibly blocking trading safeguards", async () => {

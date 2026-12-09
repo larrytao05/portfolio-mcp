@@ -9,8 +9,8 @@ from portfolio_mcp.migration_guards import (
     is_postgresql,
 )
 
-revision: str = "20261208_0021"
-down_revision: str = "20261207_0020"
+revision: str = "20261208_0023"
+down_revision: str = "20261208_0021"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
