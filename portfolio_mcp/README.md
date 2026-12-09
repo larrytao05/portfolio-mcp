@@ -57,6 +57,10 @@ uv run python main.py
   from the environment.
 - `trading_service.py` and `execution.py` — validates drafts and performs only
   the guarded fake-order execution path.
+- `backtest/` — daily-bar backtester: `engine.py` replays a strategy one
+  session at a time with next-open fills, fee and slippage; `runs.py` records
+  each run and its buy-and-hold SPY benchmark in `backtest_runs`; `strategies.py`
+  holds the registered strategies. Run with `python -m portfolio_mcp.backtest`.
 - `server.py` — MCP tool server construction.
 
 ## Request and persistence flow
