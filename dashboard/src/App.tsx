@@ -20,6 +20,7 @@ import { MarketDataSection } from "./features/market-data/MarketDataSection";
 import { PositionsSection } from "./features/positions/PositionsSection";
 import { OrdersSection } from "./features/orders/OrdersSection";
 import { OverviewSection } from "./features/overview/OverviewSection";
+import { StrategiesSection } from "./features/strategies/StrategiesSection";
 import { RecordStrip } from "./features/record/RecordStrip";
 import { ExecutionStatus, TradeSection, TradingSettingsPanel } from "./features/trading/TradingPanels";
 
@@ -54,6 +55,7 @@ function Navigation() {
         ["activity", "Activity"],
         ["orders", "Orders"],
         ["market-data", "Market data"],
+        ["strategies", "Strategies"],
         ["settings", "Settings"],
         ["trade", "Trade"],
       ].map(([id, label]) => (
@@ -202,6 +204,10 @@ export function App() {
         <details className="workspace-panel">
           <summary>Market data</summary>
           <MarketDataSection accounts={accounts.data?.accounts ?? []} />
+        </details>
+        <details className="workspace-panel">
+          <summary>Strategies</summary>
+          <StrategiesSection />
         </details>
         <details className="workspace-panel">
           <summary>Trading &amp; settings</summary>
