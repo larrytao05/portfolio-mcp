@@ -10,7 +10,7 @@ from portfolio_mcp.migration_guards import (
 )
 
 revision: str = "20261208_0023"
-down_revision: str = "20261208_0021"
+down_revision: str = "20261208_0022"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

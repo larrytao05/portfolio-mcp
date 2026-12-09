@@ -14,6 +14,7 @@ Run the common path in [verify](../SKILL.md), then every sub-feature relevant to
 | [Hosting](hosting.md) | Suite on Postgres, owner sign-in/sign-out, closed-by-default hosted API |
 | [Bot tokens](bot-tokens.md) | Per-role read scopes, rejected order/cancel/mandate/credential paths, revocation, call audit |
 | [Risk limits and mandates](mandates.md) | Owner-only mandate create/update, hard limits, guard-blocked run, bot denial (scripted) |
+| [Analyst memos](memos.md) | Own-role writes only, malformed/injected memos rejected and not stored, owner reads of stored values (scripted) |
 | [Daily price store](price-store.md) | Universe, Alpaca daily-bar backfill and idempotency, frozen bar fixture (scripted, paper keys) |
 | [Backtester](backtester.md) | Golden buy-and-hold SPY return, next-open fills with costs, look-ahead and holdout rejection, trial count (scripted, no secrets) |
 

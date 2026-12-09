@@ -42,6 +42,7 @@ from portfolio_mcp.mandate_api import register_mandate_routes
 from portfolio_mcp.mandate_runs import MandateRunner
 from portfolio_mcp.mandates import MandateService
 from portfolio_mcp.mcp_authorization import McpAuthorizationService
+from portfolio_mcp.memos import MemoStore, register_memo_routes
 from portfolio_mcp.order_history import (
     OrderAuditFilters,
     OrderListFilters,
@@ -499,6 +500,7 @@ def create_app(
         audit_unknown_tokens=owner_login is None,
     )
     register_bot_token_routes(app, bot_tokens)
+    register_memo_routes(app, MemoStore(database))
     install_owner_login(app, owner_login)
     mandate_service = MandateService(database)
     register_mandate_routes(
