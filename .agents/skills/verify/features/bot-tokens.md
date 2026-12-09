@@ -14,4 +14,4 @@ Also confirm by hand:
 2. After the script, the dashboard common path still works unauthenticated on the fixture run (no `PORTFOLIO_OWNER_TOKEN` is set there).
 3. For owner-token changes, start the API separately with `PORTFOLIO_OWNER_TOKEN` set to a throwaway value and an isolated database, and confirm `/api/accounts` returns 401 without the header and 200 with it.
 
-Memo routes and mandate routes do not exist yet; their policy is covered by the API tests only, and must be labeled as that evidence.
+Mandate routes do not exist yet; their policy is covered by the API tests only, and must be labeled as that evidence. Memo writes have their own journey in [Analyst memos](memos.md).

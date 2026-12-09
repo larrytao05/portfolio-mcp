@@ -70,8 +70,8 @@ and `revoke TOKEN_ID` do the same against `PORTFOLIO_DATABASE_URL`.
 | `research` | The above, plus `GET /accounts`, one account, its positions and daily values, `GET /activity`, `GET /trading/status` |
 | `post_trade_review` | The above, plus `GET /orders`, `GET /orders/{order_id}`, `GET /order-audit` |
 
-Each role may also `POST /memos/{memo_role}` for its own role once the memo
-routes exist. Everything else returns 403 for every bot token: drafts,
+Each role may also `POST /memos/{memo_role}` for its own role (see
+[Analyst memos](#analyst-memos)). Everything else returns 403 for every bot token: drafts,
 confirmations, MCP authorizations, cancellations, refresh and reconcile,
 trading settings, connections, Schwab mapping and readiness, broker orders,
 token management, and any route not listed in `ROUTE_SCOPES` in
@@ -88,3 +88,26 @@ allow it. See [Trading safety](Trading-Safety.md) before using these endpoints.
 Clients should follow the response shape for the endpoint: several custom
 handlers return an `error` object with `code` and `message`, while standard
 FastAPI HTTP errors use `detail`.
+
+
+## Analyst memos
+
+The analyst bots post their research here. A memo is checked against a fixed
+schema before anything is stored: unknown fields, wrong types (a score sent as
+a string), out-of-range numbers, unknown regimes, control characters and
+non-http sources are rejected with 422 `invalid_memo`, and a rejected memo
+stores nothing. Scores are logged only; no order path reads them.
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /memos/{memo_role}` | Bot token only, and only for the token's own role. Returns 201 with the stored rows. The owner cannot write memos. |
+| `GET /memos` | Owner only. Newest first; filter with `memo_role` and `symbol`, page with `limit` and `before_id` (`next_before_id`). |
+| `GET /memos/{memo_id}` | Owner only. One stored row. |
+
+| Role | Body |
+| --- | --- |
+| `macro` | `as_of`, `regime` (`risk_on`, `neutral`, `defensive`), `confidence` (0 to 1), `summary`, optional `sources` |
+| `research` | `as_of`, `theses`: 1 to 60 entries with distinct symbols, each `symbol`, `score` (-1 to 1), `earnings_flag`, `confidence`, `thesis`, optional `bull_catalysts`, `bear_catalysts`, `invalidation`, `sources`. One bad entry rejects the whole memo. |
+| `post_trade_review` | `as_of`, `memo`, optional `sources` |
+
+`as_of` is an ISO date no later than tomorrow. Numbers must be JSON numbers.

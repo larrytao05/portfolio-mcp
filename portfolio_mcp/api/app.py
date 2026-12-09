@@ -38,6 +38,7 @@ from portfolio_mcp.execution import (
 )
 from portfolio_mcp.fixtures import FixtureMarketDataProvider, FixturePortfolioProvider
 from portfolio_mcp.mcp_authorization import McpAuthorizationService
+from portfolio_mcp.memos import MemoStore, register_memo_routes
 from portfolio_mcp.order_history import (
     OrderAuditFilters,
     OrderListFilters,
@@ -492,6 +493,7 @@ def create_app(
         audit_unknown_tokens=owner_login is None,
     )
     register_bot_token_routes(app, bot_tokens)
+    register_memo_routes(app, MemoStore(database))
     install_owner_login(app, owner_login)
 
     @app.post("/api/connections/snaptrade/portal")

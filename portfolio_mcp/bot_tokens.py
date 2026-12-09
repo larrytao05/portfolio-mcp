@@ -273,6 +273,7 @@ def install_bot_token_auth(
             return _rejection(
                 403, "bot_token_forbidden", "Bot tokens cannot call this endpoint"
             )
+        request.state.bot_token = token
         status_code = 500
         try:
             response = await call_next(request)
