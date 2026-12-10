@@ -50,8 +50,9 @@ from portfolio_mcp.schema import (
 from portfolio_mcp.trading_service import TradingValidationError
 
 PREMARKET = time(8, 30)
-SUMMARY_DELAY = timedelta(minutes=15)
 RECONCILE_AFTER_CLOSE = timedelta(minutes=30)
+# After the last reconcile, so the summary holds the day's final fills.
+SUMMARY_DELAY = RECONCILE_AFTER_CLOSE + timedelta(minutes=5)
 BAR_LOOKBACK = timedelta(days=7)
 STALE_DATA = "stale_data"
 UNKNOWN_ORDER = "unknown_order"

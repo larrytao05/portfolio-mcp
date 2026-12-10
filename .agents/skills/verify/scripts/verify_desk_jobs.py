@@ -253,7 +253,7 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
     tick(DAY, "09:47")
     repeat = tick(DAY, "09:47")
     tick(DAY, "15:30")
-    tick(DAY, "16:15")
+    tick(DAY, "16:35")
     after = tick(DAY, "16:50")
 
     runs = client.get(
