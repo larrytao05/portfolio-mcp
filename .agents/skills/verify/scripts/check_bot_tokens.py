@@ -26,6 +26,11 @@ REJECTED = (
     ("POST", "/api/bot-tokens"),
     ("GET", "/api/bot-token-calls"),
     ("POST", "/api/mandates"),
+    ("GET", "/api/mandates"),
+    ("PUT", "/api/mandates/example"),
+    ("POST", "/api/mandates/example/runs"),
+    ("GET", "/api/risk/limits"),
+    ("PUT", "/api/risk/limits"),
 )
 
 

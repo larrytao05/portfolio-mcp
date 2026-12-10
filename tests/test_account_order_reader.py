@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import update
@@ -117,3 +118,39 @@ async def test_alpaca_reader_rejects_wrong_upstream_or_client_identity(tmp_path)
             order.account_id, order.client_order_id
         )
     assert len(http.calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_alpaca_reader_lists_open_orders_for_the_symbol(tmp_path):
+    now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
+    database = Database(f"sqlite:///{tmp_path / 'orders.sqlite'}")
+    order = await create_unknown_order(database, now)
+    routes = ConnectionStore(database)
+    routes.save_connection("live", "alpaca", "paper", "server_env:alpaca", True)
+    with database.sessions.begin() as session:
+        session.execute(
+            update(AccountRouteRecord)
+            .where(AccountRouteRecord.account_id == order.account_id)
+            .values(connection_id="live", upstream_account_id="upstream")
+        )
+    outside = {
+        "id": "outside",
+        "client_order_id": "placed-elsewhere",
+        "symbol": order.symbol,
+        "side": "buy",
+        "type": "market",
+        "qty": "3",
+        "status": "new",
+    }
+    http = FakeAlpacaHttp((200, [outside]))
+    source = AlpacaPortfolioProvider(
+        AlpacaMarketDataSettings("synthetic", "synthetic"), http_client=http
+    )
+    reader = AccountOrderReader(database, source, None)
+    (found,) = await reader.open_orders(order.account_id, order.symbol)
+    assert (found.broker_order_id, found.side) == ("outside", "buy")
+    assert (found.quantity, found.limit_price) == (Decimal("3"), None)
+    assert "status=open" in http.calls[-1]
+    http.account = "wrong-upstream"
+    with pytest.raises(ProviderAuthorizationError):
+        await reader.open_orders(order.account_id, order.symbol)

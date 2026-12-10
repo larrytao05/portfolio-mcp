@@ -45,6 +45,7 @@ SENSITIVE_WORDS = (
     "confirm",
     "authorization",
     "mandate",
+    "risk",
     "connection",
     "schwab",
     "settings",
@@ -61,10 +62,6 @@ def build(tmp_path, owner_token=None):
         database_url=f"sqlite:///{tmp_path / 'portfolio.db'}",
         owner_token=owner_token,
     )
-
-    @app.post("/api/mandates")
-    async def create_mandate() -> dict[str, str]:
-        return {"mandate": "created"}
 
     return app, TestClient(app)
 
@@ -101,6 +98,7 @@ def concrete(path):
         "connection_id",
         "provider_route",
         "token_id",
+        "mandate_id",
         "memo_id",
     ):
         path = path.replace(f"{{{name}}}", "example")
@@ -175,7 +173,7 @@ def test_new_routes_are_denied_until_listed(tmp_path) -> None:
                 headers=bearer(token),
             )
             assert response.status_code == 403, f"{role} {path}"
-    assert client.post("/api/mandates").json() == {"mandate": "created"}
+    assert client.post("/api/mandates").status_code == 422
 
 
 def test_memo_write_is_limited_to_the_tokens_own_role(tmp_path) -> None:

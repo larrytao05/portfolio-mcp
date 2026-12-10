@@ -312,7 +312,7 @@ def test_bot_token_check_passes_against_the_real_api(tmp_path, monkeypatch):
 
     monkeypatch.setattr(bot_token_check, "call", call)
 
-    assert bot_token_check.check("") == 47
+    assert bot_token_check.check("") == 62
     monkeypatch.setitem(bot_token_check.READS, "/api/accounts", {"macro", "research"})
     with pytest.raises(RuntimeError, match="macro GET /api/accounts"):
         bot_token_check.check("", "-again")

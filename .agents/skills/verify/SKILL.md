@@ -139,6 +139,7 @@ The helper checks the saved checkout/run paths and process creation stamps, sign
 ## Helpers
 
 - `scripts/verify_dashboard.py`: executable `start [--history | --paper]`, `doctor RUN_DIR`, and `cleanup RUN_DIR` commands above. Requires Python 3.12+, Node, locked project dependencies, and `lsof` on macOS/Linux.
+- `scripts/check_mandates.py RUN_DIR`: risk limits and mandates on a fixture run. See [Risk limits and mandates](features/mandates.md).
 - `scripts/postgres_suite.py`: runs `uv run pytest` against a throwaway Postgres container; required for persistence or migration changes. `scripts/hosted_login_check.py URL`: read-only proof that a hosted deployment refuses callers without the owner session. See [Hosting](features/hosting.md).
 - `scripts/check_bot_tokens.py`: executable `RUN_DIR` check for [bot tokens](features/bot-tokens.md) against a running fixture run. Creates and revokes its own tokens in the isolated database only.
 - `scripts/check_memos.py`: executable `RUN_DIR` check for [analyst memos](features/memos.md) against a running fixture run. Creates and revokes its own tokens and leaves four memo rows in the isolated database only.

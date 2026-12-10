@@ -16,6 +16,7 @@ class OrderEventActor(StrEnum):
     DASHBOARD = "dashboard"
     MCP = "mcp"
     SYSTEM = "system"
+    STRATEGY = "strategy"
 
 
 class OrderEventType(StrEnum):
@@ -61,6 +62,8 @@ class OrderEventCode(StrEnum):
     STALE = "stale"
     PROVIDER_ERROR = "provider_error"
     CANCELED = "canceled"
+    MANDATE_REJECTED = "mandate_rejected"
+    RISK_LIMIT_REACHED = "risk_limit_reached"
 
 
 class OrderStatusSource(StrEnum):
@@ -322,7 +325,9 @@ _EVENT_DETAILS: dict[OrderEventType, EventDetailsSchema] = {
         frozenset({"authorization_id", "action"}),
     ),
     OrderEventType.AUTHORIZATION_CONSUMED: EventDetailsSchema(
-        frozenset({"authorization_id", "action"}),
+        frozenset(
+            {"authorization_id", "action", "mandate_id", "mandate_version", "run_id"}
+        ),
         frozenset({"authorization_id", "action"}),
     ),
     OrderEventType.AUTHORIZATION_FAILED: EventDetailsSchema(

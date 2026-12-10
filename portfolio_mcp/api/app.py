@@ -33,10 +33,14 @@ from portfolio_mcp.direct_schwab_orders import DirectSchwabOrders
 from portfolio_mcp.execution import (
     ExecutionProvider,
     FixtureExecutionProvider,
+    OpenOrderReader,
     OrderReadProvider,
     OrderState,
 )
 from portfolio_mcp.fixtures import FixtureMarketDataProvider, FixturePortfolioProvider
+from portfolio_mcp.mandate_api import register_mandate_routes
+from portfolio_mcp.mandate_runs import MandateRunner
+from portfolio_mcp.mandates import MandateService
 from portfolio_mcp.mcp_authorization import McpAuthorizationService
 from portfolio_mcp.memos import MemoStore, register_memo_routes
 from portfolio_mcp.order_history import (
@@ -416,6 +420,14 @@ def create_app(
     if direct_schwab_orders is None and schwab_transport is not None:
         direct_schwab_orders = DirectSchwabOrders(database, schwab_transport)
 
+    order_reader = order_read_provider
+    if order_reader is None and type(execution) is FixtureExecutionProvider:
+        order_reader = execution
+    alpaca_source = sources.get("alpaca")
+    if order_read_provider is None and isinstance(
+        alpaca_source, AlpacaPortfolioProvider
+    ):
+        order_reader = AccountOrderReader(database, alpaca_source, order_reader)
     recover_on_reads = submission_service is None
     submission_service = (
         submission_service
@@ -428,6 +440,9 @@ def create_app(
             trading_guard,
             mcp_auth_service=active_mcp_auth,
             provider_for_account=execution_for_account,
+            open_order_reader=(
+                order_reader if isinstance(order_reader, OpenOrderReader) else None
+            ),
         )
     )
     active_cancellation_service = (
@@ -450,14 +465,6 @@ def create_app(
             provider_for_account=execution_for_account,
         )
     )
-    order_reader = order_read_provider
-    if order_reader is None and type(execution) is FixtureExecutionProvider:
-        order_reader = execution
-    alpaca_source = sources.get("alpaca")
-    if order_read_provider is None and isinstance(
-        alpaca_source, AlpacaPortfolioProvider
-    ):
-        order_reader = AccountOrderReader(database, alpaca_source, order_reader)
     reconciliation = (
         OrderReconciliationService(database, order_reader, service_clock)
         if order_reader is not None
@@ -495,6 +502,20 @@ def create_app(
     register_bot_token_routes(app, bot_tokens)
     register_memo_routes(app, MemoStore(database))
     install_owner_login(app, owner_login)
+    mandate_service = MandateService(database)
+    register_mandate_routes(
+        app,
+        database,
+        mandate_service,
+        MandateRunner(
+            database,
+            mandate_service,
+            market_data,
+            draft_service,
+            submission_service,
+            service_clock,
+        ),
+    )
 
     @app.post("/api/connections/snaptrade/portal")
     async def snaptrade_portal(

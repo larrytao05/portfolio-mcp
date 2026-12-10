@@ -26,8 +26,11 @@ from portfolio_mcp.execution import (
     ExecutionPreflightError,
     ExecutionProvider,
     ExecutionResult,
+    FixtureExecutionProvider,
+    OpenOrderReader,
     OrderState,
 )
+from portfolio_mcp.mandates import MandateError, MandateService
 from portfolio_mcp.mcp_authorization import McpAuthorizationService
 from portfolio_mcp.order_authorization_store import authorization_for_draft
 from portfolio_mcp.order_cancellation_store import (
@@ -57,11 +60,13 @@ from portfolio_mcp.order_submission_store import (
     record_draft_expiry,
     save_order_draft,
 )
+from portfolio_mcp.portfolio_risk import RISK_STATE_UNAVAILABLE
 from portfolio_mcp.portfolio_store import (
     account_capability,
 )
 from portfolio_mcp.portfolio_store import stored_account as load_stored_account
 from portfolio_mcp.provider import MarketDataProvider, PortfolioProvider
+from portfolio_mcp.risk_state import own_order_ids, risk_limits
 from portfolio_mcp.stored_orders import (
     ConcurrentOrderUpdate,
     OrderDraft,
@@ -70,6 +75,7 @@ from portfolio_mcp.stored_orders import (
 )
 from portfolio_mcp.submission_locks import SubmissionLockError
 from portfolio_mcp.trading_safety import (
+    RISK_MESSAGES,
     GuardDecision,
     TradeIntent,
     TradingGuard,
@@ -99,6 +105,14 @@ def _authorization_failure_code(value: str) -> OrderEventCode:
         return OrderEventCode(value)
     except ValueError:
         return OrderEventCode.VALIDATION_FAILED
+
+
+def _mandate_failure_code(value: str) -> OrderEventCode:
+    if value.startswith("mandate_"):
+        return OrderEventCode.MANDATE_REJECTED
+    if value in RISK_MESSAGES:
+        return OrderEventCode.RISK_LIMIT_REACHED
+    return _authorization_failure_code(value)
 
 
 class OrderDraftService:
@@ -238,8 +252,16 @@ class OrderSubmissionService:
         trading_guard: TradingGuard | None = None,
         mcp_auth_service: McpAuthorizationService | None = None,
         provider_for_account: Callable[[str], ExecutionProvider] | None = None,
+        mandate_service: MandateService | None = None,
+        open_order_reader: OpenOrderReader | None = None,
     ) -> None:
         self._database = database
+        if open_order_reader is None and isinstance(
+            execution_provider, FixtureExecutionProvider
+        ):
+            open_order_reader = execution_provider
+        self._open_orders = open_order_reader
+        self._mandates = mandate_service or MandateService(database)
         self._execution_provider = execution_provider
         self._provider_for_account = provider_for_account or (
             lambda _account_id: execution_provider
@@ -342,6 +364,54 @@ class OrderSubmissionService:
 
         return await self._execute_submission(draft, OrderEventActor.MCP)
 
+    async def submit_by_mandate(
+        self, draft_id: str, mandate_id: str, run_id: str
+    ) -> StoredOrder:
+        """Submit a draft under a mandate's bounds instead of a one-time code."""
+        attempt_id = uuid4()
+        try:
+            with self._submission_claim(draft_id):
+                draft = order_draft(self._database, draft_id)
+                if draft is None:
+                    raise TradingValidationError(
+                        "draft_not_found", "Order draft not found"
+                    )
+                now = _utc_now(self._clock())
+                if now > draft.expires_at:
+                    raise TradingValidationError(
+                        "draft_expired", "Order draft has expired"
+                    )
+                if order_for_draft(self._database, draft_id) is not None:
+                    raise TradingValidationError(
+                        "draft_already_submitted",
+                        "An order has already been created for this draft",
+                    )
+                external = await self._external_buys(draft, mandated=True)
+                _require_guard(
+                    self._trading_guard,
+                    replace(_trade_intent(draft), external_buy_notional=external),
+                )
+                try:
+                    self._mandates.authorize(draft, mandate_id, run_id, now, external)
+                except MandateError as error:
+                    raise TradingValidationError(error.code, str(error)) from error
+                return await self._execute_submission(
+                    draft, OrderEventActor.STRATEGY, external
+                )
+        except TradingValidationError as error:
+            if error.code in {"submission_in_progress", "submission_lock_unavailable"}:
+                raise
+            record_authorization_failure(
+                self._database,
+                attempt_id=attempt_id,
+                draft_id=draft_id,
+                action="submit",
+                actor=OrderEventActor.STRATEGY,
+                code=_mandate_failure_code(error.code),
+                occurred_at=_utc_now(self._clock()),
+            )
+            raise
+
     @contextmanager
     def _submission_claim(self, draft_id: str) -> Iterator[None]:
         try:
@@ -359,8 +429,53 @@ class OrderSubmissionService:
                 "be acquired",
             ) from error
 
+    async def _external_buys(self, draft: OrderDraft, *, mandated: bool) -> Decimal:
+        """Notional of open broker buys in this symbol placed outside this app."""
+        zero = Decimal("0")
+        if draft.side != "buy":
+            return zero
+        capped = risk_limits(self._database)[0].max_position_weight is not None
+        if not mandated and not capped:
+            return zero
+        unavailable = TradingValidationError(
+            RISK_STATE_UNAVAILABLE, RISK_MESSAGES[RISK_STATE_UNAVAILABLE]
+        )
+        if self._open_orders is None or draft.estimated_notional is None:
+            raise unavailable
+        price = max(
+            draft.estimated_notional / draft.quantity,
+            draft.quote_ask_price or zero,
+            draft.quote_last_price or zero,
+        )
+        try:
+            orders = await self._open_orders.open_orders(draft.account_id, draft.symbol)
+        except Exception as error:
+            raise unavailable from error
+        own = own_order_ids(self._database, draft.account_id)
+        total = zero
+        for order in orders:
+            if order.broker_order_id in own or order.client_order_id in own:
+                continue
+            if order.side == "sell":
+                continue
+            quantity = order.quantity
+            limit = order.limit_price
+            if (
+                order.side != "buy"
+                or quantity is None
+                or not quantity.is_finite()
+                or quantity <= 0
+                or (limit is not None and (not limit.is_finite() or limit <= 0))
+            ):
+                raise unavailable
+            total += quantity * (limit if limit is not None else price)
+        return total
+
     async def _execute_submission(
-        self, draft: OrderDraft, actor: OrderEventActor
+        self,
+        draft: OrderDraft,
+        actor: OrderEventActor,
+        external_buys: Decimal | None = None,
     ) -> StoredOrder:
         await self._validator(draft, _utc_now(self._clock()))
         execution_provider = self._provider_for_account(draft.account_id)
@@ -383,6 +498,8 @@ class OrderSubmissionService:
             raise TradingValidationError(
                 "execution_unsupported", "This account cannot submit orders"
             )
+        if external_buys is None:
+            external_buys = await self._external_buys(draft, mandated=False)
         now = _utc_now(self._clock())
         if now > draft.expires_at:
             raise TradingValidationError("draft_expired", "Order draft has expired")
@@ -415,7 +532,12 @@ class OrderSubmissionService:
             self._require_fresh_market_quote(draft, final_now)
             checked = await self._validator(draft, final_now)
             _require_guard(
-                self._trading_guard, checked.intent if checked else _trade_intent(draft)
+                self._trading_guard,
+                replace(
+                    checked.intent if checked else _trade_intent(draft),
+                    draft_id=draft.id,
+                    external_buy_notional=external_buys,
+                ),
             )
             command = replace(
                 command,
@@ -821,8 +943,10 @@ class OrderCancellationService:
         clock: Callable[[], datetime] | None = None,
         mcp_auth_service: McpAuthorizationService | None = None,
         provider_for_account: Callable[[str], ExecutionProvider] | None = None,
+        mandate_service: MandateService | None = None,
     ) -> None:
         self._database = database
+        self._mandates = mandate_service or MandateService(database)
         self._execution_provider = execution_provider
         self._provider_for_account = provider_for_account
         self._clock = clock or (lambda: datetime.now(UTC))

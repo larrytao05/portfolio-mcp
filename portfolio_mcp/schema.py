@@ -343,7 +343,8 @@ class OrderEventRecord(Base):
     __table_args__ = (
         UniqueConstraint("deduplication_key"),
         CheckConstraint(
-            "actor IN ('dashboard', 'mcp', 'system')", name="ck_order_events_actor"
+            "actor IN ('dashboard', 'mcp', 'system', 'strategy')",
+            name="ck_order_events_actor",
         ),
         CheckConstraint(
             "event_type IN ("
@@ -535,6 +536,73 @@ class UniverseSymbolRecord(Base):
     avg_dollar_volume: Mapped[Decimal | None] = mapped_column(ExactDecimal())
     active: Mapped[bool] = mapped_column(Boolean, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+
+
+class RiskLimitsRecord(Base):
+    __tablename__ = "risk_limits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    max_position_weight: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    max_daily_loss_pct: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    max_drawdown_pct: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class StrategyMandateRecord(Base):
+    __tablename__ = "strategy_mandates"
+    __table_args__ = (
+        CheckConstraint(
+            "environment IN ('paper', 'fixture')",
+            name="ck_strategy_mandates_environment",
+        ),
+        Index(
+            "ix_strategy_mandates_strategy_account",
+            "strategy_id",
+            "account_id",
+            unique=True,
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    strategy_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    account_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    environment: Mapped[str] = mapped_column(String(16), nullable=False)
+    allowed_symbols_json: Mapped[str] = mapped_column(Text, nullable=False)
+    max_position_weight: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    max_daily_notional_usd: Mapped[Decimal] = mapped_column(
+        ExactDecimal(), nullable=False
+    )
+    max_daily_orders: Mapped[int] = mapped_column(Integer, nullable=False)
+    max_daily_loss_pct: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    max_drawdown_pct: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    market_hours_only: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class MandateOrderRecord(Base):
+    __tablename__ = "mandate_orders"
+    __table_args__ = (
+        Index("ix_mandate_orders_mandate_date", "mandate_id", "trading_date"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    draft_id: Mapped[str] = mapped_column(
+        ForeignKey("order_drafts.id"), nullable=False, unique=True
+    )
+    mandate_id: Mapped[str] = mapped_column(
+        ForeignKey("strategy_mandates.id"), nullable=False
+    )
+    mandate_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    run_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    side: Mapped[str] = mapped_column(String(8), nullable=False)
+    notional_usd: Mapped[Decimal] = mapped_column(ExactDecimal(), nullable=False)
+    trading_date: Mapped[date] = mapped_column(Date, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
 
 
 class BacktestRunRecord(Base):
