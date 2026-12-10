@@ -167,13 +167,14 @@ class DeskJobStore:
             raise DeskJobError(
                 "validation_error", "run_at must be HH:MM in New York time"
             )
-        self.build(schedule)
+        strategy = self.build(schedule)
         with self._db.sessions.begin() as session:
+            # The built strategy's params include defaults, as a backtest's do.
             revision = resolve_revision(
                 session,
                 schedule.strategy_id,
                 schedule.strategy,
-                schedule.params,
+                strategy.params,
                 self._db.now(),
             )
             record = session.get(StrategyScheduleRecord, schedule.strategy_id)
