@@ -138,7 +138,7 @@ function rulesOf(draft: Draft, menu: RuleMenu): Rules {
     drafts.map(({ left, op, right }) => ({ left: measureOf(left, menu), op, right: measureOf(right, menu) }));
   return {
     version: menu.version,
-    universe: menu.symbols.filter((symbol) => draft.universe.includes(symbol)),
+    universe: draft.universe,
     entry: conditions(draft.entry),
     exit: conditions(draft.exit),
     rank: draft.ranked ? { by: measureOf(draft.rankBy, menu), order: draft.rankOrder, top: Number(draft.rankTop) } : null,
@@ -275,7 +275,7 @@ export function StrategyAuthoringForm({ menu, strategy, source, onSaved, onCance
           <ol>{review.data.rules_text.map((line) => <li key={line}>{line}</li>)}</ol>
           <div className="backtest-form-actions">
             <button type="button" className="button-primary" disabled={save.isPending || !id.trim() || !description.trim()}
-              onClick={() => save.mutate({ id: id.trim(), description, rules: review.data.rules })}>
+              onClick={() => save.mutate({ id: id.trim(), description, rules: review.data.rules, revision: nextRevision })}>
               {save.isPending ? "Saving…" : `Save as revision ${nextRevision}`}
             </button>
             {save.isError && <p className="inline-alert" role="alert">Not saved: {save.error.message}</p>}

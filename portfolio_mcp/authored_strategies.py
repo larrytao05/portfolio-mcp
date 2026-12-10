@@ -95,8 +95,12 @@ def save_authored(
     description: str,
     rules: object,
     reserved: Container[str] = (),
+    expected_revision: int | None = None,
 ) -> AuthoredRevision:
-    """Save a new immutable revision; earlier revisions are never changed."""
+    """Save a new immutable revision; earlier revisions are never changed.
+
+    expected_revision is the number the owner was told this save would get.
+    """
     if not STRATEGY_ID.fullmatch(strategy_id):
         raise BacktestError(
             "Name must be 1-64 letters, digits, '.', '_', ':' or '-', "
@@ -127,9 +131,20 @@ def save_authored(
                 and latest.description == description
             ):
                 raise BacktestError(f"Nothing changed since revision {latest.revision}")
+            revision = (latest.revision if latest else 0) + 1
+            if expected_revision == 1 and latest is not None:
+                raise BacktestError(
+                    "That name is already a saved strategy; "
+                    "open it and edit it as a new revision"
+                )
+            if expected_revision not in (None, revision):
+                raise BacktestError(
+                    f"This save would be revision {revision}, "
+                    f"not {expected_revision}; reload and review again"
+                )
             record = StrategyRevisionRecord(
                 strategy_id=strategy_id,
-                revision=(latest.revision if latest else 0) + 1,
+                revision=revision,
                 strategy=RULES_STRATEGY,
                 params_json=encoded,
                 description=description,

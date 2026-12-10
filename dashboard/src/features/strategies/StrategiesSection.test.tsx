@@ -306,7 +306,7 @@ describe("StrategiesSection", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Save as revision 1" }));
 
     expect(await screen.findByRole("region", { name: "Saved rules" })).toBeTruthy();
-    expect(api.saveStrategy.mock.calls[0][0]).toEqual({ id: "my-trend", description: "Hold what trends.", rules: reviewed.rules });
+    expect(api.saveStrategy.mock.calls[0][0]).toEqual({ id: "my-trend", description: "Hold what trends.", rules: reviewed.rules, revision: 1 });
     expect(screen.getByRole("article", { name: "my-trend details" })).toBeTruthy();
     expect(screen.getByText("Hold what trends.")).toBeTruthy();
   });

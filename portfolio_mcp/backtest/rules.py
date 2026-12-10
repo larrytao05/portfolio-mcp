@@ -445,6 +445,12 @@ class _Series:
         return left < right and before >= other
 
 
+def _equal_share(parts: int) -> Decimal:
+    """1/parts, never rounded up: the parts must not add up to more than 1."""
+    share = Decimal(1) / parts
+    return share if share * parts <= 1 else share.next_minus()
+
+
 class RulesStrategy:
     """Runs one saved rule set. Its only parameter is the canonical rules text."""
 
@@ -485,6 +491,10 @@ class RulesStrategy:
             self._reset()
             done = 0
         for symbol, bars in history.items():
+            if [bar.bar_date for bar in bars[done:]] != days[done:]:
+                raise BacktestError(
+                    f"{symbol} and {rules.universe[0]} cover different sessions"
+                )
             self._series[symbol].extend([bar.adjusted_close for bar in bars[done:]])
         for index in range(done, len(days)):
             self._selections.append(self._select(index))
@@ -498,9 +508,9 @@ class RulesStrategy:
         if rules.weighting == "fixed":
             share = (rules.percent or Decimal(0)) / _HUNDRED
         elif rules.weighting == "equal_selected":
-            share = Decimal(1) / len(today) if today else Decimal(0)
+            share = _equal_share(len(today)) if today else Decimal(0)
         else:
-            share = Decimal(1) / rules.slots
+            share = _equal_share(rules.slots)
         return {
             symbol: share if symbol in today else Decimal(0)
             for symbol in rules.universe

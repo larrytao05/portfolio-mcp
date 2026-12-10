@@ -76,6 +76,7 @@ class RulesRequest(BaseModel):
 class SaveStrategyRequest(RulesRequest):
     id: str
     description: str
+    revision: int | None = None
 
 
 def _bounded(value: str, label: str, low: Decimal, high: Decimal) -> Decimal:
@@ -382,7 +383,12 @@ def register_desk_view_routes(
         """Saves rules as a new revision. It activates nothing and places no orders."""
         try:
             saved = save_authored(
-                database, request.id, request.description, request.rules, registry
+                database,
+                request.id,
+                request.description,
+                request.rules,
+                registry,
+                request.revision,
             )
         except BacktestError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error

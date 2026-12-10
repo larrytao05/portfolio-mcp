@@ -10,6 +10,7 @@ from portfolio_mcp.backtest import (
     BacktestError,
     MovingAverageTrend,
     RulesStrategy,
+    decide,
     list_backtest_runs,
     simulate,
 )
@@ -428,6 +429,72 @@ def test_a_schedule_runs_saved_rules_through_the_rules_engine(tmp_path):
     assert built.symbols == ("SPY", "TLT")
     # The schedule points at the saved revision instead of minting another.
     assert schedule.revision == 1
+
+
+def test_a_schedule_cannot_hide_or_mint_authored_revisions(tmp_path):
+    ctx, client = build(tmp_path, owner_token="owner-test-token")
+    save(client)
+    unsaved = RulesStrategy(json.dumps(rules(rebalance="daily"))).params["rules"]
+    for body in (
+        {"strategy": "buy_and_hold", "params": {"symbol": "SPY"}},
+        {"strategy": "rules", "params": {"rules": unsaved}},
+    ):
+        response = client.put(
+            "/api/strategy-schedules/my-trend",
+            json={**body, "run_at": "09:45", "active": False},
+            headers=OWNER,
+        )
+        assert response.status_code == 422, response.text
+    listed = client.get("/api/strategies", headers=OWNER).json()["strategies"]
+    mine = next(item for item in listed if item["id"] == "my-trend")
+    assert [saved["revision"] for saved in mine["revisions"]] == [1]
+
+
+def test_a_description_only_revision_does_not_repin_a_schedule(tmp_path):
+    ctx, client = build(tmp_path, owner_token="owner-test-token")
+    save(client)
+    assert save(client, description="Reworded.").json()["revision"] == 2
+    canonical = RulesStrategy(json.dumps(rules())).params["rules"]
+    response = client.put(
+        "/api/strategy-schedules/my-trend",
+        json={
+            "strategy": "rules",
+            "params": {"rules": canonical},
+            "run_at": "10:15",
+            "active": False,
+        },
+        headers=OWNER,
+    )
+    assert response.status_code == 200, response.text
+    schedule = DeskJobStore(ctx.database, {"rules": RulesStrategy}).schedules()[0]
+    assert schedule.revision == 1
+
+
+def test_a_new_strategy_cannot_append_to_an_existing_name(tmp_path):
+    _, client = build(tmp_path, owner_token="owner-test-token")
+    assert save(client, revision=1).status_code == 200
+    again = save(client, revision=1, rules=rules(rebalance="daily"))
+    assert again.status_code == 422
+    assert "already a saved strategy" in again.json()["detail"]
+    stale = save(client, revision=3, rules=rules(rebalance="daily"))
+    assert stale.status_code == 422
+    assert save(client, revision=2, rules=rules(rebalance="daily")).status_code == 200
+
+
+def test_equal_shares_never_add_up_to_more_than_everything():
+    from portfolio_mcp.backtest.rules import _equal_share
+
+    for parts in range(1, 21):
+        assert _equal_share(parts) * parts <= 1
+    assert _equal_share(2) == Decimal("0.5")
+
+
+def test_histories_over_different_sessions_are_refused():
+    bars = fixture_bars("SPY", "TLT")
+    count = len(bars["SPY"])
+    shifted = {"SPY": bars["SPY"][1:], "TLT": bars["TLT"][: count - 1]}
+    with pytest.raises(BacktestError, match="different sessions"):
+        decide(strategy(), shifted, count - 1)
 
 
 def test_bot_tokens_cannot_review_save_or_backtest_rules(tmp_path):

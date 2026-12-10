@@ -151,6 +151,6 @@ export function reviewRules(rules: unknown): Promise<ReviewedRules> {
   return postJson("/api/strategy-rules/review", { rules });
 }
 
-export function saveStrategy(input: { id: string; description: string; rules: Rules }): Promise<StrategyRevision & { id: string }> {
+export function saveStrategy(input: { id: string; description: string; rules: Rules; revision: number }): Promise<StrategyRevision & { id: string }> {
   return postJson("/api/strategies", input);
 }

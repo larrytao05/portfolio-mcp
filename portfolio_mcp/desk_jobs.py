@@ -17,8 +17,10 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, StrictBool
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from portfolio_mcp.backtest.engine import BacktestError, Strategy, decide
+from portfolio_mcp.backtest.rules import RULES_STRATEGY
 from portfolio_mcp.backtest.runs import load_history
 from portfolio_mcp.backtest.strategies import STRATEGIES
 from portfolio_mcp.bot_tokens import CRON_ROUTE
@@ -48,9 +50,14 @@ from portfolio_mcp.schema import (
     OrderRecord,
     ResearchThesisRecord,
     StrategyMandateRecord,
+    StrategyRevisionRecord,
     StrategyScheduleRecord,
 )
-from portfolio_mcp.strategy_revisions import STRATEGY_ID, resolve_revision
+from portfolio_mcp.strategy_revisions import (
+    STRATEGY_ID,
+    params_json,
+    resolve_revision,
+)
 from portfolio_mcp.trading_service import TradingValidationError
 
 PREMARKET = time(8, 30)
@@ -131,6 +138,31 @@ def _run(record: DeskJobRunRecord) -> Detail:
     }
 
 
+def _keep_authored(
+    session: Session, strategy_id: str, factory: str, strategy: Strategy
+) -> None:
+    """A schedule never adds a revision to an authored strategy or mints one.
+
+    Authored revisions come only from the owner's reviewed save.
+    """
+    saved = session.execute(
+        select(
+            StrategyRevisionRecord.strategy, StrategyRevisionRecord.params_json
+        ).where(StrategyRevisionRecord.strategy_id == strategy_id)
+    ).all()
+    authored = any(name == RULES_STRATEGY for name, _ in saved)
+    if factory != RULES_STRATEGY:
+        if authored:
+            raise DeskJobError(
+                "validation_error", "strategy_id belongs to an authored strategy"
+            )
+        return
+    if (RULES_STRATEGY, params_json(strategy.params)) not in saved:
+        raise DeskJobError(
+            "validation_error", "Rules must be a saved revision of this strategy"
+        )
+
+
 class DeskJobStore:
     def __init__(
         self,
@@ -169,6 +201,7 @@ class DeskJobStore:
             )
         strategy = self.build(schedule)
         with self._db.sessions.begin() as session:
+            _keep_authored(session, schedule.strategy_id, schedule.strategy, strategy)
             # The built strategy's params include defaults, as a backtest's do.
             revision = resolve_revision(
                 session,
