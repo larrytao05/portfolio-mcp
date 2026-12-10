@@ -7,6 +7,7 @@ from portfolio_mcp.backtest.engine import (
     Simulation,
     Strategy,
     Trade,
+    decide,
     simulate,
 )
 from portfolio_mcp.backtest.runs import (
@@ -15,6 +16,7 @@ from portfolio_mcp.backtest.runs import (
     BacktestRun,
     HoldoutError,
     list_backtest_runs,
+    load_history,
     run_backtest,
     trial_count,
 )
@@ -35,7 +37,9 @@ __all__ = [
     "Simulation",
     "Strategy",
     "Trade",
+    "decide",
     "list_backtest_runs",
+    "load_history",
     "run_backtest",
     "simulate",
     "trial_count",

@@ -108,6 +108,31 @@ class Simulation:
     curve: tuple[tuple[date, Decimal], ...]
     trades: tuple[Trade, ...]
     metrics: Metrics
+    # What the strategy asked for after each close, keyed by that session.
+    decisions: tuple[tuple[date, Mapping[str, Decimal] | None], ...] = ()
+
+
+def decide(
+    strategy: Strategy, bars: Mapping[str, Sequence[DailyBar]], visible: int
+) -> Mapping[str, Decimal] | None:
+    """The one place a strategy is asked for targets, in backtests and on paper."""
+    weights = strategy.target_weights(MarketView(bars, visible))
+    if weights is None:
+        return None
+    for symbol, weight in weights.items():
+        if symbol not in bars:
+            raise BacktestError(f"Strategy targeted unloaded symbol {symbol}")
+        if not isinstance(weight, Decimal) or not weight.is_finite() or weight < 0:
+            raise BacktestError(f"Weight for {symbol} must be a non-negative Decimal")
+    missing = sorted(set(strategy.symbols) - set(weights))
+    if missing:
+        raise BacktestError(
+            f"Target weights must name every symbol the strategy trades; "
+            f"use 0 to exit {', '.join(missing)}"
+        )
+    if sum(weights.values(), Decimal(0)) > 1:
+        raise BacktestError("Target weights must not exceed 1 in total")
+    return dict(weights)
 
 
 def simulate(
@@ -115,9 +140,20 @@ def simulate(
     bars: Mapping[str, Sequence[DailyBar]],
     initial_cash: Decimal = Decimal(100_000),
     costs: Costs = Costs(),
+    *,
+    start: date | None = None,
 ) -> Simulation:
-    """Replay one day at a time: decide after each close, fill at the next open."""
+    """Replay one day at a time: decide after each close, fill at the next open.
+
+    Bars before `start` are warm-up history: visible to the strategy, never traded.
+    """
     calendar = _calendar(bars)
+    first = next(
+        (i for i, day in enumerate(calendar) if start is None or day >= start),
+        len(calendar),
+    )
+    if len(calendar) - first < 3:
+        raise BacktestError("A backtest needs at least three sessions")
     if initial_cash <= 0:
         raise BacktestError("Initial cash must be positive")
     cash = initial_cash
@@ -125,7 +161,9 @@ def simulate(
     pending: Mapping[str, Decimal] | None = None
     curve: list[tuple[date, Decimal]] = []
     trades: list[Trade] = []
-    for index, day in enumerate(calendar):
+    decisions: list[tuple[date, Mapping[str, Decimal] | None]] = []
+    for index in range(first, len(calendar)):
+        day = calendar[index]
         if pending is not None:
             opens = {symbol: _adjusted_open(bars[symbol][index]) for symbol in bars}
             cash, filled = _rebalance(day, pending, shares, cash, opens, costs)
@@ -136,10 +174,11 @@ def simulate(
         )
         curve.append((day, equity))
         if index + 1 < len(calendar):
-            pending = _validated(
-                strategy.target_weights(MarketView(bars, index + 1)), bars
-            )
-    return Simulation(tuple(curve), tuple(trades), _metrics(curve, trades))
+            pending = decide(strategy, bars, index + 1)
+            decisions.append((day, pending))
+    return Simulation(
+        tuple(curve), tuple(trades), _metrics(curve, trades), tuple(decisions)
+    )
 
 
 def _calendar(bars: Mapping[str, Sequence[DailyBar]]) -> list[date]:
@@ -152,8 +191,6 @@ def _calendar(bars: Mapping[str, Sequence[DailyBar]]) -> list[date]:
         symbol: [bar.bar_date for bar in series] for symbol, series in bars.items()
     }
     calendar = next(iter(calendars.values()))
-    if len(calendar) < 3:
-        raise BacktestError("A backtest needs at least three sessions")
     if calendar != sorted(set(calendar)):
         raise BacktestError("Bars must be in date order without duplicates")
     for symbol, days in calendars.items():
@@ -169,21 +206,6 @@ def _adjusted_open(bar: DailyBar) -> Decimal:
     return bar.open * bar.adjusted_close / bar.close
 
 
-def _validated(
-    weights: Mapping[str, Decimal] | None, bars: Mapping[str, Sequence[DailyBar]]
-) -> Mapping[str, Decimal] | None:
-    if weights is None:
-        return None
-    for symbol, weight in weights.items():
-        if symbol not in bars:
-            raise BacktestError(f"Strategy targeted unloaded symbol {symbol}")
-        if not isinstance(weight, Decimal) or not weight.is_finite() or weight < 0:
-            raise BacktestError(f"Weight for {symbol} must be a non-negative Decimal")
-    if sum(weights.values(), Decimal(0)) > 1:
-        raise BacktestError("Target weights must not exceed 1 in total")
-    return dict(weights)
-
-
 def _rebalance(
     day: date,
     targets: Mapping[str, Decimal],
@@ -197,9 +219,10 @@ def _rebalance(
     equity = cash + sum(quantity * opens[symbol] for symbol, quantity in shares.items())
     trades: list[Trade] = []
     buys: dict[str, Decimal] = {}
-    for symbol in sorted({*shares, *targets}):
+    # Like the paper planner, only named symbols trade; an exit is a zero weight.
+    for symbol in sorted(targets):
         held = shares.get(symbol, Decimal(0))
-        weight = targets.get(symbol, Decimal(0))
+        weight = targets[symbol]
         change = weight * equity / opens[symbol] - held
         if change > 0:
             buys[symbol] = change

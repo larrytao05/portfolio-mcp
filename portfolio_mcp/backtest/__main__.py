@@ -14,6 +14,9 @@ def main(argv: list[str] | None = None) -> int:
         description="Replay a strategy over the stored daily bars and record the run."
     )
     parser.add_argument("--strategy", choices=sorted(STRATEGIES), required=True)
+    parser.add_argument(
+        "--strategy-id", help="Id shared with its mandates and schedule"
+    )
     parser.add_argument("--param", action="append", default=[], metavar="NAME=VALUE")
     parser.add_argument("--start", type=date.fromisoformat, required=True)
     parser.add_argument("--end", type=date.fromisoformat, required=True)
@@ -36,12 +39,14 @@ def main(argv: list[str] | None = None) -> int:
             initial_cash=args.initial_cash,
             costs=Costs(args.fee_bps, args.slippage_bps),
             holdout=args.holdout,
+            strategy_id=args.strategy_id,
         )
     except (BacktestError, TypeError) as error:
         print(f"rejected: {error}")
         return 1
     print(
-        f"run={run.id} strategy={run.strategy} trial={run.trial_number} "
+        f"run={run.id} strategy={run.strategy_id} "
+        f"revision={run.strategy_revision} trial={run.trial_number} "
         f"holdout={run.holdout} sessions={run.sessions} trades={run.trade_count}"
     )
     for label, metrics in (

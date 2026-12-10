@@ -181,7 +181,10 @@ def test_orders_fill_at_the_next_open_with_fee_and_slippage():
         "BBB": bars("BBB", [(5, 5), (5, 5), (5, 5), (4, 4)]),
     }
     strategy = Fixed(
-        {0: {"AAA": Decimal("0.5")}, 2: {"BBB": Decimal(1)}},
+        {
+            0: {"AAA": Decimal("0.5"), "BBB": Decimal(0)},
+            2: {"AAA": Decimal(0), "BBB": Decimal(1)},
+        },
     )
 
     result = simulate(strategy, data, Decimal(1000), Costs(Decimal(100), Decimal(100)))

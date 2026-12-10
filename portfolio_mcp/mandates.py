@@ -35,6 +35,7 @@ from portfolio_mcp.schema import (
     StrategyMandateRecord,
 )
 from portfolio_mcp.stored_orders import OrderDraft
+from portfolio_mcp.strategy_revisions import latest_revision, revision_exists
 
 MANDATE_ENVIRONMENTS = frozenset({"paper", "fixture"})
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
@@ -53,6 +54,7 @@ class MandateError(ValueError):
 class Mandate:
     id: str
     strategy_id: str
+    strategy_revision: int | None
     account_id: str
     environment: str
     allowed_symbols: frozenset[str]
@@ -77,6 +79,7 @@ class Mandate:
         return {
             "id": self.id,
             "strategy_id": self.strategy_id,
+            "strategy_revision": self.strategy_revision,
             "account_id": self.account_id,
             "environment": self.environment,
             "allowed_symbols": sorted(self.allowed_symbols),
@@ -109,6 +112,7 @@ def _mandate(record: StrategyMandateRecord) -> Mandate:
     return Mandate(
         id=record.id,
         strategy_id=record.strategy_id,
+        strategy_revision=record.strategy_revision,
         account_id=record.account_id,
         environment=record.environment,
         allowed_symbols=frozenset(json.loads(record.allowed_symbols_json)),
@@ -198,9 +202,27 @@ class MandateService:
             record = session.get(StrategyMandateRecord, mandate_id)
             return _mandate(record) if record is not None else None
 
-    def create(self, strategy_id: str, account_id: str, terms: MandateTerms) -> Mandate:
+    def _revision(self, strategy_id: str, revision: int | None) -> int | None:
+        """The revision a mandate is pinned to: the named one, else the latest."""
+        with self._database.sessions() as session:
+            if revision is None:
+                return latest_revision(session, strategy_id)
+            if not revision_exists(session, strategy_id, revision):
+                raise MandateError(
+                    "validation_error", "strategy_revision does not exist"
+                )
+            return revision
+
+    def create(
+        self,
+        strategy_id: str,
+        account_id: str,
+        terms: MandateTerms,
+        strategy_revision: int | None = None,
+    ) -> Mandate:
         if not _IDENTIFIER.fullmatch(strategy_id):
             raise MandateError("validation_error", "strategy_id is invalid")
+        strategy_revision = self._revision(strategy_id, strategy_revision)
         values = _terms_values(terms)
         route = self._connections.account_route(account_id)
         if route is None or not route.active:
@@ -214,6 +236,7 @@ class MandateService:
         record = StrategyMandateRecord(
             id=str(uuid4()),
             strategy_id=strategy_id,
+            strategy_revision=strategy_revision,
             account_id=account_id,
             environment=route.environment,
             created_at=now,
@@ -230,8 +253,22 @@ class MandateService:
             ) from error
         return _mandate(record)
 
-    def update(self, mandate_id: str, terms: MandateTerms, version: int) -> Mandate:
+    def update(
+        self,
+        mandate_id: str,
+        terms: MandateTerms,
+        version: int,
+        strategy_revision: int | None = None,
+    ) -> Mandate:
+        """Changes the terms; naming a strategy_revision re-pins the mandate."""
         values = _terms_values(terms)
+        if strategy_revision is not None:
+            current = self.get(mandate_id)
+            if current is None:
+                raise MandateError("mandate_not_found", "Mandate not found")
+            values["strategy_revision"] = self._revision(
+                current.strategy_id, strategy_revision
+            )
         with self._database.sessions.begin() as session:
             updated = cast(
                 CursorResult[object],

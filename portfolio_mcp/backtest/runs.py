@@ -18,8 +18,13 @@ from portfolio_mcp.backtest.engine import (
 )
 from portfolio_mcp.backtest.strategies import BuyAndHold
 from portfolio_mcp.database import Database
-from portfolio_mcp.price_store import DailyBar, read_daily_bars
+from portfolio_mcp.price_store import DEFAULT_START, DailyBar, read_daily_bars
 from portfolio_mcp.schema import BacktestRunRecord, DailyBarRecord
+from portfolio_mcp.strategy_revisions import (
+    STRATEGY_ID,
+    params_json,
+    resolve_revision,
+)
 
 BENCHMARK_SYMBOL = "SPY"
 # Sessions from this date on are the holdout: closed to ordinary runs.
@@ -33,6 +38,8 @@ class HoldoutError(BacktestError):
 @dataclass(frozen=True)
 class BacktestRun:
     id: int
+    strategy_id: str
+    strategy_revision: int
     strategy: str
     params: Mapping[str, str]
     trial_number: int
@@ -61,8 +68,15 @@ def run_backtest(
     initial_cash: Decimal = Decimal(100_000),
     costs: Costs = Costs(),
     holdout: bool = False,
+    strategy_id: str | None = None,
 ) -> BacktestRun:
-    """Replay a strategy over stored bars and record the run as one more trial."""
+    """Replay a strategy over stored bars and record the run as one more trial.
+
+    Trials are counted per strategy_id, the id its mandates and schedule use.
+    """
+    strategy_id = strategy_id or strategy.name
+    if not STRATEGY_ID.fullmatch(strategy_id):
+        raise BacktestError("strategy_id is invalid")
     if start > end:
         raise BacktestError("Backtest start must not be after end")
     if end >= HOLDOUT_START and not holdout:
@@ -76,24 +90,34 @@ def run_backtest(
             "in-sample sessions would be recorded as holdout results"
         )
     symbols = sorted({*strategy.symbols, BENCHMARK_SYMBOL})
-    bars = {symbol: read_daily_bars(database, symbol, start, end) for symbol in symbols}
-    _require_every_stored_session(database, bars, start, end)
-    result = simulate(strategy, bars, initial_cash, costs)
+    bars = load_history(database, symbols, end)
+    for symbol, series in bars.items():
+        if not any(bar.bar_date >= start for bar in series):
+            raise BacktestError(f"No stored bars for {symbol} in the window")
+    _require_every_stored_session(
+        database, bars, next(iter(bars.values()))[0].bar_date, end
+    )
+    result = simulate(strategy, bars, initial_cash, costs, start=start)
     benchmark = simulate(
         BuyAndHold(BENCHMARK_SYMBOL),
         {BENCHMARK_SYMBOL: bars[BENCHMARK_SYMBOL]},
         initial_cash,
         costs,
+        start=start,
     )
     with database.sessions.begin() as session:
         trials = session.scalar(
             select(func.count())
             .select_from(BacktestRunRecord)
-            .where(BacktestRunRecord.strategy == strategy.name)
+            .where(BacktestRunRecord.strategy_id == strategy_id)
         )
         record = BacktestRunRecord(
+            strategy_id=strategy_id,
+            strategy_revision=resolve_revision(
+                session, strategy_id, strategy.name, strategy.params, database.now()
+            ),
             strategy=strategy.name,
-            params=json.dumps(dict(strategy.params), sort_keys=True),
+            params=params_json(strategy.params),
             trial_number=(trials or 0) + 1,
             holdout=holdout,
             start_date=result.curve[0][0],
@@ -115,12 +139,33 @@ def run_backtest(
         return _run(record)
 
 
+def load_history(
+    database: Database, symbols: Sequence[str], end: date
+) -> dict[str, list[DailyBar]]:
+    """Every stored bar through `end` that all the symbols share.
+
+    Backtests and the scheduler both read history here, so a strategy sees
+    the same warm-up bars before its first decision on either path.
+    """
+    bars = {
+        symbol: read_daily_bars(database, symbol, DEFAULT_START, end)
+        for symbol in symbols
+    }
+    if not all(bars.values()):
+        return bars
+    first = max(series[0].bar_date for series in bars.values())
+    return {
+        symbol: [bar for bar in series if bar.bar_date >= first]
+        for symbol, series in bars.items()
+    }
+
+
 def list_backtest_runs(
-    database: Database, strategy: str | None = None
+    database: Database, strategy_id: str | None = None
 ) -> list[BacktestRun]:
     query = select(BacktestRunRecord).order_by(BacktestRunRecord.id.desc())
-    if strategy is not None:
-        query = query.where(BacktestRunRecord.strategy == strategy)
+    if strategy_id is not None:
+        query = query.where(BacktestRunRecord.strategy_id == strategy_id)
     with database.sessions() as session:
         return [_run(record) for record in session.scalars(query)]
 
@@ -131,13 +176,13 @@ def get_backtest_run(database: Database, run_id: int) -> BacktestRun | None:
         return _run(record) if record is not None else None
 
 
-def trial_count(database: Database, strategy: str) -> int:
+def trial_count(database: Database, strategy_id: str) -> int:
     with database.sessions() as session:
         return (
             session.scalar(
                 select(func.count())
                 .select_from(BacktestRunRecord)
-                .where(BacktestRunRecord.strategy == strategy)
+                .where(BacktestRunRecord.strategy_id == strategy_id)
             )
             or 0
         )
@@ -211,6 +256,8 @@ def _metrics(record: BacktestRunRecord, prefix: str) -> Metrics:
 def _run(record: BacktestRunRecord) -> BacktestRun:
     return BacktestRun(
         id=record.id,
+        strategy_id=record.strategy_id,
+        strategy_revision=record.strategy_revision,
         strategy=record.strategy,
         params=json.loads(record.params),
         trial_number=record.trial_number,
