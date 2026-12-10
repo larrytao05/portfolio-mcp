@@ -197,7 +197,7 @@ def _environment(session, environment, currency, accounts, values) -> dict[str, 
         complete = set(recorded) == ids
         equity = sum(recorded.values(), start=Decimal(0))
         drawdown = None
-        if complete and equity.is_finite() and equity > 0:
+        if complete and equity.is_finite() and (peak is not None or equity > 0):
             peak = equity if peak is None else max(peak, equity)
             drawdown = (peak - equity) / peak
             max_drawdown = max(max_drawdown, drawdown)
