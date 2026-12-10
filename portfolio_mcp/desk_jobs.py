@@ -18,7 +18,8 @@ from pydantic import BaseModel, ConfigDict, StrictBool
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from portfolio_mcp.backtest.engine import MarketView, Strategy
+from portfolio_mcp.backtest.engine import BacktestError, Strategy, decide
+from portfolio_mcp.backtest.runs import load_history
 from portfolio_mcp.backtest.strategies import STRATEGIES
 from portfolio_mcp.bot_tokens import CRON_ROUTE
 from portfolio_mcp.database import Database
@@ -39,12 +40,7 @@ from portfolio_mcp.market_calendar import (
 from portfolio_mcp.order_query_store import order as load_order
 from portfolio_mcp.order_reconciliation import OrderReconciliationService
 from portfolio_mcp.order_submission_store import recover_stranded_submissions
-from portfolio_mcp.price_store import (
-    DEFAULT_START,
-    DailyBarProvider,
-    backfill_daily_bars,
-    read_daily_bars,
-)
+from portfolio_mcp.price_store import DailyBarProvider, backfill_daily_bars
 from portfolio_mcp.refresh import PortfolioRefreshService
 from portfolio_mcp.schema import (
     DeskJobRunRecord,
@@ -54,6 +50,7 @@ from portfolio_mcp.schema import (
     StrategyMandateRecord,
     StrategyScheduleRecord,
 )
+from portfolio_mcp.strategy_revisions import STRATEGY_ID, resolve_revision
 from portfolio_mcp.trading_service import TradingValidationError
 
 PREMARKET = time(8, 30)
@@ -69,7 +66,6 @@ _SYNCABLE = (
     OrderState.CANCEL_PENDING.value,
     OrderState.UNKNOWN.value,
 )
-_IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 _RUN_AT = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 
 
@@ -96,10 +92,12 @@ class StrategySchedule:
     params: Mapping[str, str]
     run_at: str
     active: bool
+    revision: int | None = None
 
     def to_dict(self) -> Detail:
         return {
             "strategy_id": self.strategy_id,
+            "strategy_revision": self.revision,
             "strategy": self.strategy,
             "params": dict(self.params),
             "run_at": self.run_at,
@@ -114,6 +112,7 @@ def _schedule(record: StrategyScheduleRecord) -> StrategySchedule:
         json.loads(record.params_json),
         record.run_at,
         record.active,
+        record.strategy_revision,
     )
 
 
@@ -162,24 +161,34 @@ class DeskJobStore:
             return [_schedule(record) for record in records]
 
     def save_schedule(self, schedule: StrategySchedule) -> StrategySchedule:
-        if not _IDENTIFIER.fullmatch(schedule.strategy_id):
+        if not STRATEGY_ID.fullmatch(schedule.strategy_id):
             raise DeskJobError("validation_error", "strategy_id is invalid")
         if not _RUN_AT.fullmatch(schedule.run_at):
             raise DeskJobError(
                 "validation_error", "run_at must be HH:MM in New York time"
             )
-        self.build(schedule)
+        strategy = self.build(schedule)
         with self._db.sessions.begin() as session:
+            # The built strategy's params include defaults, as a backtest's do.
+            revision = resolve_revision(
+                session,
+                schedule.strategy_id,
+                schedule.strategy,
+                strategy.params,
+                self._db.now(),
+            )
             record = session.get(StrategyScheduleRecord, schedule.strategy_id)
             if record is None:
                 record = StrategyScheduleRecord(strategy_id=schedule.strategy_id)
                 session.add(record)
+            record.strategy_revision = revision
             record.strategy = schedule.strategy
             record.params_json = json.dumps(dict(schedule.params), sort_keys=True)
             record.run_at = schedule.run_at
             record.active = schedule.active
             record.updated_at = self._db.now()
-        return schedule
+            session.flush()
+            return _schedule(record)
 
     def claim(self, day: date, job: str, key: str, scheduled_for: datetime) -> bool:
         """Starts a job once per trading day; a second caller gets False."""
@@ -474,14 +483,22 @@ class DeskScheduler:
         ]
         if not mandates:
             return "skipped", {"code": "no_enabled_mandate"}
+        # A mandate approved for one revision never trades another.
+        mandates = [
+            mandate
+            for mandate in mandates
+            if mandate.strategy_revision in (None, schedule.revision)
+        ]
+        if not mandates:
+            return "skipped", {
+                "code": "mandate_revision_mismatch",
+                "strategy_revision": schedule.revision,
+            }
         try:
             strategy = self._store.build(schedule)
         except DeskJobError as error:
             return "failed", {"code": error.code}
-        bars = {
-            symbol: read_daily_bars(self._db, symbol, DEFAULT_START, previous)
-            for symbol in strategy.symbols
-        }
+        bars = load_history(self._db, sorted(strategy.symbols), previous)
         latest = {
             symbol: series[-1].bar_date.isoformat() if series else None
             for symbol, series in bars.items()
@@ -494,10 +511,12 @@ class DeskScheduler:
                 "latest_bar_dates": latest,
                 "stale_symbols": stale,
             }
-        weights = strategy.target_weights(
-            MarketView(bars, len(next(iter(bars.values()))))
-        )
+        try:
+            weights = decide(strategy, bars, len(next(iter(bars.values()))))
+        except BacktestError as error:
+            return "failed", {"code": "invalid_target_weights", "message": str(error)}
         detail: Detail = {
+            "strategy_revision": schedule.revision,
             "bars_through": previous.isoformat(),
             "memo": (await self._memo_check(today))[1],
             "target_weights": (

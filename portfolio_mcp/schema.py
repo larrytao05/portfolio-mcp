@@ -566,6 +566,7 @@ class StrategyMandateRecord(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     strategy_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    strategy_revision: Mapped[int | None] = mapped_column(Integer)
     account_id: Mapped[str] = mapped_column(String(128), nullable=False)
     environment: Mapped[str] = mapped_column(String(16), nullable=False)
     allowed_symbols_json: Mapped[str] = mapped_column(Text, nullable=False)
@@ -607,9 +608,15 @@ class MandateOrderRecord(Base):
 
 class BacktestRunRecord(Base):
     __tablename__ = "backtest_runs"
-    __table_args__ = (UniqueConstraint("strategy", "trial_number"),)
+    __table_args__ = (
+        UniqueConstraint(
+            "strategy_id", "trial_number", name="uq_backtest_runs_strategy_id_trial"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    strategy_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    strategy_revision: Mapped[int] = mapped_column(Integer, nullable=False)
     strategy: Mapped[str] = mapped_column(String(64), nullable=False)
     params: Mapped[str] = mapped_column(Text, nullable=False)
     trial_number: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -647,10 +654,23 @@ class BacktestRunRecord(Base):
     created_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
 
 
+class StrategyRevisionRecord(Base):
+    """One immutable (factory, params) pair a strategy id has stood for."""
+
+    __tablename__ = "strategy_revisions"
+
+    strategy_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    strategy: Mapped[str] = mapped_column(String(64), nullable=False)
+    params_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+
+
 class StrategyScheduleRecord(Base):
     __tablename__ = "strategy_schedules"
 
     strategy_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    strategy_revision: Mapped[int] = mapped_column(Integer, nullable=False)
     strategy: Mapped[str] = mapped_column(String(64), nullable=False)
     params_json: Mapped[str] = mapped_column(Text, nullable=False)
     run_at: Mapped[str] = mapped_column(String(5), nullable=False)

@@ -47,7 +47,9 @@ def _metrics(metrics: Metrics) -> dict[str, object]:
 def _run(run: BacktestRun, *, curve: bool = False) -> dict[str, object]:
     result: dict[str, object] = {
         "id": run.id,
-        "strategy_id": run.strategy,
+        "strategy_id": run.strategy_id,
+        "strategy_revision": run.strategy_revision,
+        "strategy": run.strategy,
         "params": dict(run.params),
         "trial_number": run.trial_number,
         "holdout": run.holdout,
@@ -98,7 +100,7 @@ def _strategies(database: Database, mandates: MandateService) -> list[dict]:
             {**mandate.to_dict(), "account_label": labels.get(mandate.account_id)}
         )
     for run in list_backtest_runs(database):
-        entry = strategy(run.strategy)
+        entry = strategy(run.strategy_id)
         entry["backtest_run_count"] += 1
         entry["latest_backtest_at"] = (
             entry["latest_backtest_at"] or run.created_at.isoformat()

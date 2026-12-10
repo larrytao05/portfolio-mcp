@@ -19,8 +19,6 @@ class BuyAndHold:
         return (self.symbol,)
 
     def target_weights(self, view: MarketView) -> Mapping[str, Decimal] | None:
-        if len(view.history(self.symbol)) > 1:
-            return None
         return {self.symbol: Decimal(1)}
 
 

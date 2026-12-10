@@ -42,10 +42,12 @@ class MandateTermsRequest(_Strict):
 class CreateMandateRequest(MandateTermsRequest):
     strategy_id: str
     account_id: str
+    strategy_revision: StrictInt | None = Field(default=None, ge=1)
 
 
 class UpdateMandateRequest(MandateTermsRequest):
     version: StrictInt = Field(ge=1)
+    strategy_revision: StrictInt | None = Field(default=None, ge=1)
 
 
 class MandateRunRequest(_Strict):
@@ -74,7 +76,10 @@ def register_mandate_routes(
     @app.post("/api/mandates")
     async def create_mandate(request: CreateMandateRequest) -> dict[str, object]:
         mandate = mandates.create(
-            request.strategy_id, request.account_id, request.terms()
+            request.strategy_id,
+            request.account_id,
+            request.terms(),
+            request.strategy_revision,
         )
         return {"mandate": mandate.to_dict()}
 
@@ -89,7 +94,9 @@ def register_mandate_routes(
     async def update_mandate(
         mandate_id: str, request: UpdateMandateRequest
     ) -> dict[str, object]:
-        mandate = mandates.update(mandate_id, request.terms(), request.version)
+        mandate = mandates.update(
+            mandate_id, request.terms(), request.version, request.strategy_revision
+        )
         return {"mandate": mandate.to_dict()}
 
     @app.post("/api/mandates/{mandate_id}/runs")
