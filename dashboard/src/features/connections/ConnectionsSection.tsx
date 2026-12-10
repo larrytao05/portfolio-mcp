@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { connectProvider, disconnectProvider, getConnections, getSnapTradePortal, reactivateConnection, updateAccountConnection, type ConnectionAccount } from "../../api/client";
+import { connectProvider, disconnectProvider, getConnections, getSnapTradePortal, reactivateConnection, refreshPortfolio, updateAccountConnection, type ConnectionAccount } from "../../api/client";
 
 export function ConnectionsSection() {
   const client = useQueryClient();
@@ -8,7 +8,13 @@ export function ConnectionsSection() {
   const [portal, setPortal] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
   const refresh = async () => { await client.invalidateQueries(); };
-  const connect = useMutation({ mutationFn: connectProvider, onSuccess: refresh });
+  const connect = useMutation({
+    mutationFn: async (provider: string) => {
+      await connectProvider(provider);
+      await refreshPortfolio().catch(() => undefined);
+    },
+    onSuccess: refresh,
+  });
   const reactivate = useMutation({ mutationFn: reactivateConnection, onSuccess: refresh, onError: refresh });
   const disconnect = useMutation({ mutationFn: disconnectProvider, onSuccess: async () => { setDisconnecting(null); await refresh(); } });
   const update = useMutation({ mutationFn: ({ account, change }: { account: ConnectionAccount; change: { included: boolean } | { trade_enabled: boolean } }) => updateAccountConnection(account, change), onSuccess: refresh, onError: refresh });

@@ -6,7 +6,7 @@ import { ConnectionsSection } from "./ConnectionsSection";
 
 const api = vi.hoisted(() => ({
   getConnections: vi.fn(), connectProvider: vi.fn(), disconnectProvider: vi.fn(),
-  getSnapTradePortal: vi.fn(), reactivateConnection: vi.fn(), updateAccountConnection: vi.fn(),
+  getSnapTradePortal: vi.fn(), reactivateConnection: vi.fn(), refreshPortfolio: vi.fn(), updateAccountConnection: vi.fn(),
 }));
 vi.mock("../../api/client", () => api);
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
@@ -39,4 +39,28 @@ it("shows affected accounts and requires confirmation before disconnect", async 
   fireEvent.click(buttons[0]);
   fireEvent.click(screen.getByRole("button", { name: "Confirm disconnect" }));
   await waitFor(() => expect(api.disconnectProvider.mock.calls[0]?.[0]).toBe("fixture"));
+});
+
+it("refreshes the portfolio right after connecting a provider", async () => {
+  api.getConnections.mockResolvedValue({ configured: { alpaca: true }, accounts: [] });
+  api.connectProvider.mockResolvedValue({ accounts: [] });
+  api.refreshPortfolio.mockResolvedValue({ refresh: { status: "success" } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><ConnectionsSection /></QueryClientProvider>);
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Connect Alpaca" }).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Connect Alpaca" }));
+  await waitFor(() => expect(api.refreshPortfolio).toHaveBeenCalledTimes(1));
+  expect(api.connectProvider.mock.calls[0]?.[0]).toBe("alpaca");
+  expect(api.connectProvider.mock.invocationCallOrder[0]).toBeLessThan(api.refreshPortfolio.mock.invocationCallOrder[0]);
+});
+
+it("does not refresh when connecting fails", async () => {
+  api.getConnections.mockResolvedValue({ configured: { alpaca: true }, accounts: [] });
+  api.connectProvider.mockRejectedValue(new Error("unavailable"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><ConnectionsSection /></QueryClientProvider>);
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Connect Alpaca" }).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Connect Alpaca" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Connection action failed");
+  expect(api.refreshPortfolio).not.toHaveBeenCalled();
 });
