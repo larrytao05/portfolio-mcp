@@ -11,6 +11,7 @@ from portfolio_mcp.backtest import (
     list_backtest_runs,
     simulate,
 )
+from portfolio_mcp.desk_jobs import DeskJobStore
 from portfolio_mcp.price_store import read_bars_csv, sync_universe, upsert_daily_bars
 from tests.test_backtest import FIXTURE, bars
 from tests.test_mandates import OWNER, build
@@ -56,7 +57,7 @@ def test_trend_holds_a_symbol_only_while_it_closes_above_its_average():
     assert sell.quantity == buy.quantity
     # Unchanged signals inside a month hold instead of rebalancing every day.
     assert [targets for _, targets in result.decisions] == [
-        None,
+        {"SPY": Decimal(0), "TLT": Decimal(0)},
         {"SPY": Decimal("0.5"), "TLT": Decimal(0)},
         None,
         {"SPY": Decimal(0), "TLT": Decimal(0)},
@@ -222,3 +223,38 @@ def test_only_the_owner_can_run_a_backtest(tmp_path):
         client.post("/api/backtest-runs", json=BODY, headers=OWNER).status_code == 200
     )
     assert date.fromisoformat(list_backtest_runs(ctx.database)[0].end_date.isoformat())
+
+
+def test_trend_takes_its_opening_position_on_a_midmonth_start():
+    data = {
+        "SPY": bars("SPY", [(10, 10)] * 20 + [(12, 12)] * 8, first=date(2024, 1, 1)),
+        "TLT": bars("TLT", [(10, 10)] * 28, first=date(2024, 1, 1)),
+    }
+    day = [bar.bar_date for bar in data["SPY"]]
+    # SPY has been in trend since day[20]; nothing changes after the start.
+    result = simulate(
+        MovingAverageTrend("SPY,TLT", "20"), data, Decimal(1000), start=day[23]
+    )
+    assert result.decisions[0] == (day[23], {"SPY": Decimal("0.5"), "TLT": Decimal(0)})
+    assert all(targets is None for _, targets in result.decisions[1:])
+    assert [(trade.day, trade.symbol) for trade in result.trades] == [(day[24], "SPY")]
+
+
+def test_scheduled_runs_are_opening_until_one_trades_targets(tmp_path):
+    ctx, client = build(tmp_path)
+    store = DeskJobStore(ctx.database, STRATEGIES)
+    at = ctx.database.now()
+
+    def record(day, status, revision, targets):
+        assert store.claim(day, "strategy", "core", at)
+        detail = {"strategy_revision": revision, "target_weights": targets}
+        store.finish(day, "strategy", "core", status, detail)
+
+    record(date(2024, 1, 2), "ok", 1, None)
+    record(date(2024, 1, 3), "halted", 1, {"SPY": "1"})
+    assert not store.opened("core", 1)
+    record(date(2024, 1, 4), "ok", 1, {"SPY": "1"})
+    assert store.opened("core", 1)
+    assert not store.opened("core", 2)
+    assert not store.opened("other", 1)
+    del client

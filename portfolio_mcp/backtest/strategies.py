@@ -137,7 +137,7 @@ class MovingAverageTrend:
         yesterday = [_in_trend(closes[symbol][:-1], lookback) for symbol in symbols]
         days = [bar.bar_date for bar in view.history(symbols[0])[-2:]]
         new_month = len(days) < 2 or days[0].month != days[1].month
-        if today == yesterday and not new_month:
+        if today == yesterday and not new_month and not view.opening:
             return None
         share = Decimal(1) / len(symbols)
         return {
