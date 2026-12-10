@@ -29,6 +29,15 @@ OWNER_ONLY = (
     "/api/backtest-runs/1",
     "/api/performance",
 )
+BACKTEST = {
+    "strategy": BuyAndHold.name,
+    "params": {"symbol": "SPY"},
+    "start_date": "2023-01-01",
+    "end_date": "2024-12-31",
+    "initial_cash": "100000",
+    "fee_bps": "1",
+    "slippage_bps": "5",
+}
 MANDATE = {
     "strategy_id": BuyAndHold.name,
     "allowed_symbols": ["QQQ", "SPY"],
@@ -79,6 +88,10 @@ def deny_bots(api: str) -> None:
     try:
         for path in OWNER_ONLY:
             expect(f"bot GET {path}", call(api, "GET", path, body["token"])[0], 403)
+        status, _ = call(
+            api, "POST", "/api/backtest-runs", body["token"], payload=BACKTEST
+        )
+        expect("bot POST /api/backtest-runs", status, 403)
     finally:
         call(api, "POST", f"/api/bot-tokens/{body['bot_token']['id']}/revoke")
 
@@ -93,7 +106,8 @@ def main():
     runs = seed(run_dir, f"http://127.0.0.1:{state['api_port']}")
     print(
         f"Seeded 1 {BuyAndHold.name} mandate and {runs} backtest runs; "
-        f"a bot token got 403 on {len(OWNER_ONLY)} owner-only desk routes."
+        f"a bot token got 403 on {len(OWNER_ONLY)} owner-only desk reads "
+        "and on POST /api/backtest-runs."
     )
 
 

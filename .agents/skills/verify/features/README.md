@@ -9,7 +9,7 @@ Run the common path in [verify](../SKILL.md), then every sub-feature relevant to
 | [Positions](positions.md) | Cross-account ownership, search/account/asset filters, exact sorting, stale/failed loads |
 | [Activity](activity.md) | Saved feed, filters, pagination, empty/failure states |
 | [Market data](market-data.md) | Search, intraday chart, quotes, positions, open/history orders, pagination and coverage |
-| [Strategies](strategies.md) | Strategy list, real mandates, persisted backtest run against SPY, run picker, metrics, empty and no-backtest states (`seed_desk.py`) |
+| [Strategies](strategies.md) | Shipped strategy list, real mandates, persisted backtest run against SPY, run picker, metrics, owner-only Run backtest form, no-data and no-backtest states (`seed_desk.py`) |
 | [Research](research.md) | Bot memos with scores and confidence, memo-type filter, empty state (after `check_memos.py`) |
 | [Performance](performance.md) | Daily equity and drawdown per environment, paper/live kept apart, slippage, incomplete days, empty states (`--history`) |
 | [Trading safety](trading-safety.md) | Readiness, blocked safeguards, draft validation, fixture-only order review |

@@ -20,7 +20,11 @@ from portfolio_mcp.backtest.runs import (
     run_backtest,
     trial_count,
 )
-from portfolio_mcp.backtest.strategies import STRATEGIES, BuyAndHold
+from portfolio_mcp.backtest.strategies import (
+    STRATEGIES,
+    BuyAndHold,
+    MovingAverageTrend,
+)
 
 __all__ = [
     "BENCHMARK_SYMBOL",
@@ -34,6 +38,7 @@ __all__ = [
     "LookAheadError",
     "MarketView",
     "Metrics",
+    "MovingAverageTrend",
     "Simulation",
     "Strategy",
     "Trade",

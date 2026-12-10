@@ -4,7 +4,7 @@ from decimal import Decimal
 from sqlalchemy import update
 
 from portfolio_mcp import bot_tokens
-from portfolio_mcp.backtest import BuyAndHold, run_backtest
+from portfolio_mcp.backtest import STRATEGIES, BuyAndHold, run_backtest
 from portfolio_mcp.connection_store import ConnectionStore
 from portfolio_mcp.execution import OrderState
 from portfolio_mcp.price_store import read_bars_csv, sync_universe, upsert_daily_bars
@@ -47,7 +47,9 @@ def test_views_are_empty_before_any_desk_data_exists(tmp_path) -> None:
     with ctx.database.sessions.begin() as session:
         session.query(DailyAccountValueRecord).delete()
 
-    assert client.get("/api/strategies").json() == {"strategies": []}
+    listed = client.get("/api/strategies").json()["strategies"]
+    assert [entry["id"] for entry in listed] == sorted(STRATEGIES)
+    assert all(entry["shipped"] and not entry["mandates"] for entry in listed)
     assert client.get("/api/backtest-runs").json() == {"runs": []}
     assert client.get("/api/backtest-runs/1").status_code == 404
     groups = client.get("/api/performance").json()["environments"]
@@ -70,9 +72,14 @@ def test_strategies_join_mandates_and_backtest_runs(tmp_path) -> None:
     run = backtest(ctx)
 
     strategies = client.get("/api/strategies").json()["strategies"]
-    assert [entry["id"] for entry in strategies] == ["buy_and_hold", "momentum"]
+    assert [entry["id"] for entry in strategies] == [
+        "buy_and_hold",
+        "momentum",
+        "moving_average_trend",
+    ]
     assert strategies[0]["mandates"] == []
     assert strategies[0]["backtest_run_count"] == 1
+    assert (strategies[1]["shipped"], strategies[1]["params"]) == (False, [])
     assert strategies[1]["backtest_run_count"] == 0
     assert strategies[1]["latest_backtest_at"] is None
     listed = strategies[1]["mandates"][0]

@@ -1,16 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { StrategiesSection } from "./StrategiesSection";
 import type { BacktestMetrics, BacktestRun, Strategy } from "./strategiesApi";
 
-const api = vi.hoisted(() => ({ getStrategies: vi.fn(), getBacktestRuns: vi.fn(), getBacktestRun: vi.fn() }));
+const api = vi.hoisted(() => ({ getStrategies: vi.fn(), getBacktestRuns: vi.fn(), getBacktestRun: vi.fn(), runBacktest: vi.fn() }));
 vi.mock("./strategiesApi", () => api);
 
 const strategies: Strategy[] = [
   {
     id: "alpha",
+    shipped: false,
+    description: null,
+    params: [],
     backtest_run_count: 2,
     latest_backtest_at: "2026-12-01T14:30:00+00:00",
     mandates: [{
@@ -29,8 +32,21 @@ const strategies: Strategy[] = [
       enabled: true,
     }],
   },
-  { id: "beta", backtest_run_count: 0, latest_backtest_at: null, mandates: [] },
+  { id: "beta", shipped: false, description: null, params: [], backtest_run_count: 0, latest_backtest_at: null, mandates: [] },
+  {
+    id: "moving_average_trend",
+    shipped: true,
+    description: "Holds each symbol while it closes above its moving average.",
+    params: [
+      { name: "symbols_csv", label: "Symbols", kind: "symbols", default: "SPY,TLT", help: "1 to 10 symbols.", minimum: 1, maximum: 10 },
+      { name: "lookback_days", label: "Moving average days", kind: "integer", default: "200", help: "Sessions in the average.", minimum: 20, maximum: 250 },
+    ],
+    backtest_run_count: 0,
+    latest_backtest_at: null,
+    mandates: [],
+  },
 ];
+const backtest_limits = { holdout_start: "2025-01-01", min_initial_cash: "1000", max_initial_cash: "100000000", max_cost_bps: "100" };
 
 function metrics(totalReturn: string): BacktestMetrics {
   return {
@@ -43,10 +59,10 @@ function metrics(totalReturn: string): BacktestMetrics {
   };
 }
 
-function run(id: number, start: string, totalReturn: string): BacktestRun {
+function run(id: number, start: string, totalReturn: string, strategyId = "alpha"): BacktestRun {
   return {
     id,
-    strategy_id: "alpha",
+    strategy_id: strategyId,
     params: {},
     trial_number: id,
     holdout: false,
@@ -74,10 +90,10 @@ function renderSection() {
 
 describe("StrategiesSection", () => {
   beforeEach(() => {
-    api.getStrategies.mockResolvedValue({ strategies });
+    api.getStrategies.mockResolvedValue({ strategies, backtest_limits });
     api.getBacktestRuns.mockImplementation(async (id: string) => ({ runs: id === "alpha" ? runs : [] }));
     api.getBacktestRun.mockImplementation(async (id: number) => {
-      const summary = runs.find((candidate) => candidate.id === id)!;
+      const summary = runs.find((candidate) => candidate.id === id) ?? run(id, "2023-01-03", "9.50", "moving_average_trend");
       return {
         run: {
           ...summary,
@@ -98,9 +114,9 @@ describe("StrategiesSection", () => {
   it("lists real strategies with their mandates and charts the latest run against its benchmark", async () => {
     const { container } = renderSection();
     const list = await screen.findByRole("list", { name: "Strategy list" });
-    expect(within(list).getAllByRole("button").map((button) => button.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
+    expect(within(list).getAllByRole("button").map((button) => button.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
     expect(within(list).getByText("1 mandate · 2 backtest runs")).toBeTruthy();
-    expect(within(list).getByText("Backtest only")).toBeTruthy();
+    expect(within(list).getAllByText("Backtest only")).toHaveLength(2);
     expect(screen.queryByText(/Sample data/)).toBeNull();
 
     const mandate = screen.getByRole("region", { name: "Mandate for Paper account" });
@@ -139,8 +155,55 @@ describe("StrategiesSection", () => {
     expect(screen.queryByLabelText("Backtest run")).toBeNull();
   });
 
+  it("runs a backtest for a shipped strategy and charts the recorded run", async () => {
+    const recorded = { ...run(7, "2023-01-03", "9.50", "moving_average_trend"), trial_number: 1 };
+    api.runBacktest.mockImplementation(async () => {
+      api.getBacktestRuns.mockResolvedValue({ runs: [recorded] });
+      return { run: recorded };
+    });
+    renderSection();
+    expect(screen.queryByRole("form", { name: "Run backtest" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: /moving_average_trend/ }));
+    expect(screen.getByText("Holds each symbol while it closes above its moving average.")).toBeTruthy();
+    expect(await screen.findByText("No backtest has been run for this strategy yet.")).toBeTruthy();
+
+    const form = screen.getByRole("form", { name: "Run backtest" });
+    expect(within(form).getByText(/last allowed end date is 2024-12-31/)).toBeTruthy();
+    const days = within(form).getByLabelText(/Moving average days/) as HTMLInputElement;
+    expect([days.value, days.min, days.max]).toEqual(["200", "20", "250"]);
+    const end = within(form).getByLabelText("End date") as HTMLInputElement;
+    expect([end.value, end.max]).toEqual(["2024-12-31", "2024-12-31"]);
+    fireEvent.change(days, { target: { value: "50" } });
+    fireEvent.change(within(form).getByLabelText("Start date"), { target: { value: "2023-01-01" } });
+    fireEvent.submit(form);
+
+    expect(await within(form).findByText("Recorded trial #1.")).toBeTruthy();
+    expect(api.runBacktest.mock.calls[0][0]).toEqual({
+      strategy: "moving_average_trend",
+      params: { symbols_csv: "SPY,TLT", lookback_days: "50" },
+      start_date: "2023-01-01",
+      end_date: "2024-12-31",
+      initial_cash: "100000",
+      fee_bps: "1",
+      slippage_bps: "5",
+    });
+    expect(await screen.findByRole("img", { name: "moving_average_trend backtest equity against SPY" })).toBeTruthy();
+    expect(within(screen.getByLabelText("Backtest metrics")).getByText("9.50%")).toBeTruthy();
+  });
+
+  it("shows why a backtest was rejected and records nothing", async () => {
+    api.runBacktest.mockRejectedValue(new Error("Sessions from 2025-01-01 are held out"));
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: /moving_average_trend/ }));
+    const form = await screen.findByRole("form", { name: "Run backtest" });
+    fireEvent.submit(form);
+    expect((await within(form).findByRole("alert")).textContent).toBe("Backtest not run: Sessions from 2025-01-01 are held out");
+    await waitFor(() => expect((within(form).getByRole("button") as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByText("No backtest has been run for this strategy yet.")).toBeTruthy();
+  });
+
   it("says so when no strategy exists", async () => {
-    api.getStrategies.mockResolvedValue({ strategies: [] });
+    api.getStrategies.mockResolvedValue({ strategies: [], backtest_limits });
     renderSection();
     expect(await screen.findByText(/No strategies yet/)).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Strategy list" })).toBeNull();

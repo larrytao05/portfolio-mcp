@@ -1330,10 +1330,20 @@ input, select { border-radius: 5px; }
 .legend-benchmark { background: #596579; }
 .backtest-line-strategy { fill: none; stroke: #b38a13; stroke-width: 2.5; stroke-linejoin: round; }
 .backtest-line-benchmark { fill: none; stroke: #596579; stroke-width: 1.75; stroke-linejoin: round; stroke-dasharray: 5 4; }
-.backtest-chart .chart-axis { min-width: 56px; }
+.backtest-chart .chart-axis { min-width: 72px; }
 .backtest-metrics { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-top: 20px; border-top: 1px solid var(--line); padding-top: 18px; }
 @media (max-width: 900px) { .strategies-layout { grid-template-columns: minmax(0, 1fr); } }
 .strategy-mandate .card-heading { margin-bottom: 12px; }
+.backtest-metrics div { min-width: 0; }
+.backtest-metrics dd { overflow-wrap: anywhere; }
+.strategy-description { margin: 10px 0 0; font-size: 14px; line-height: 1.5; max-width: 72ch; }
+.backtest-form { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 18px; display: grid; gap: 14px; }
+.backtest-form > .muted { margin: 0; font-size: 13px; line-height: 1.5; max-width: 72ch; }
+.backtest-form-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; align-items: start; }
+.backtest-form-fields input { width: 100%; min-width: 0; }
+.backtest-form-wide { grid-column: 1 / -1; }
+.backtest-form-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.backtest-form-actions p { margin: 0; }
 .memo-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .memo-card { border: 1px solid var(--line); border-radius: 8px; padding: 16px; min-width: 0; overflow-wrap: anywhere; }
 .memo-heading { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
