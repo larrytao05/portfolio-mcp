@@ -95,7 +95,7 @@ def run_backtest(
         if not any(bar.bar_date >= start for bar in series):
             raise BacktestError(f"No stored bars for {symbol} in the window")
     _require_every_stored_session(
-        database, bars, next(iter(bars.values()))[0].bar_date, end
+        database, bars, min(start, next(iter(bars.values()))[0].bar_date), end
     )
     result = simulate(strategy, bars, initial_cash, costs, start=start)
     benchmark = simulate(
