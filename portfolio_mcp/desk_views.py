@@ -186,11 +186,13 @@ def _environment(session, environment, currency, accounts, values) -> dict[str, 
     for account_id, snapshot_date, value in values:
         if account_id in ids:
             by_date[snapshot_date][account_id] = value
+    # An account that never recorded a value (no priced holdings) holds no day back.
+    reporting = {account_id for recorded in by_date.values() for account_id in recorded}
     peak: Decimal | None = None
     max_drawdown = Decimal(0)
     points = []
     for snapshot_date, recorded in by_date.items():
-        complete = set(recorded) == ids
+        complete = set(recorded) == reporting
         equity = sum(recorded.values(), start=Decimal(0))
         drawdown = None
         if complete and equity.is_finite() and (peak is not None or equity > 0):

@@ -183,6 +183,13 @@ def test_a_day_missing_an_account_is_not_complete(tmp_path) -> None:
     assert [point["is_complete"] for point in points] == [False, True]
     assert points[0]["drawdown_pct"] is None
 
+    with ctx.database.sessions.begin() as session:
+        session.query(DailyAccountValueRecord).filter(
+            DailyAccountValueRecord.account_id != accounts[0]
+        ).delete()
+    points = environment(client, "fixture")["points"]
+    assert [point["is_complete"] for point in points] == [True, True]
+
 
 def test_slippage_compares_fills_with_the_drafted_quote_even_after_cancel(
     tmp_path,
