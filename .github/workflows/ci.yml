@@ -43,6 +43,19 @@ jobs:
         if: ${{ !cancelled() }}
         run: uv run pytest
 
+  runtime-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      # Vercel installs no dev dependencies; the other jobs do.
+      - name: start the app without dev dependencies
+        run: .agents/skills/verify/scripts/runtime_install_check.sh
+
   dashboard:
     runs-on: ubuntu-latest
     timeout-minutes: 15
