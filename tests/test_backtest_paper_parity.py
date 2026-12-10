@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 from alembic.config import Config
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, delete, text
 
 from alembic import command
 from portfolio_mcp.backtest import (
@@ -20,9 +20,11 @@ from portfolio_mcp.backtest import (
     trial_count,
 )
 from portfolio_mcp.backtest.engine import _rebalance
+from portfolio_mcp.backtest.strategies import BuyAndHold
 from portfolio_mcp.desk_jobs import DeskJobStore, StrategySchedule
 from portfolio_mcp.desk_views import _run
 from portfolio_mcp.portfolio_risk import PortfolioSnapshot, RiskLimits, plan_orders
+from portfolio_mcp.schema import DailyBarRecord
 from tests.test_backtest import bars, fixture_database
 from tests.test_mandates import ACCOUNT, TERMS
 from tests.test_mandates import build as build_desk
@@ -216,6 +218,31 @@ def test_runs_schedules_and_mandates_share_one_strategy_id_and_revision(tmp_path
     ]
 
 
+def test_a_schedule_with_default_params_is_the_revision_that_was_tested(tmp_path):
+    database = fixture_database(tmp_path)
+    store = DeskJobStore(database, {"buy_and_hold": BuyAndHold})
+    run = run_backtest(
+        database, BuyAndHold(), date(2024, 1, 1), date(2024, 12, 31), strategy_id="hold"
+    )
+    saved = store.save_schedule(
+        StrategySchedule("hold", "buy_and_hold", {}, "09:45", True)
+    )
+    assert saved.revision == run.strategy_revision == 1
+
+
+def test_a_symbol_whose_history_starts_inside_the_window_is_refused(tmp_path):
+    database = fixture_database(tmp_path)
+    with database.sessions.begin() as session:
+        session.execute(
+            delete(DailyBarRecord).where(
+                DailyBarRecord.symbol == "QQQ",
+                DailyBarRecord.bar_date < date(2024, 3, 1),
+            )
+        )
+    with pytest.raises(BacktestError, match="no stored bar for 2024-01-02"):
+        run_backtest(database, Trend(), date(2024, 1, 1), date(2024, 12, 31))
+
+
 def test_a_mandate_is_pinned_to_the_revision_it_was_approved_for(tmp_path):
     ctx, client = build_desk(tmp_path)
     schedule = {"strategy": "buy_and_hold", "run_at": "09:45", "active": True}
@@ -324,6 +351,18 @@ def test_migration_gives_existing_rows_their_strategy_id_and_revision(tmp_path):
         assert connection.execute(
             text("SELECT id, strategy_revision FROM strategy_mandates ORDER BY id")
         ).all() == [("m1", 1), ("m2", None)]
+    # Trials counted under a second id collide once they are per factory again.
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE backtest_runs SET strategy_id = 'core', trial_number = 1 "
+                "WHERE id = 3"
+            )
+        )
     command.downgrade(config, "20261210_0025")
+    with engine.connect() as connection:
+        assert connection.execute(
+            text("SELECT trial_number FROM backtest_runs ORDER BY id")
+        ).all() == [(1,), (2,), (3,)]
     command.upgrade(config, "head")
     engine.dispose()
