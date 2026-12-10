@@ -78,6 +78,7 @@ def test_strategy_first_seen_after_the_close_is_missed_not_run(tmp_path) -> None
     [
         {"run_at": "25:00"},
         {"run_at": "9:45"},
+        {"run_at": "09:4\uff15"},
         {"strategy": "not_registered"},
         {"params": {"ticker": "VTI"}},
         {"active": "yes"},
