@@ -54,6 +54,18 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Trials were counted per strategy_id; the old constraint is per factory.
+    bind = op.get_bind()
+    counts: dict[str, int] = {}
+    for run_id, strategy in bind.execute(
+        sa.text("SELECT id, strategy FROM backtest_runs ORDER BY id")
+    ).all():
+        counts[strategy] = counts.get(strategy, 0) + 1
+        bind.execute(
+            sa.text("UPDATE backtest_runs SET trial_number = :n WHERE id = :id"),
+            {"n": -counts[strategy], "id": run_id},
+        )
+    bind.execute(sa.text("UPDATE backtest_runs SET trial_number = -trial_number"))
     with op.batch_alter_table("strategy_mandates") as batch_op:
         batch_op.drop_column("strategy_revision")
     with op.batch_alter_table("strategy_schedules") as batch_op:
