@@ -561,7 +561,7 @@ class StrategyScheduleRequest(BaseModel):
 def register_desk_job_routes(
     app: FastAPI, store: DeskJobStore, scheduler: DeskScheduler
 ) -> None:
-    # Vercel cron calls GET with the cron secret; the owner may trigger POST.
+    # The scheduler calls GET with the cron secret; the owner may trigger POST.
     # The cron secret is not the owner: GET reports job names and statuses only.
     @app.get(CRON_ROUTE)
     async def cron_tick() -> Detail:

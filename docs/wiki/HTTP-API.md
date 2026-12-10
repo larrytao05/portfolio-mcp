@@ -114,7 +114,7 @@ stores nothing. Scores are logged only; no order path reads them.
 
 ## Scheduled jobs
 
-The paper trading desk runs from one route that a scheduler calls every minute
+The paper trading desk runs from one route that the `Desk jobs` GitHub Actions workflow calls every 5 minutes
 on weekdays. It takes no input: it runs whichever jobs are due for the trading
 day (bar sync, portfolio refresh, memo check, order reconciliation, each
 scheduled strategy under its mandate, end-of-day summary) and records each in
