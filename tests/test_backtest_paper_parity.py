@@ -20,7 +20,7 @@ from portfolio_mcp.backtest import (
     trial_count,
 )
 from portfolio_mcp.backtest.engine import _rebalance
-from portfolio_mcp.backtest.strategies import BuyAndHold
+from portfolio_mcp.backtest.strategies import BuyAndHold, MovingAverageTrend
 from portfolio_mcp.desk_jobs import DeskJobStore, StrategySchedule
 from portfolio_mcp.desk_views import _run
 from portfolio_mcp.portfolio_risk import PortfolioSnapshot, RiskLimits, plan_orders
@@ -60,7 +60,10 @@ def paper_decisions(database, strategy, days):
     decisions = []
     for day in days:
         history = load_history(database, sorted(strategy.symbols), day)
-        decisions.append((day, decide(strategy, history, len(history["QQQ"]))))
+        opening = all(weights is None for _, weights in decisions)
+        decisions.append(
+            (day, decide(strategy, history, len(history["QQQ"]), opening=opening))
+        )
     return decisions
 
 
@@ -366,3 +369,16 @@ def test_migration_gives_existing_rows_their_strategy_id_and_revision(tmp_path):
         ).all() == [(1,), (2,), (3,)]
     command.upgrade(config, "head")
     engine.dispose()
+
+
+def test_a_strategy_that_holds_between_signals_opens_the_same_on_both_paths(tmp_path):
+    database = fixture_database(tmp_path)
+    strategy = MovingAverageTrend("QQQ,TLT", "50")
+    history = load_history(database, ["QQQ", "SPY", "TLT"], date(2024, 12, 31))
+
+    backtest = simulate(strategy, history, start=date(2024, 3, 13))
+
+    days = [day for day, _ in backtest.decisions]
+    assert backtest.decisions[0][1] is not None
+    assert backtest.decisions[1][1] is None
+    assert backtest.decisions == tuple(paper_decisions(database, strategy, days))

@@ -34,9 +34,17 @@ class Costs:
 class MarketView:
     """Bars a strategy may see when deciding after the close of `as_of`."""
 
-    def __init__(self, bars: Mapping[str, Sequence[DailyBar]], visible: int) -> None:
+    def __init__(
+        self,
+        bars: Mapping[str, Sequence[DailyBar]],
+        visible: int,
+        opening: bool = False,
+    ) -> None:
         self._bars = bars
         self._visible = visible
+        # True until the run has taken its first position, so a strategy that
+        # holds between signals still opens on its first decision.
+        self.opening = opening
         self.symbols = tuple(bars)
         self.as_of = next(iter(bars.values()))[visible - 1].bar_date
 
@@ -113,10 +121,14 @@ class Simulation:
 
 
 def decide(
-    strategy: Strategy, bars: Mapping[str, Sequence[DailyBar]], visible: int
+    strategy: Strategy,
+    bars: Mapping[str, Sequence[DailyBar]],
+    visible: int,
+    *,
+    opening: bool = False,
 ) -> Mapping[str, Decimal] | None:
     """The one place a strategy is asked for targets, in backtests and on paper."""
-    weights = strategy.target_weights(MarketView(bars, visible))
+    weights = strategy.target_weights(MarketView(bars, visible, opening))
     if weights is None:
         return None
     for symbol, weight in weights.items():
@@ -159,6 +171,7 @@ def simulate(
     cash = initial_cash
     shares: dict[str, Decimal] = {}
     pending: Mapping[str, Decimal] | None = None
+    opening = True
     curve: list[tuple[date, Decimal]] = []
     trades: list[Trade] = []
     decisions: list[tuple[date, Mapping[str, Decimal] | None]] = []
@@ -174,7 +187,8 @@ def simulate(
         )
         curve.append((day, equity))
         if index + 1 < len(calendar):
-            pending = decide(strategy, bars, index + 1)
+            pending = decide(strategy, bars, index + 1, opening=opening)
+            opening = opening and pending is None
             decisions.append((day, pending))
     return Simulation(
         tuple(curve), tuple(trades), _metrics(curve, trades), tuple(decisions)

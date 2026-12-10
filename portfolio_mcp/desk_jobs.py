@@ -234,6 +234,22 @@ class DeskJobStore:
             )
             return [_run(record) for record in records]
 
+    def opened(self, strategy_id: str, revision: int | None) -> bool:
+        """Whether a scheduled run of this revision has already traded targets."""
+        with self._db.sessions() as session:
+            details = session.scalars(
+                select(DeskJobRunRecord.detail_json).where(
+                    DeskJobRunRecord.job == "strategy",
+                    DeskJobRunRecord.key == strategy_id,
+                    DeskJobRunRecord.status == "ok",
+                )
+            ).all()
+        return any(
+            detail.get("strategy_revision") == revision
+            and detail.get("target_weights") is not None
+            for detail in map(json.loads, details)
+        )
+
     def unfinished(self, day: date, started_before: datetime) -> list[Detail]:
         return [
             run
@@ -512,7 +528,12 @@ class DeskScheduler:
                 "stale_symbols": stale,
             }
         try:
-            weights = decide(strategy, bars, len(next(iter(bars.values()))))
+            weights = decide(
+                strategy,
+                bars,
+                len(next(iter(bars.values()))),
+                opening=not self._store.opened(schedule.strategy_id, schedule.revision),
+            )
         except BacktestError as error:
             return "failed", {"code": "invalid_target_weights", "message": str(error)}
         detail: Detail = {

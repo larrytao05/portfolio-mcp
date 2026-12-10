@@ -557,7 +557,7 @@ def create_app(
         ),
         desk_alerts,
     )
-    register_desk_view_routes(app, database, mandate_service)
+    register_desk_view_routes(app, database, mandate_service, strategies)
 
     @app.post("/api/connections/snaptrade/portal")
     async def snaptrade_portal(

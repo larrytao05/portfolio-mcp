@@ -1,14 +1,25 @@
 from collections import defaultdict
+from collections.abc import Callable, Mapping
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
-from portfolio_mcp.backtest import BacktestRun, Metrics, list_backtest_runs
-from portfolio_mcp.backtest.runs import get_backtest_run
+from portfolio_mcp.backtest import (
+    BacktestError,
+    BacktestRun,
+    Costs,
+    Metrics,
+    Strategy,
+    list_backtest_runs,
+    run_backtest,
+)
+from portfolio_mcp.backtest.runs import HOLDOUT_START, get_backtest_run
 from portfolio_mcp.database import Database
 from portfolio_mcp.mandates import MandateService
+from portfolio_mcp.price_store import UNIVERSE
 from portfolio_mcp.schema import (
     AccountRecord,
     AccountRouteRecord,
@@ -23,6 +34,73 @@ _BPS = Decimal("0.1")
 _CENT = Decimal("0.01")
 # Paper and live are always reported, so the page can say which one is empty.
 _ENVIRONMENTS = ("paper", "live")
+_MIN_INITIAL_CASH, _MAX_INITIAL_CASH = Decimal(1_000), Decimal(100_000_000)
+_MAX_COST_BPS = Decimal(100)
+_BACKTEST_LIMITS = {
+    "holdout_start": HOLDOUT_START.isoformat(),
+    "min_initial_cash": str(_MIN_INITIAL_CASH),
+    "max_initial_cash": str(_MAX_INITIAL_CASH),
+    "max_cost_bps": str(_MAX_COST_BPS),
+}
+
+Registry = Mapping[str, Callable[..., Strategy]]
+
+
+class RunBacktestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    strategy: str
+    params: dict[str, str]
+    start_date: date
+    end_date: date
+    initial_cash: str
+    fee_bps: str
+    slippage_bps: str
+
+
+def _bounded(value: str, label: str, low: Decimal, high: Decimal) -> Decimal:
+    try:
+        number = Decimal(value)
+    except InvalidOperation:
+        number = Decimal("NaN")
+    if not number.is_finite() or not low <= number <= high:
+        raise BacktestError(f"{label} must be a number from {low} to {high}")
+    return number
+
+
+def _build_strategy(registry: Registry, name: str, params: dict[str, str]) -> Strategy:
+    factory = registry.get(name)
+    if factory is None:
+        raise BacktestError("Unknown strategy")
+    specs = {spec.name: spec for spec in getattr(factory, "param_specs", ())}
+    if set(params) != set(specs):
+        raise BacktestError(f"Settings must be exactly: {', '.join(specs)}")
+    for key, spec in specs.items():
+        if spec.kind == "symbol" and params[key] not in UNIVERSE:
+            raise BacktestError(f"{spec.label} must be a symbol from the universe")
+    return factory(**params)
+
+
+def _run_backtest(
+    database: Database, registry: Registry, request: RunBacktestRequest
+) -> BacktestRun:
+    strategy = _build_strategy(registry, request.strategy, request.params)
+    cash = _bounded(
+        request.initial_cash, "Starting cash", _MIN_INITIAL_CASH, _MAX_INITIAL_CASH
+    )
+    costs = Costs(
+        _bounded(request.fee_bps, "Fee", Decimal(0), _MAX_COST_BPS),
+        _bounded(request.slippage_bps, "Slippage", Decimal(0), _MAX_COST_BPS),
+    )
+    return run_backtest(
+        database,
+        strategy,
+        request.start_date,
+        request.end_date,
+        initial_cash=cash,
+        costs=costs,
+        strategy_id=request.strategy,
+    )
 
 
 def _percent(fraction: Decimal) -> str:
@@ -76,7 +154,9 @@ def _run(run: BacktestRun, *, curve: bool = False) -> dict[str, object]:
     return result
 
 
-def _strategies(database: Database, mandates: MandateService) -> list[dict]:
+def _strategies(
+    database: Database, mandates: MandateService, registry: Registry
+) -> list[dict]:
     with database.sessions() as session:
         labels = {
             row.id: row.label
@@ -89,12 +169,22 @@ def _strategies(database: Database, mandates: MandateService) -> list[dict]:
             strategy_id,
             {
                 "id": strategy_id,
+                "shipped": False,
+                "description": None,
+                "params": [],
                 "mandates": [],
                 "backtest_run_count": 0,
                 "latest_backtest_at": None,
             },
         )
 
+    for name, factory in registry.items():
+        entry = strategy(name)
+        entry["shipped"] = True
+        entry["description"] = getattr(factory, "description", None)
+        entry["params"] = [
+            spec.to_dict() for spec in getattr(factory, "param_specs", ())
+        ]
     for mandate in mandates.list():
         strategy(mandate.strategy_id)["mandates"].append(
             {**mandate.to_dict(), "account_label": labels.get(mandate.account_id)}
@@ -226,13 +316,25 @@ def _environment(session, environment, currency, accounts, values) -> dict[str, 
 
 
 def register_desk_view_routes(
-    app: FastAPI, database: Database, mandates: MandateService
+    app: FastAPI, database: Database, mandates: MandateService, registry: Registry
 ) -> None:
-    """Owner-only reads: none is in the bot-token allowlist."""
+    """Owner-only routes: none is in the bot-token allowlist."""
 
     @app.get("/api/strategies")
     async def list_strategies() -> dict[str, object]:
-        return {"strategies": _strategies(database, mandates)}
+        return {
+            "strategies": _strategies(database, mandates, registry),
+            "backtest_limits": _BACKTEST_LIMITS,
+        }
+
+    @app.post("/api/backtest-runs")
+    def create_backtest_run(request: RunBacktestRequest) -> dict[str, object]:
+        """Simulation only: it reads stored bars and never reaches a broker."""
+        try:
+            run = _run_backtest(database, registry, request)
+        except BacktestError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return {"run": _run(run)}
 
     @app.get("/api/backtest-runs")
     async def backtest_runs(

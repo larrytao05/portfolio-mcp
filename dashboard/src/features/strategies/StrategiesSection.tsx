@@ -1,11 +1,13 @@
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
 
 import { BacktestChart } from "./BacktestChart";
 import {
   getBacktestRun,
   getBacktestRuns,
   getStrategies,
+  runBacktest,
+  type BacktestLimits,
   type BacktestRun,
   type Mandate,
   type Strategy,
@@ -88,7 +90,82 @@ function RunDetail({ run, strategyId }: { run: BacktestRun; strategyId: string }
   );
 }
 
-function StrategyDetail({ strategy }: { strategy: Strategy }) {
+function dayBefore(day: string) {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
+
+function RunBacktestForm({ strategy, limits, onRecorded }: {
+  strategy: Strategy;
+  limits: BacktestLimits;
+  onRecorded: (run: BacktestRun) => void;
+}) {
+  const queryClient = useQueryClient();
+  const lastDay = dayBefore(limits.holdout_start);
+  const mutation = useMutation({
+    mutationFn: runBacktest,
+    onSuccess: async ({ run }) => {
+      await queryClient.invalidateQueries({ queryKey: ["strategies"] });
+      onRecorded(run);
+    },
+  });
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const text = (name: string) => String(form.get(name) ?? "").trim();
+    mutation.mutate({
+      strategy: strategy.id,
+      params: Object.fromEntries(strategy.params.map((param) => [param.name, text(`param:${param.name}`)])),
+      start_date: text("start_date"),
+      end_date: text("end_date"),
+      initial_cash: text("initial_cash"),
+      fee_bps: text("fee_bps"),
+      slippage_bps: text("slippage_bps"),
+    });
+  }
+
+  return (
+    <form className="backtest-form" aria-label="Run backtest" onSubmit={submit}>
+      <h4>Run backtest</h4>
+      <p className="muted">
+        A simulation over stored daily bars: it places no orders. Each run is recorded as a new trial.
+        Sessions from {limits.holdout_start} are held out, so the last allowed end date is {lastDay}.
+      </p>
+      <div className="backtest-form-fields">
+        {strategy.params.map((param) =>
+          <label key={param.name} className={param.kind === "symbols" ? "backtest-form-wide" : undefined}>
+            {param.label}
+            {param.kind === "integer"
+              ? <input name={`param:${param.name}`} type="number" step={1} required defaultValue={param.default}
+                  min={param.minimum ?? undefined} max={param.maximum ?? undefined} />
+              : <input name={`param:${param.name}`} type="text" required defaultValue={param.default} autoCapitalize="characters" />}
+            <span className="muted">
+              {param.help}{param.kind === "integer" && param.minimum !== null && param.maximum !== null ? ` ${param.minimum} to ${param.maximum}.` : ""}
+            </span>
+          </label>)}
+        <label>Start date<input name="start_date" type="date" required defaultValue="2016-01-04" max={lastDay} /></label>
+        <label>End date<input name="end_date" type="date" required defaultValue={lastDay} max={lastDay} /></label>
+        <label>Starting cash (USD)
+          <input name="initial_cash" type="number" step="any" required defaultValue="100000"
+            min={limits.min_initial_cash} max={limits.max_initial_cash} />
+        </label>
+        <label>Fee (bps)<input name="fee_bps" type="number" step="any" required defaultValue="1" min={0} max={limits.max_cost_bps} /></label>
+        <label>Slippage (bps)<input name="slippage_bps" type="number" step="any" required defaultValue="5" min={0} max={limits.max_cost_bps} /></label>
+      </div>
+      <div className="backtest-form-actions">
+        <button type="submit" disabled={mutation.isPending}>
+          {mutation.isPending ? "Running…" : "Run backtest"}
+        </button>
+        {mutation.isError && <p className="inline-alert" role="alert">Backtest not run: {mutation.error.message}</p>}
+        {mutation.isSuccess && <p className="state" role="status">Recorded trial #{mutation.data.run.trial_number}.</p>}
+      </div>
+    </form>
+  );
+}
+
+function StrategyDetail({ strategy, limits }: { strategy: Strategy; limits?: BacktestLimits }) {
   const [runId, setRunId] = useState<number | null>(null);
   const runsQuery = useQuery({
     queryKey: ["strategies", strategy.id, "backtest-runs"],
@@ -104,6 +181,7 @@ function StrategyDetail({ strategy }: { strategy: Strategy }) {
         <h3>{strategy.id}</h3>
         <span className={`status ${status.className}`}>{status.label}</span>
       </div>
+      {strategy.description && <p className="strategy-description">{strategy.description}</p>}
       {strategy.mandates.length
         ? strategy.mandates.map((mandate) => <MandateTerms key={mandate.id} mandate={mandate} />)
         : <p className="state state-empty">No mandate has been created for this strategy yet.</p>}
@@ -126,6 +204,8 @@ function StrategyDetail({ strategy }: { strategy: Strategy }) {
           : runsQuery.isError ? <p className="inline-alert" role="alert">Backtest runs are unavailable.</p>
           : !run ? <p className="chart-empty">No backtest has been run for this strategy yet.</p>
           : <RunDetail key={run.id} run={run} strategyId={strategy.id} />}
+        {strategy.shipped && limits &&
+          <RunBacktestForm strategy={strategy} limits={limits} onRecorded={(recorded) => setRunId(recorded.id)} />}
       </section>
     </article>
   );
@@ -148,7 +228,7 @@ export function StrategiesSection() {
       </div>
       {strategiesQuery.isPending ? <p className="state" role="status">Loading strategies…</p>
         : strategiesQuery.isError ? <p className="inline-alert" role="alert">Strategies are unavailable.</p>
-        : !selected ? <p className="state state-empty">No strategies yet. A strategy appears here once it has a mandate or a backtest run.</p>
+        : !selected ? <p className="state state-empty">No strategies yet. A strategy appears here once it ships, has a mandate, or has a backtest run.</p>
         : <div className="strategies-layout">
           <ul className="strategy-list" aria-label="Strategy list">
             {strategies.map((strategy) => {
@@ -167,7 +247,7 @@ export function StrategiesSection() {
               );
             })}
           </ul>
-          <StrategyDetail key={selected.id} strategy={selected} />
+          <StrategyDetail key={selected.id} strategy={selected} limits={strategiesQuery.data?.backtest_limits} />
         </div>}
     </section>
   );
