@@ -120,6 +120,10 @@ day (bar sync, portfolio refresh, memo check, order reconciliation, each
 scheduled strategy under its mandate, end-of-day summary) and records each in
 `desk_job_runs` so nothing runs twice.
 
+GitHub can start a call some minutes late. A strategy whose first call lands at
+or after the close is recorded `missed` and sends nothing, so set `run_at` at
+least 30 minutes before the close.
+
 | Route | Caller | Purpose |
 | --- | --- | --- |
 | `GET /jobs/tick` | `CRON_SECRET` bearer or owner | Run due jobs |
