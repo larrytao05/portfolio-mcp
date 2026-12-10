@@ -8,7 +8,6 @@ from sqlalchemy import select
 from portfolio_mcp.backtest import BacktestRun, Metrics, list_backtest_runs
 from portfolio_mcp.backtest.runs import get_backtest_run
 from portfolio_mcp.database import Database
-from portfolio_mcp.execution import OrderState
 from portfolio_mcp.mandates import MandateService
 from portfolio_mcp.schema import (
     AccountRecord,
@@ -112,10 +111,7 @@ def _slippage(session, account_ids: set[str]) -> dict[str, object]:
     rows = session.execute(
         select(OrderRecord, OrderDraftRecord.quote_last_price)
         .join(OrderDraftRecord, OrderDraftRecord.id == OrderRecord.draft_id)
-        .where(
-            OrderRecord.account_id.in_(account_ids),
-            OrderRecord.state == OrderState.FILLED,
-        )
+        .where(OrderRecord.account_id.in_(account_ids))
     )
     cost = Decimal(0)
     reference_notional = Decimal(0)

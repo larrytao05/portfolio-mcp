@@ -121,6 +121,7 @@ def test_performance_keeps_environments_apart_and_measures_drawdown(tmp_path) ->
             (other, 1, "1000"),
             (other, 2, "900"),
             (other, 3, "1100"),
+            (other, 4, "0"),
             (ACCOUNT, 1, "5000"),
         ]:
             session.add(
@@ -139,17 +140,53 @@ def test_performance_keeps_environments_apart_and_measures_drawdown(tmp_path) ->
         ("1000.00", "0.00"),
         ("900.00", "10.00"),
         ("1100.00", "0.00"),
+        ("0.00", "100.00"),
     ]
-    assert paper["latest_equity"] == "1100.00"
+    assert paper["latest_equity"] == "0.00"
     assert paper["peak_equity"] == "1100.00"
-    assert paper["max_drawdown_pct"] == "10.00"
+    assert paper["max_drawdown_pct"] == "100.00"
     assert environment(client, "live")["points"] == []
     assert other not in [
         account["id"] for account in environment(client, "fixture")["accounts"]
     ]
 
+    with ctx.database.sessions.begin() as session:
+        session.execute(
+            update(AccountRouteRecord)
+            .where(AccountRouteRecord.account_id == other)
+            .values(included=False)
+        )
+    hidden = environment(client, "paper")
+    assert hidden["accounts"] == [] and hidden["points"] == []
 
-def test_slippage_compares_fills_with_the_drafted_quote(tmp_path) -> None:
+
+def test_a_day_missing_an_account_is_not_complete(tmp_path) -> None:
+    ctx, client = build(tmp_path)
+    accounts = [
+        route.account_id for route in ConnectionStore(ctx.database).account_routes()
+    ]
+    assert len(accounts) > 1
+    with ctx.database.sessions.begin() as session:
+        session.query(DailyAccountValueRecord).delete()
+        for account, day in [(accounts[0], 1), *((a, 2) for a in accounts)]:
+            session.add(
+                DailyAccountValueRecord(
+                    account_id=account,
+                    snapshot_date=date(2026, 9, day),
+                    value=Decimal("1000"),
+                    currency="USD",
+                    recorded_at=NOW,
+                )
+            )
+
+    points = environment(client, "fixture")["points"]
+    assert [point["is_complete"] for point in points] == [False, True]
+    assert points[0]["drawdown_pct"] is None
+
+
+def test_slippage_compares_fills_with_the_drafted_quote_even_after_cancel(
+    tmp_path,
+) -> None:
     ctx, client = build(tmp_path)
     mandate = create(client)
     order = submit(ctx, draft(ctx, "1").id, mandate["id"])
@@ -161,7 +198,7 @@ def test_slippage_compares_fills_with_the_drafted_quote(tmp_path) -> None:
             update(OrderRecord)
             .where(OrderRecord.id == order.id)
             .values(
-                state=OrderState.FILLED,
+                state=OrderState.CANCELED,
                 filled_quantity=Decimal("1"),
                 average_fill_price=Decimal("100.50"),
             )
