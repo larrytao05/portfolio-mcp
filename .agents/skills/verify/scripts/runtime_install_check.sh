@@ -11,7 +11,12 @@ export PORTFOLIO_DATABASE_URL="sqlite:///$run_dir/runtime.sqlite"
 export PORTFOLIO_PROVIDER=fixture MARKET_DATA_PROVIDER=fixture
 
 uv sync --locked --no-dev --quiet
-uv run --no-sync uvicorn api.index:app --port "$port" >"$run_dir/server.log" 2>&1 &
+# A clean environment: no brokerage, mail or owner credentials reach the app.
+env -i PATH="$PATH" HOME="$HOME" \
+  UV_PROJECT_ENVIRONMENT="$UV_PROJECT_ENVIRONMENT" \
+  PORTFOLIO_DATABASE_URL="$PORTFOLIO_DATABASE_URL" \
+  PORTFOLIO_PROVIDER=fixture MARKET_DATA_PROVIDER=fixture \
+  uv run --no-sync uvicorn api.index:app --port "$port" >"$run_dir/server.log" 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null || true; rm -rf "$run_dir"' EXIT
 
