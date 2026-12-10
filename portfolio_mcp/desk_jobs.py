@@ -562,7 +562,16 @@ def register_desk_job_routes(
     app: FastAPI, store: DeskJobStore, scheduler: DeskScheduler
 ) -> None:
     # Vercel cron calls GET with the cron secret; the owner may trigger POST.
+    # The cron secret is not the owner: GET reports job names and statuses only.
     @app.get(CRON_ROUTE)
+    async def cron_tick() -> Detail:
+        result = await scheduler.tick()
+        ran = [
+            {"job": run["job"], "key": run["key"], "status": run["status"]}
+            for run in result["ran"]  # type: ignore[union-attr]
+        ]
+        return {**result, "ran": ran}
+
     @app.post(CRON_ROUTE)
     async def tick() -> Detail:
         return await scheduler.tick()

@@ -386,9 +386,15 @@ def evaluate(result: dict) -> list[tuple[str, bool, str]]:
         ),
         (
             "access",
-            result["denied"] == [403, 403, 403, 403, 401, 401, 401, 401],
+            result["denied"] == [403, 403, 403, 403, 401, 401, 401, 401]
+            and all(
+                set(run) == {"job", "key", "status"}
+                for _, response in result["timeline"]
+                for run in response["ran"]
+            ),
             f"bot token on tick/runs/schedules, wrong or missing secret on tick, and "
-            f"the cron secret on orders/mandates: {result['denied']}",
+            f"the cron secret on orders/mandates: {result['denied']}; the cron reply "
+            f"carries job names and statuses only",
         ),
     ]
 

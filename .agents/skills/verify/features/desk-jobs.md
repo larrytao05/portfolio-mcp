@@ -29,7 +29,7 @@ It builds the real FastAPI app on a scratch SQLite database with fixture portfol
 - `memo-not-blocking`: no memo arrived and the first strategy still traded.
 - `idempotent`: repeated ticks run nothing again.
 - `summary`: the end-of-day summary lists the order, both halts and the reconcile runs.
-- `access`: bot tokens get 403 on tick, runs and schedules; a wrong or missing secret gets 401; the cron secret gets 401 on every other route.
+- `access`: bot tokens get 403 on tick, runs and schedules; a wrong or missing secret gets 401; the cron secret gets 401 on every other route, and its tick reply carries job names and statuses only (order and fill detail stays behind `GET /api/jobs/runs`).
 
 Exit 0 with `RESULT: PASS` passes. The two tables are new, so also run the [Postgres suite](hosting.md#both-databases) for any change to them.
 
