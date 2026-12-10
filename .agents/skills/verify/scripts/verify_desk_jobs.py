@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT))
 
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import select  # noqa: E402
 
 from portfolio_mcp.api.app import create_app  # noqa: E402
 from portfolio_mcp.connection_store import ConnectionStore  # noqa: E402
@@ -30,7 +31,10 @@ from portfolio_mcp.fixtures import (  # noqa: E402
 from portfolio_mcp.market_calendar import AlpacaMarketCalendar  # noqa: E402
 from portfolio_mcp.price_store import DailyBar  # noqa: E402
 from portfolio_mcp.risk_state import account_snapshot  # noqa: E402
-from portfolio_mcp.schema import DailyAccountValueRecord  # noqa: E402
+from portfolio_mcp.schema import (  # noqa: E402
+    DailyAccountValueRecord,
+    PositionRecord,
+)
 from portfolio_mcp.trading_service import fixture_submission_validator  # noqa: E402
 from portfolio_mcp.trading_settings_store import (  # noqa: E402
     replace_trading_settings,
@@ -49,6 +53,8 @@ EXPECTED_ORDER = [
     "strategy:follow",
     "reconcile",
     "reconcile",
+    "strategy:hedge",
+    "strategy:broken",
     "strategy:tech",
     "summary",
 ]
@@ -72,6 +78,31 @@ class FixedWeights:
 
     def target_weights(self, view):
         return {self.symbol: Decimal(self.weight)}
+
+
+class Crashing(FixedWeights):
+    """Replay-only strategy whose code raises, so its job fails."""
+
+    name = "crashing"
+
+    def target_weights(self, view):
+        raise RuntimeError("strategy bug")
+
+
+class FakeSender:
+    """Stands in for the phone: records every alert, and can be made to fail."""
+
+    channel = "fake"
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, str]] = []
+        self.failures = 0
+
+    async def send(self, title: str, body: str) -> None:
+        if self.failures:
+            self.failures -= 1
+            raise ConnectionError("alert service unreachable")
+        self.sent.append((title, body))
 
 
 class FakeClock:
@@ -163,6 +194,7 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
     clock, calendar = FakeClock(), FakeAlpacaCalendar()
     provider = FixturePortfolioProvider()
     broker = FakeBroker(scenario="accepted_then_unknown", clock=clock)
+    sender = FakeSender()
     database_url = f"sqlite:///{scratch / 'desk.sqlite'}"
     client = TestClient(
         create_app(
@@ -177,7 +209,8 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
             cron_secret="replay-cron-secret",
             market_calendar=AlpacaMarketCalendar(calendar),
             daily_bar_provider=FakeBars(),
-            strategies={"fixed_weights": FixedWeights},
+            strategies={"fixed_weights": FixedWeights, "crashing": Crashing},
+            alert_sender=sender,
         )
     )
     owner = {"Authorization": "Bearer replay-owner-token"}
@@ -207,10 +240,12 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
                 recorded_at=clock(),
             )
         )
-    for strategy_id, symbol, weight, run_at in (
-        ("core", "VTI", "0.5", "09:45"),
-        ("follow", "VTI", "0.5", "09:45"),
-        ("tech", "NVDA", "0.3", "15:30"),
+    for strategy_id, strategy, symbol, weight, run_at in (
+        ("core", "fixed_weights", "VTI", "0.5", "09:45"),
+        ("follow", "fixed_weights", "VTI", "0.5", "09:45"),
+        ("hedge", "fixed_weights", "VTI", "0.5", "10:30"),
+        ("broken", "crashing", "VTI", "0.5", "11:00"),
+        ("tech", "fixed_weights", "NVDA", "0.3", "15:30"),
     ):
         created = client.post(
             "/api/mandates",
@@ -221,7 +256,7 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
         saved = client.put(
             f"/api/strategy-schedules/{strategy_id}",
             json={
-                "strategy": "fixed_weights",
+                "strategy": strategy,
                 "params": {"symbol": symbol, "weight": weight},
                 "run_at": run_at,
                 "active": True,
@@ -243,6 +278,7 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
     holiday = tick(date(2026, 9, 7), "10:00")
     calendar.fail = True
     outage = tick(DAY, "09:45")
+    tick(DAY, "09:45")
     calendar.fail = False
     tick(DAY, "08:00")
     tick(DAY, "08:30")
@@ -252,13 +288,30 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
     broker.fill("333.30")
     tick(DAY, "09:47")
     repeat = tick(DAY, "09:47")
+    # The market falls: the account is now 5% under yesterday's close, past the
+    # mandates' 3% daily loss limit.
+    with database.sessions.begin() as session:
+        for position in session.scalars(
+            select(PositionRecord).where(PositionRecord.account_id == ACCOUNT)
+        ):
+            assert position.market_value is not None
+            position.market_value *= Decimal("0.95")
+    tick(DAY, "10:30")
+    tick(DAY, "11:00")
+    # The alert service is down when the stale-data halt happens.
+    sender.failures = 1
     tick(DAY, "15:30")
+    sent_while_down = len(sender.sent)
+    tick(DAY, "15:35")
     tick(DAY, "16:35")
     after = tick(DAY, "16:50")
 
     runs = client.get(
         "/api/jobs/runs", params={"trading_date": DAY.isoformat()}, headers=owner
     ).json()["runs"]
+    alerts = client.get(
+        "/api/jobs/alerts", params={"trading_date": DAY.isoformat()}, headers=owner
+    ).json()
     token = client.post(
         "/api/bot-tokens",
         json={"name": "replay-bot", "role": "post_trade_review"},
@@ -271,10 +324,12 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
             ("GET", "/api/jobs/tick", bot, None),
             ("POST", "/api/jobs/tick", bot, None),
             ("GET", "/api/jobs/runs", bot, None),
+            ("GET", "/api/jobs/alerts", bot, None),
             ("PUT", "/api/strategy-schedules/core", bot, {}),
             ("GET", "/api/jobs/tick", {"Authorization": "Bearer wrong"}, None),
             ("GET", "/api/jobs/tick", {}, None),
             ("GET", "/api/orders", CRON, None),
+            ("GET", "/api/jobs/alerts", CRON, None),
             ("POST", "/api/mandates", CRON, {}),
         )
     ]
@@ -286,6 +341,9 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
         "repeat": repeat,
         "after": after,
         "denied": denied,
+        "alerts": alerts,
+        "sent": sender.sent,
+        "sent_while_down": sent_while_down,
         "submits": [call for call in broker.invocations if call[0] == "submit"],
         "environment": routes.account_route(ACCOUNT).environment,  # type: ignore[union-attr]
     }
@@ -304,7 +362,25 @@ def evaluate(result: dict) -> list[tuple[str, bool, str]]:
     core, follow, tech = (
         one(f"strategy:{name}") for name in ("core", "follow", "tech")
     )
+    hedge, broken = one("strategy:hedge"), one("strategy:broken")
     reconciles = [run for run in runs if run["job"] == "reconcile"]
+    stored = result["alerts"]["alerts"]
+    titles = [title for title, _ in result["sent"]]
+
+    def sent(name: str, code: str) -> int:
+        return sum(f"{name} ({code})" in title for title in titles)
+
+    alerted = {
+        case: sent(name, code)
+        for case, name, code in (
+            ("unknown order halt", "strategy follow", "unknown_order"),
+            ("stale data halt", "strategy tech", "stale_data"),
+            ("daily loss limit", "strategy hedge", "daily_loss_limit_reached"),
+            ("failed job", "strategy broken", "RuntimeError"),
+            ("calendar outage", "tick", "calendar_unavailable"),
+        )
+    }
+    stale_alert = next((a for a in stored if a["code"] == "stale_data"), {})
     summary = one("summary")["detail"]
     core_order = core["detail"]["runs"][0]["orders"][0]
     first, second = (run["detail"]["orders"][0] for run in reconciles)
@@ -378,6 +454,7 @@ def evaluate(result: dict) -> list[tuple[str, bool, str]]:
             summary["halts"]
             == [
                 {"job": "strategy", "key": "follow", "code": "unknown_order"},
+                {"job": "strategy", "key": "hedge", "code": "daily_loss_limit_reached"},
                 {"job": "strategy", "key": "tech", "code": "stale_data"},
             ]
             and summary["reconcile_runs"] == 2,
@@ -385,15 +462,45 @@ def evaluate(result: dict) -> list[tuple[str, bool, str]]:
             f"{len(summary['halts'])} halts, {summary['reconcile_runs']} reconciles",
         ),
         (
+            "loss-limit-and-failure",
+            hedge["status"] == "halted"
+            and hedge["detail"]["code"] == "daily_loss_limit_reached"
+            and broken["status"] == "failed"
+            and broken["detail"] == {"code": "RuntimeError"}
+            and len(result["submits"]) == 1,
+            f"after a 5% fall hedge was halted with {hedge['detail']['code']}; "
+            f"broken's strategy code raised and the job is {broken['status']}; "
+            f"neither sent an order",
+        ),
+        (
+            "alerts-exactly-once",
+            all(count == 1 for count in alerted.values())
+            and len(titles) == len(alerted) == len(stored)
+            and all(a["sent_at"] and a["channel"] == "fake" for a in stored),
+            f"{len(titles)} alerts reached the fake sender, one per case: "
+            + "; ".join(f"{case} x{count}" for case, count in alerted.items())
+            + "; ok, refused, skipped and repeated ticks sent none",
+        ),
+        (
+            "alert-retried",
+            result["sent_while_down"] == len(titles) - 1
+            and stale_alert.get("attempts") == 2
+            and stale_alert.get("sent_at") is not None,
+            f"the sender was down at 15:30 so the stale-data alert was stored "
+            f"unsent; the 15:35 tick sent it on attempt "
+            f"{stale_alert.get('attempts')}, once",
+        ),
+        (
             "access",
-            result["denied"] == [403, 403, 403, 403, 401, 401, 401, 401]
+            result["denied"] == [403, 403, 403, 403, 403, 401, 401, 401, 401, 401]
             and all(
                 set(run) == {"job", "key", "status"}
                 for _, response in result["timeline"]
                 for run in response["ran"]
             ),
-            f"bot token on tick/runs/schedules, wrong or missing secret on tick, and "
-            f"the cron secret on orders/mandates: {result['denied']}; the cron reply "
+            f"bot token on tick/runs/alerts/schedules, wrong or missing secret on "
+            f"tick, and the cron secret on orders/alerts/mandates: "
+            f"{result['denied']}; the cron reply "
             f"carries job names and statuses only",
         ),
     ]
