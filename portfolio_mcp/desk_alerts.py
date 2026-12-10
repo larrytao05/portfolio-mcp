@@ -8,6 +8,7 @@ environment variables; no route changes it.
 import asyncio
 import os
 import smtplib
+import ssl
 from collections.abc import Mapping
 from datetime import date, timedelta
 from email.message import EmailMessage
@@ -105,13 +106,17 @@ class EmailSender:
         message["From"] = self._sender
         message["To"] = self._recipient
         message.set_content(body)
+        # smtplib alone does not check the server's certificate.
+        verified = ssl.create_default_context()
         if self._port == 465:
-            server = smtplib.SMTP_SSL(self._host, self._port, timeout=_TIMEOUT)
+            server = smtplib.SMTP_SSL(
+                self._host, self._port, timeout=_TIMEOUT, context=verified
+            )
         else:
             server = smtplib.SMTP(self._host, self._port, timeout=_TIMEOUT)
         with server:
             if self._port != 465:
-                server.starttls()
+                server.starttls(context=verified)
             server.login(self._username, self._password)
             server.send_message(message)
 
@@ -156,21 +161,27 @@ def alert_sender_from_environment(
     )
 
 
-def run_alert(run: Detail) -> tuple[str, str] | None:
-    """The (kind, code) a finished job run must alert on, or None."""
+def run_alerts(run: Detail) -> list[tuple[str, str]]:
+    """Each (kind, code) a finished job run must alert on, one per cause."""
     detail = run["detail"] if isinstance(run["detail"], dict) else {}
     code = detail.get("code")
     if run["status"] == "failed":
-        return "failed", str(code or "failed")
+        return [("failed", str(code or "failed"))]
+    mandate_runs = detail.get("runs") or []
+    codes: list[object] = []
     if run["status"] == "halted":
-        kind = "breaker" if code in BREAKERS else "halted"
-        return kind, str(code or "halted")
+        # A strategy can halt for a different reason on each of its mandates.
+        codes = [code or "halted"]
+        codes += [item.get("breaker") or item.get("code") for item in mandate_runs]
     # A limit that trips at the guard, after planning, leaves the run "refused".
-    for mandate_run in detail.get("runs") or []:
-        for order in mandate_run.get("orders") or []:
-            if order.get("code") in BREAKERS:
-                return "breaker", str(order["code"])
-    return None
+    codes += [
+        order.get("code")
+        for item in mandate_runs
+        for order in item.get("orders") or []
+        if order.get("code") in BREAKERS
+    ]
+    causes = dict.fromkeys(str(item) for item in codes if item)
+    return [("breaker" if item in BREAKERS else "halted", item) for item in causes]
 
 
 def _facts(detail: Detail) -> list[str]:
@@ -219,19 +230,17 @@ class DeskAlerts:
         return self._sender.channel if self._sender is not None else None
 
     def raise_for_run(self, run: Detail) -> None:
-        alert = run_alert(run)
-        if alert is None:
-            return
         detail = run["detail"] if isinstance(run["detail"], dict) else {}
         # Reconcile runs are keyed by minute: one alert per day for each cause.
         key = "" if run["job"] == "reconcile" else str(run["key"])
-        self.raise_alert(
-            date.fromisoformat(str(run["trading_date"])),
-            str(run["job"]),
-            key,
-            *alert,
-            _facts(detail),
-        )
+        for alert in run_alerts(run):
+            self.raise_alert(
+                date.fromisoformat(str(run["trading_date"])),
+                str(run["job"]),
+                key,
+                *alert,
+                _facts(detail),
+            )
 
     def raise_alert(
         self,
@@ -267,10 +276,15 @@ class DeskAlerts:
         except IntegrityError:
             pass
 
-    async def deliver(self, day: date) -> None:
-        """Sends the day's unsent alerts; a failed send is retried on later ticks."""
+    async def deliver(self, day: date, tried: set[int] | None = None) -> None:
+        """Sends the day's unsent alerts; a failed send is retried on later ticks.
+
+        `tried` holds the alerts one tick has already attempted, so a tick that
+        runs several jobs spends one attempt on each alert, not one per job.
+        """
         if self._sender is None:
             return
+        tried = set() if tried is None else tried
         with self._db.sessions() as session:
             pending = session.execute(
                 select(
@@ -287,6 +301,9 @@ class DeskAlerts:
                 .order_by(DeskAlertRecord.id)
             ).all()
         for alert_id, attempts, title, body in pending:
+            if alert_id in tried:
+                continue
+            tried.add(alert_id)
             mine = DeskAlertRecord.id == alert_id
             with self._db.sessions.begin() as session:
                 # An overlapping tick that took this attempt first sends it instead.

@@ -1,4 +1,6 @@
 import asyncio
+import smtplib
+import ssl
 from datetime import date
 
 import httpx
@@ -12,7 +14,7 @@ from portfolio_mcp.desk_alerts import (
     EmailSender,
     PushoverSender,
     alert_sender_from_environment,
-    run_alert,
+    run_alerts,
 )
 from portfolio_mcp.provider import ProviderConfigurationError
 
@@ -50,31 +52,43 @@ def alerts(tmp_path, sender: Sender | None) -> DeskAlerts:
 @pytest.mark.parametrize(
     ("status", "detail", "expected"),
     [
-        ("ok", {}, None),
-        ("skipped", {"code": "bar_provider_unavailable"}, None),
-        ("missed", {"code": "market_closed"}, None),
-        ("halted", {"code": "stale_data"}, ("halted", "stale_data")),
-        ("halted", {"code": "unknown_order"}, ("halted", "unknown_order")),
+        ("ok", {}, []),
+        ("skipped", {"code": "bar_provider_unavailable"}, []),
+        ("missed", {"code": "market_closed"}, []),
+        ("halted", {"code": "stale_data"}, [("halted", "stale_data")]),
+        ("halted", {"code": "unknown_order"}, [("halted", "unknown_order")]),
         (
             "halted",
             {"code": "drawdown_limit_reached"},
-            ("breaker", "drawdown_limit_reached"),
+            [("breaker", "drawdown_limit_reached")],
         ),
-        ("failed", {"code": "RuntimeError"}, ("failed", "RuntimeError")),
+        (
+            "halted",
+            {
+                "code": "unknown_order",
+                "runs": [
+                    {"breaker": "unknown_order"},
+                    {"breaker": "daily_loss_limit_reached"},
+                    {"breaker": None, "orders": []},
+                ],
+            },
+            [("halted", "unknown_order"), ("breaker", "daily_loss_limit_reached")],
+        ),
+        ("failed", {"code": "RuntimeError"}, [("failed", "RuntimeError")]),
         (
             "refused",
             {"runs": [{"orders": [{"code": "kill_switch_active"}]}]},
-            None,
+            [],
         ),
         (
             "refused",
             {"runs": [{"orders": [{"code": "daily_loss_limit_reached"}]}]},
-            ("breaker", "daily_loss_limit_reached"),
+            [("breaker", "daily_loss_limit_reached")],
         ),
     ],
 )
 def test_only_halts_breakers_and_failures_alert(status, detail, expected) -> None:
-    assert run_alert(run(status, detail)) == expected
+    assert run_alerts(run(status, detail)) == expected
 
 
 def test_the_same_cause_alerts_once_and_is_sent_once(tmp_path) -> None:
@@ -106,6 +120,47 @@ def test_a_failing_sender_is_retried_then_given_up_on(tmp_path) -> None:
         None,
         "ConnectionError",
     )
+
+
+def test_one_tick_spends_one_attempt_however_many_jobs_it_runs(tmp_path) -> None:
+    desk = alerts(tmp_path, Sender(fail=True))
+    desk.raise_for_run(run("failed", {"code": "RuntimeError"}))
+    tried: set[int] = set()
+    for _ in range(3):
+        asyncio.run(desk.deliver(DAY, tried))
+    assert [a["attempts"] for a in desk.list(DAY)] == [1]
+
+
+def test_email_checks_the_mail_server_certificate(monkeypatch) -> None:
+    seen: list[ssl.SSLContext | None] = []
+
+    class Server:
+        def __init__(self, *args, context=None, **kwargs) -> None:
+            seen.append(context)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            pass
+
+        def starttls(self, context=None) -> None:
+            seen.append(context)
+
+        def login(self, *args) -> None:
+            pass
+
+        def send_message(self, message) -> None:
+            pass
+
+    monkeypatch.setattr(smtplib, "SMTP", Server)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", Server)
+    for port in (587, 465):
+        sender = EmailSender("smtp.example.com", port, "u", "p", "a@x.co", "b@x.co")
+        asyncio.run(sender.send("title", "body"))
+    checked = [context for context in seen if context is not None]
+    assert len(checked) == 2
+    assert all(c.verify_mode == ssl.CERT_REQUIRED and c.check_hostname for c in checked)
 
 
 def test_without_a_channel_alerts_are_stored_unsent(tmp_path) -> None:

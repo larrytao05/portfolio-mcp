@@ -268,12 +268,15 @@ class DeskScheduler:
         """Runs every job that is due and has not run today, in schedule order."""
         now = self._clock().astimezone(UTC)
         today = now.astimezone(MARKET_TIME_ZONE).date()
+        # Alerts this tick has already tried to send: one attempt each per tick.
+        tried: set[int] = set()
         try:
             sessions = await self._calendar.sessions(today - timedelta(days=10), today)
         except Exception:
             # Without the calendar nothing is known to be due: run nothing.
             await self._alert(
                 today,
+                tried,
                 lambda: self._alerts.raise_alert(
                     today, "tick", "", "failed", CALENDAR_UNAVAILABLE
                 ),
@@ -289,6 +292,7 @@ class DeskScheduler:
         for stuck in self._store.unfinished(today, now - STUCK_AFTER):
             await self._alert(
                 today,
+                tried,
                 lambda stuck=stuck: self._alerts.raise_alert(
                     today,
                     str(stuck["job"]),
@@ -299,7 +303,7 @@ class DeskScheduler:
                 ),
             )
         # Retries any alert an earlier tick could not send.
-        await self._alert(today, lambda: None)
+        await self._alert(today, tried, lambda: None)
 
         ran: list[Detail] = []
 
@@ -318,7 +322,7 @@ class DeskScheduler:
                 status, detail = "failed", failure
             run = self._store.finish(today, job, key, status, detail)
             ran.append(run)
-            await self._alert(today, lambda: self._alerts.raise_for_run(run))
+            await self._alert(today, tried, lambda: self._alerts.raise_for_run(run))
 
         premarket = datetime.combine(today, PREMARKET, MARKET_TIME_ZONE)
         await once("sync_bars", "", premarket, lambda: self._sync_bars(previous))
@@ -350,11 +354,13 @@ class DeskScheduler:
         )
         return {"status": "ok", "trading_date": today.isoformat(), "ran": ran}
 
-    async def _alert(self, today: date, raise_alert: Callable[[], None]) -> None:
+    async def _alert(
+        self, today: date, tried: set[int], raise_alert: Callable[[], None]
+    ) -> None:
         # Alerting must never stop the jobs that follow.
         try:
             raise_alert()
-            await self._alerts.deliver(today)
+            await self._alerts.deliver(today, tried)
         except Exception:
             pass
 
