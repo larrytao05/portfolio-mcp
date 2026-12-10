@@ -22,6 +22,12 @@ from portfolio_mcp.backtest.engine import MarketView, Strategy
 from portfolio_mcp.backtest.strategies import STRATEGIES
 from portfolio_mcp.bot_tokens import CRON_ROUTE
 from portfolio_mcp.database import Database
+from portfolio_mcp.desk_alerts import (
+    CALENDAR_UNAVAILABLE,
+    JOB_NOT_FINISHED,
+    STUCK_AFTER,
+    DeskAlerts,
+)
 from portfolio_mcp.execution import OrderState
 from portfolio_mcp.mandate_runs import MandateRunner
 from portfolio_mcp.mandates import Mandate, MandateError, MandateService
@@ -219,6 +225,14 @@ class DeskJobStore:
             )
             return [_run(record) for record in records]
 
+    def unfinished(self, day: date, started_before: datetime) -> list[Detail]:
+        return [
+            run
+            for run in self.runs(day)
+            if run["status"] == "running"
+            and datetime.fromisoformat(str(run["started_at"])) < started_before
+        ]
+
     def latest_trading_date(self) -> date | None:
         with self._db.sessions() as session:
             return session.scalar(select(func.max(DeskJobRunRecord.trading_date)))
@@ -237,6 +251,7 @@ class DeskScheduler:
         runner: MandateRunner,
         reconciliation: OrderReconciliationService | None,
         bar_provider: DailyBarProvider | None = None,
+        alerts: DeskAlerts | None = None,
     ) -> None:
         self._db = database
         self._store = store
@@ -247,6 +262,7 @@ class DeskScheduler:
         self._runner = runner
         self._reconciliation = reconciliation
         self._bars = bar_provider
+        self._alerts = alerts or DeskAlerts(database)
 
     async def tick(self) -> Detail:
         """Runs every job that is due and has not run today, in schedule order."""
@@ -256,6 +272,12 @@ class DeskScheduler:
             sessions = await self._calendar.sessions(today - timedelta(days=10), today)
         except Exception:
             # Without the calendar nothing is known to be due: run nothing.
+            await self._alert(
+                today,
+                lambda: self._alerts.raise_alert(
+                    today, "tick", "", "failed", CALENDAR_UNAVAILABLE
+                ),
+            )
             return {"status": "calendar_unavailable", "ran": []}
         session = next((item for item in sessions if item.day == today), None)
         previous = max(
@@ -263,6 +285,21 @@ class DeskScheduler:
         )
         if session is None or previous is None:
             return {"status": "market_closed", "ran": []}
+
+        for stuck in self._store.unfinished(today, now - STUCK_AFTER):
+            await self._alert(
+                today,
+                lambda stuck=stuck: self._alerts.raise_alert(
+                    today,
+                    str(stuck["job"]),
+                    str(stuck["key"]),
+                    "failed",
+                    JOB_NOT_FINISHED,
+                    [f"Started {stuck['started_at']} and never finished."],
+                ),
+            )
+        # Retries any alert an earlier tick could not send.
+        await self._alert(today, lambda: None)
 
         ran: list[Detail] = []
 
@@ -279,7 +316,9 @@ class DeskScheduler:
             except Exception as error:
                 failure: Detail = {"code": type(error).__name__}
                 status, detail = "failed", failure
-            ran.append(self._store.finish(today, job, key, status, detail))
+            run = self._store.finish(today, job, key, status, detail)
+            ran.append(run)
+            await self._alert(today, lambda: self._alerts.raise_for_run(run))
 
         premarket = datetime.combine(today, PREMARKET, MARKET_TIME_ZONE)
         await once("sync_bars", "", premarket, lambda: self._sync_bars(previous))
@@ -310,6 +349,14 @@ class DeskScheduler:
             lambda: self._summary(today),
         )
         return {"status": "ok", "trading_date": today.isoformat(), "ran": ran}
+
+    async def _alert(self, today: date, raise_alert: Callable[[], None]) -> None:
+        # Alerting must never stop the jobs that follow.
+        try:
+            raise_alert()
+            await self._alerts.deliver(today)
+        except Exception:
+            pass
 
     async def _sync_bars(self, previous: date) -> tuple[Status, Detail]:
         if self._bars is None:
@@ -559,7 +606,7 @@ class StrategyScheduleRequest(BaseModel):
 
 
 def register_desk_job_routes(
-    app: FastAPI, store: DeskJobStore, scheduler: DeskScheduler
+    app: FastAPI, store: DeskJobStore, scheduler: DeskScheduler, alerts: DeskAlerts
 ) -> None:
     # The scheduler calls GET with the cron secret; the owner may trigger POST.
     # The cron secret is not the owner: GET reports job names and statuses only.
@@ -582,6 +629,15 @@ def register_desk_job_routes(
         return {
             "trading_date": day.isoformat() if day is not None else None,
             "runs": store.runs(day) if day is not None else [],
+        }
+
+    @app.get("/api/jobs/alerts")
+    async def job_alerts(trading_date: date | None = None) -> Detail:
+        day = trading_date or store.latest_trading_date()
+        return {
+            "trading_date": day.isoformat() if day is not None else None,
+            "channel": alerts.channel,
+            "alerts": alerts.list(day) if day is not None else [],
         }
 
     @app.get("/api/strategy-schedules")

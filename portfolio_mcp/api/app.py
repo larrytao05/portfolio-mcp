@@ -31,6 +31,7 @@ from portfolio_mcp.cancellation_service import CancellationService
 from portfolio_mcp.config import ExecutionSettings, SchwabSettings
 from portfolio_mcp.connection_store import ConnectionBusyError, ConnectionStore
 from portfolio_mcp.database import Database
+from portfolio_mcp.desk_alerts import AlertSender, DeskAlerts
 from portfolio_mcp.desk_jobs import (
     DeskJobStore,
     DeskScheduler,
@@ -293,6 +294,7 @@ def create_app(
     daily_bar_provider: DailyBarProvider | None = None,
     cron_secret: str | None = None,
     strategies: Mapping[str, Callable[..., Strategy]] = STRATEGIES,
+    alert_sender: AlertSender | None = None,
 ) -> FastAPI:
 
     service_clock = clock or (lambda: datetime.now(UTC))
@@ -532,6 +534,7 @@ def create_app(
     )
     register_mandate_routes(app, database, mandate_service, mandate_runner)
     desk_jobs = DeskJobStore(database, strategies)
+    desk_alerts = DeskAlerts(database, alert_sender)
     register_desk_job_routes(
         app,
         desk_jobs,
@@ -550,7 +553,9 @@ def create_app(
             runner=mandate_runner,
             reconciliation=reconciliation,
             bar_provider=daily_bar_provider,
+            alerts=desk_alerts,
         ),
+        desk_alerts,
     )
     register_desk_view_routes(app, database, mandate_service)
 

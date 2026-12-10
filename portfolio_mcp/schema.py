@@ -671,3 +671,22 @@ class DeskJobRunRecord(Base):
     finished_at: Mapped[datetime | None] = mapped_column(UtcTimestamp())
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     detail_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class DeskAlertRecord(Base):
+    __tablename__ = "desk_alerts"
+    __table_args__ = (UniqueConstraint("trading_date", "job", "key", "code"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    trading_date: Mapped[date] = mapped_column(Date, nullable=False)
+    job: Mapped[str] = mapped_column(String(32), nullable=False)
+    key: Mapped[str] = mapped_column(String(64), nullable=False)
+    code: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False)
+    sent_at: Mapped[datetime | None] = mapped_column(UtcTimestamp())
+    channel: Mapped[str | None] = mapped_column(String(16))
+    last_error: Mapped[str | None] = mapped_column(String(64))

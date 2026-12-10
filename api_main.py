@@ -10,6 +10,7 @@ from portfolio_mcp.bootstrap import (
     create_market_data_provider,
 )
 from portfolio_mcp.config import AlpacaMarketDataSettings
+from portfolio_mcp.desk_alerts import alert_sender_from_environment
 from portfolio_mcp.owner_login import OwnerLogin
 from portfolio_mcp.provider import ProviderConfigurationError
 from portfolio_mcp.provider_registry import UnavailablePortfolioProvider
@@ -38,6 +39,7 @@ app = create_app(
     owner_token=os.environ.get("PORTFOLIO_OWNER_TOKEN") or None,
     daily_bar_provider=daily_bars,
     cron_secret=os.environ.get("CRON_SECRET") or None,
+    alert_sender=alert_sender_from_environment(),
 )
 
 if __name__ == "__main__":

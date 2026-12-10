@@ -14,6 +14,8 @@ brokerage environment.
 | `PORTFOLIO_DATABASE_URL` | SQLite location used by both entry points. Use a separate database for each unrelated test session. |
 | `PORTFOLIO_OWNER_TOKEN` | Optional owner bearer token for the HTTP API. When set, requests without it or a [bot token](HTTP-API.md#bot-tokens) are rejected. Never give it to a bot. |
 | `CRON_SECRET` | Secret the `Desk jobs` GitHub Actions workflow sends as a bearer token; set the same value as a GitHub Actions repository secret and in the hosting environment. It opens `GET /api/jobs/tick` only; without it the scheduled jobs are refused on a hosted deployment. |
+| `ALERT_PUSHOVER_APP_TOKEN`, `ALERT_PUSHOVER_USER_KEY` | Sends urgent desk alerts (a halted, failed or unfinished job, a tripped risk limit, a calendar outage) as high-priority Pushover notifications. Set either this pair or the email settings, not both; with neither, alerts are stored and not sent. No route or bot token can read or change these. |
+| `ALERT_SMTP_HOST`, `ALERT_SMTP_USERNAME`, `ALERT_SMTP_PASSWORD`, `ALERT_EMAIL_TO` | Sends urgent desk alerts by email instead. Optional `ALERT_SMTP_PORT` (default `587` with STARTTLS; `465` uses TLS from the start) and `ALERT_EMAIL_FROM` (default: the username). |
 | `SNAPTRADE_CLIENT_ID`, `SNAPTRADE_CONSUMER_KEY` | Server-side SnapTrade client credentials. |
 | `ALPACA_PAPER_API_KEY`, `ALPACA_PAPER_SECRET_KEY` | Server-side credentials for the default Alpaca paper environment. |
 | `ALPACA_TRADING_BASE_URL`, `ALPACA_ALLOW_LIVE` | Defaults to `https://paper-api.alpaca.markets`. Only exact Alpaca hosts are accepted; selecting `https://api.alpaca.markets` also requires `ALPACA_ALLOW_LIVE=true`. Neither setting grants account-level trading permission. |

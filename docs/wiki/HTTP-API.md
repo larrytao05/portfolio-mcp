@@ -129,8 +129,11 @@ least 30 minutes before the close.
 | `GET /jobs/tick` | `CRON_SECRET` bearer or owner | Run due jobs |
 | `POST /jobs/tick` | Owner | Run due jobs by hand |
 | `GET /jobs/runs?trading_date=` | Owner | Job runs and the day's summary |
+| `GET /jobs/alerts?trading_date=` | Owner | Urgent alerts raised that day and whether each was sent |
 | `GET /strategy-schedules` | Owner | Scheduled strategies |
 | `PUT /strategy-schedules/{strategy_id}` | Owner | Set a strategy, its parameters and New York `run_at` |
 
 A strategy is halted for the day when its daily bars are stale or its account
-has an order in an unknown state. Bot tokens cannot call any of these routes.
+has an order in an unknown state. A halt, a tripped risk limit, a failed or
+unfinished job, or a calendar outage sends one urgent alert through the channel
+set in [Configuration](Configuration.md). Bot tokens cannot call any of these routes.
