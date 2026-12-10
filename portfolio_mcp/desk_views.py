@@ -7,6 +7,12 @@ from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
+from portfolio_mcp.authored_strategies import (
+    MAX_DESCRIPTION,
+    get_authored,
+    list_authored,
+    save_authored,
+)
 from portfolio_mcp.backtest import (
     BacktestError,
     BacktestRun,
@@ -16,6 +22,7 @@ from portfolio_mcp.backtest import (
     list_backtest_runs,
     run_backtest,
 )
+from portfolio_mcp.backtest.rules import describe, parse_rules, rule_menu
 from portfolio_mcp.backtest.runs import HOLDOUT_START, get_backtest_run
 from portfolio_mcp.database import Database
 from portfolio_mcp.mandates import MandateService
@@ -51,11 +58,24 @@ class RunBacktestRequest(BaseModel):
 
     strategy: str
     params: dict[str, str]
+    # Authored strategies only: the saved revision to run; the latest when omitted.
+    revision: int | None = None
     start_date: date
     end_date: date
     initial_cash: str
     fee_bps: str
     slippage_bps: str
+
+
+class RulesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rules: dict[str, object]
+
+
+class SaveStrategyRequest(RulesRequest):
+    id: str
+    description: str
 
 
 def _bounded(value: str, label: str, low: Decimal, high: Decimal) -> Decimal:
@@ -84,7 +104,17 @@ def _build_strategy(registry: Registry, name: str, params: dict[str, str]) -> St
 def _run_backtest(
     database: Database, registry: Registry, request: RunBacktestRequest
 ) -> BacktestRun:
-    strategy = _build_strategy(registry, request.strategy, request.params)
+    authored = None
+    if request.strategy not in registry:
+        authored = get_authored(database, request.strategy, request.revision)
+    if authored is not None:
+        if request.params:
+            raise BacktestError("An authored strategy runs its saved rules only")
+        strategy: Strategy = authored.strategy()
+    elif request.revision is not None:
+        raise BacktestError("That saved revision does not exist")
+    else:
+        strategy = _build_strategy(registry, request.strategy, request.params)
     cash = _bounded(
         request.initial_cash, "Starting cash", _MIN_INITIAL_CASH, _MAX_INITIAL_CASH
     )
@@ -100,6 +130,7 @@ def _run_backtest(
         initial_cash=cash,
         costs=costs,
         strategy_id=request.strategy,
+        revision=authored.revision if authored else None,
     )
 
 
@@ -170,6 +201,8 @@ def _strategies(
             {
                 "id": strategy_id,
                 "shipped": False,
+                "authored": False,
+                "revisions": [],
                 "description": None,
                 "params": [],
                 "mandates": [],
@@ -185,6 +218,13 @@ def _strategies(
         entry["params"] = [
             spec.to_dict() for spec in getattr(factory, "param_specs", ())
         ]
+    for name, revisions in list_authored(database).items():
+        if name in registry:
+            continue
+        entry = strategy(name)
+        entry["authored"] = True
+        entry["description"] = revisions[0].description
+        entry["revisions"] = [revision.to_dict() for revision in revisions]
     for mandate in mandates.list():
         strategy(mandate.strategy_id)["mandates"].append(
             {**mandate.to_dict(), "account_label": labels.get(mandate.account_id)}
@@ -325,7 +365,28 @@ def register_desk_view_routes(
         return {
             "strategies": _strategies(database, mandates, registry),
             "backtest_limits": _BACKTEST_LIMITS,
+            "rule_menu": {**rule_menu(), "max_description": MAX_DESCRIPTION},
         }
+
+    @app.post("/api/strategy-rules/review")
+    async def review_rules(request: RulesRequest) -> dict[str, object]:
+        """Checks a draft against the menu and reads it back; saves nothing."""
+        try:
+            rules = parse_rules(request.rules)
+        except BacktestError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return {"rules": rules.to_dict(), "rules_text": describe(rules)}
+
+    @app.post("/api/strategies")
+    def save_strategy(request: SaveStrategyRequest) -> dict[str, object]:
+        """Saves rules as a new revision. It activates nothing and places no orders."""
+        try:
+            saved = save_authored(
+                database, request.id, request.description, request.rules, registry
+            )
+        except BacktestError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return {"id": saved.strategy_id, **saved.to_dict()}
 
     @app.post("/api/backtest-runs")
     def create_backtest_run(request: RunBacktestRequest) -> dict[str, object]:
