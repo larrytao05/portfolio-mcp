@@ -111,3 +111,26 @@ stores nothing. Scores are logged only; no order path reads them.
 | `post_trade_review` | `as_of`, `memo`, optional `sources` |
 
 `as_of` is an ISO date no later than tomorrow. Numbers must be JSON numbers.
+
+## Scheduled jobs
+
+The paper trading desk runs from one route that the `Desk jobs` GitHub Actions workflow calls every 5 minutes
+on weekdays. It takes no input: it runs whichever jobs are due for the trading
+day (bar sync, portfolio refresh, memo check, order reconciliation, each
+scheduled strategy under its mandate, end-of-day summary) and records each in
+`desk_job_runs` so nothing runs twice.
+
+GitHub can start a call some minutes late. A strategy whose first call lands at
+or after the close is recorded `missed` and sends nothing, so set `run_at` at
+least 30 minutes before the close.
+
+| Route | Caller | Purpose |
+| --- | --- | --- |
+| `GET /jobs/tick` | `CRON_SECRET` bearer or owner | Run due jobs |
+| `POST /jobs/tick` | Owner | Run due jobs by hand |
+| `GET /jobs/runs?trading_date=` | Owner | Job runs and the day's summary |
+| `GET /strategy-schedules` | Owner | Scheduled strategies |
+| `PUT /strategy-schedules/{strategy_id}` | Owner | Set a strategy, its parameters and New York `run_at` |
+
+A strategy is halted for the day when its daily bars are stale or its account
+has an order in an unknown state. Bot tokens cannot call any of these routes.

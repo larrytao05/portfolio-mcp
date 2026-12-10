@@ -1,0 +1,32 @@
+name: Desk jobs
+
+# Calls the paper trading desk's tick route. GitHub may start a scheduled run
+# some minutes late; the route runs whatever is due and never runs a job twice.
+on:
+  schedule:
+    - cron: "*/5 12-22 * * 1-5"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: desk-jobs
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+      TICK_URL: ${{ vars.DESK_TICK_URL || 'https://portfolio-mcp-silk.vercel.app/api/jobs/tick' }}
+    steps:
+      - name: Call the tick route
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "CRON_SECRET is not set; the desk jobs are off."
+            exit 0
+          fi
+          curl --fail-with-body --silent --show-error --max-time 90 \
+            --retry 2 --retry-delay 5 \
+            -H "Authorization: Bearer $CRON_SECRET" "$TICK_URL"

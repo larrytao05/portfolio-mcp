@@ -21,6 +21,7 @@ BotRole = Literal["macro", "research", "post_trade_review"]
 ROLES: tuple[str, ...] = ("macro", "research", "post_trade_review")
 TOKEN_PREFIX = "pmcp_"
 MEMO_ROUTE = "/api/memos/{memo_role}"
+CRON_ROUTE = "/api/jobs/tick"
 
 ROLE_SCOPES: dict[str, frozenset[str]] = {
     "macro": frozenset({"market:read", "portfolio:read", "memo:write"}),
@@ -241,6 +242,7 @@ def install_bot_token_auth(
     owner_token: str | None,
     owner_login_enforced: bool = False,
     audit_unknown_tokens: bool = True,
+    cron_secret: str | None = None,
 ) -> None:
     @app.middleware("http")
     async def authenticate(request: Request, call_next):
@@ -261,6 +263,13 @@ def install_bot_token_auth(
             return await call_next(request)
 
         method, path = request.method, request.url.path
+        # The scheduler's secret opens the tick route only; it takes no input.
+        if (
+            cron_secret
+            and (method, path) == ("GET", CRON_ROUTE)
+            and hmac.compare_digest(credential.encode(), cron_secret.encode())
+        ):
+            return await call_next(request)
         route, path_params = _matched_route(app, request)
         token = store.find(credential)
         if token is None or token.revoked_at is not None:
