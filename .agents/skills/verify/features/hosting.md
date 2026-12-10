@@ -18,6 +18,21 @@ covers the Postgres counterparts (append-only triggers, advisory submission
 locks, repeat migrations). Any other failure is a real portability bug. A new
 migration must pass here before review; never point this at a hosted database.
 
+## Runtime-only install
+
+Vercel installs `[project] dependencies` only, never the `dev` group, so a
+module the app imports from `dev` passes every other check and then fails every
+hosted request with `FUNCTION_INVOCATION_FAILED`. Run this when a change adds an
+import or touches `pyproject.toml`; CI runs it as `runtime-install`:
+
+```sh
+.agents/skills/verify/scripts/runtime_install_check.sh
+```
+
+It syncs a scratch environment with `--no-dev`, starts `api.index:app` on a
+scratch SQLite database with fixtures and passes when `/api/auth/session`
+answers.
+
 ## Owner login, local
 
 Start FastAPI with a throwaway password and secret, never the hosted values:

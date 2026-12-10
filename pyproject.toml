@@ -6,6 +6,7 @@ dependencies = [
     "alembic>=1.14.0",
     "certifi>=2025.1.31",
     "fastapi>=0.115.0",
+    "httpx>=0.28.0",
     "mcp[cli]>=2.1.1",
     "psycopg[binary]>=3.2",
     "snaptrade-python-sdk>=13.0.13",
@@ -18,7 +19,6 @@ dev = [
     "pyright>=1.1.390",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
-    "httpx>=0.28.0",
     "ruff>=0.8.0",
     "hypothesis>=6.170.34",
 ]
