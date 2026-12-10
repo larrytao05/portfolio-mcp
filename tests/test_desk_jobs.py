@@ -62,7 +62,7 @@ def client_at(tmp_path, at: datetime, **options) -> TestClient:
 
 
 def test_strategy_first_seen_after_the_close_is_missed_not_run(tmp_path) -> None:
-    after_close = datetime.combine(desk.DAY, time(16, 20), MARKET_TIME_ZONE)
+    after_close = datetime.combine(desk.DAY, time(16, 40), MARKET_TIME_ZONE)
     client = client_at(tmp_path, after_close)
     schedule = {
         "strategy": "fixed_weights",
