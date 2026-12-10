@@ -17,5 +17,6 @@ Run the common path in [verify](../SKILL.md), then every sub-feature relevant to
 | [Analyst memos](memos.md) | Own-role writes only, malformed/injected memos rejected and not stored, owner reads of stored values (scripted) |
 | [Daily price store](price-store.md) | Universe, Alpaca daily-bar backfill and idempotency, frozen bar fixture (scripted, paper keys) |
 | [Backtester](backtester.md) | Golden buy-and-hold SPY return, next-open fills with costs, look-ahead and holdout rejection, trial count (scripted, no secrets) |
+| [Scheduled desk jobs](desk-jobs.md) | Fake-clock trading day: job order, strategy under mandate, unknown order caught, fill reconciled, stale-data halt, cron-secret and bot denial (scripted, no secrets) |
 
 A journey without its required fixture/precondition is `BLOCKED`, not passed. The default fixture has nine positions and six activities; it cannot prove a second activity page without extra fixture setup. A single refreshed day cannot prove a multi-day chart. The `--history` run supplies chart gaps and partial coverage; component/API tests cover additional failure states and must be labeled as that evidence.

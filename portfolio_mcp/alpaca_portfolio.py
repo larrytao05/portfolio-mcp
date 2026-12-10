@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from portfolio_mcp.alpaca_market_data import AlpacaHttpClient, UrllibAlpacaHttpClient
 from portfolio_mcp.alpaca_orders import AlpacaOrderReader
 from portfolio_mcp.config import AlpacaMarketDataSettings
+from portfolio_mcp.market_calendar import calendar_path
 from portfolio_mcp.models import (
     Account,
     AccountCapabilities,
@@ -95,6 +96,9 @@ class AlpacaPortfolioProvider:
         return AlpacaOrderReader(
             account_id, upstream_account_id, self._settings, http_client=self._client
         )
+
+    async def get_calendar(self, start: date, end: date) -> object:
+        return await self._get(calendar_path(start, end))
 
     async def list_accounts(self) -> list[Account]:
         body = _mapping(await self._get("account"))

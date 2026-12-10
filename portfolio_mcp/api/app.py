@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
@@ -15,6 +15,8 @@ from portfolio_mcp.alpaca_market_data import AlpacaMarketDataProvider
 from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
 from portfolio_mcp.alpaca_trading_policy import AlpacaTradingPolicy
 from portfolio_mcp.authorization_records import McpAuthorizationError
+from portfolio_mcp.backtest.engine import Strategy
+from portfolio_mcp.backtest.strategies import STRATEGIES
 from portfolio_mcp.bootstrap import (
     create_execution_settings,
     create_schwab_settings,
@@ -29,6 +31,11 @@ from portfolio_mcp.cancellation_service import CancellationService
 from portfolio_mcp.config import ExecutionSettings, SchwabSettings
 from portfolio_mcp.connection_store import ConnectionBusyError, ConnectionStore
 from portfolio_mcp.database import Database
+from portfolio_mcp.desk_jobs import (
+    DeskJobStore,
+    DeskScheduler,
+    register_desk_job_routes,
+)
 from portfolio_mcp.direct_schwab_orders import DirectSchwabOrders
 from portfolio_mcp.execution import (
     ExecutionProvider,
@@ -41,6 +48,11 @@ from portfolio_mcp.fixtures import FixtureMarketDataProvider, FixturePortfolioPr
 from portfolio_mcp.mandate_api import register_mandate_routes
 from portfolio_mcp.mandate_runs import MandateRunner
 from portfolio_mcp.mandates import MandateService
+from portfolio_mcp.market_calendar import (
+    AlpacaMarketCalendar,
+    MarketCalendar,
+    WeekdayMarketCalendar,
+)
 from portfolio_mcp.mcp_authorization import McpAuthorizationService
 from portfolio_mcp.memos import MemoStore, register_memo_routes
 from portfolio_mcp.order_history import (
@@ -80,6 +92,7 @@ from portfolio_mcp.portfolio_store import (
 from portfolio_mcp.portfolio_store import latest_refresh as load_latest_refresh
 from portfolio_mcp.portfolio_store import list_positions as load_positions
 from portfolio_mcp.portfolio_store import stored_account as load_stored_account
+from portfolio_mcp.price_store import DailyBarProvider
 from portfolio_mcp.provider import (
     BrokerOrderProvider,
     InstrumentNotFoundError,
@@ -275,6 +288,10 @@ def create_app(
     schwab_settings: SchwabSettings | None = None,
     owner_login: OwnerLogin | None = None,
     owner_token: str | None = None,
+    market_calendar: MarketCalendar | None = None,
+    daily_bar_provider: DailyBarProvider | None = None,
+    cron_secret: str | None = None,
+    strategies: Mapping[str, Callable[..., Strategy]] = STRATEGIES,
 ) -> FastAPI:
 
     service_clock = clock or (lambda: datetime.now(UTC))
@@ -498,22 +515,40 @@ def create_app(
         owner_token,
         owner_login_enforced=owner_login is not None,
         audit_unknown_tokens=owner_login is None,
+        cron_secret=cron_secret,
     )
     register_bot_token_routes(app, bot_tokens)
     register_memo_routes(app, MemoStore(database))
     install_owner_login(app, owner_login)
     mandate_service = MandateService(database)
-    register_mandate_routes(
-        app,
+    mandate_runner = MandateRunner(
         database,
         mandate_service,
-        MandateRunner(
+        market_data,
+        draft_service,
+        submission_service,
+        service_clock,
+    )
+    register_mandate_routes(app, database, mandate_service, mandate_runner)
+    desk_jobs = DeskJobStore(database, strategies)
+    register_desk_job_routes(
+        app,
+        desk_jobs,
+        DeskScheduler(
             database,
-            mandate_service,
-            market_data,
-            draft_service,
-            submission_service,
+            desk_jobs,
+            market_calendar
+            or (
+                AlpacaMarketCalendar(alpaca_source)
+                if isinstance(alpaca_source, AlpacaPortfolioProvider)
+                else WeekdayMarketCalendar()
+            ),
             service_clock,
+            refresh=refresh_service,
+            mandates=mandate_service,
+            runner=mandate_runner,
+            reconciliation=reconciliation,
+            bar_provider=daily_bar_provider,
         ),
     )
 

@@ -10,6 +10,7 @@
       "excludeFiles": "{tests/**,dashboard/**,docs/**,.agents/**,*.db,*.sqlite}"
     }
   },
+  "crons": [{ "path": "/api/jobs/tick", "schedule": "* 12-21 * * 1-5" }],
   "rewrites": [{ "source": "/api/(.*)", "destination": "/api/index" }],
   "headers": [
     {
