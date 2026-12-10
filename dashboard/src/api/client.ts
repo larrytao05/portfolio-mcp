@@ -289,7 +289,7 @@ export class ApiError extends Error {
 
 export const OWNER_LOGIN_REQUIRED_EVENT = "owner-login-required";
 
-async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
+export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
   if (!response.ok) {
     const body = await response.json().catch(() => null);

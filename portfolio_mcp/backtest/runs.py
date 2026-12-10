@@ -125,6 +125,12 @@ def list_backtest_runs(
         return [_run(record) for record in session.scalars(query)]
 
 
+def get_backtest_run(database: Database, run_id: int) -> BacktestRun | None:
+    with database.sessions() as session:
+        record = session.get(BacktestRunRecord, run_id)
+        return _run(record) if record is not None else None
+
+
 def trial_count(database: Database, strategy: str) -> int:
     with database.sessions() as session:
         return (

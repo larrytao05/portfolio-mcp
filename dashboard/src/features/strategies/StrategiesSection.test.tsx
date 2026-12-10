@@ -3,61 +3,69 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { StrategiesSection } from "./StrategiesSection";
-import type { BacktestRun, Strategy } from "./strategiesApi";
+import type { BacktestMetrics, BacktestRun, Strategy } from "./strategiesApi";
 
-const api = vi.hoisted(() => ({ getStrategies: vi.fn(), getBacktestRuns: vi.fn() }));
+const api = vi.hoisted(() => ({ getStrategies: vi.fn(), getBacktestRuns: vi.fn(), getBacktestRun: vi.fn() }));
 vi.mock("./strategiesApi", () => api);
 
 const strategies: Strategy[] = [
   {
     id: "alpha",
-    name: "Alpha",
-    status: "paper",
-    summary: "Alpha summary.",
-    mandate: {
-      objective: "Alpha objective.",
-      universe: ["SPY", "TLT"],
-      benchmark_symbol: "SPY",
-      rebalance: "Monthly",
-      limits: [{ label: "Max position weight", value: "60%" }],
-    },
+    backtest_run_count: 2,
+    latest_backtest_at: "2026-12-01T14:30:00+00:00",
+    mandates: [{
+      id: "m1",
+      strategy_id: "alpha",
+      account_id: "acct-1",
+      account_label: "Paper account",
+      environment: "paper",
+      allowed_symbols: ["SPY", "TLT"],
+      max_position_weight: "0.6",
+      max_daily_notional_usd: "5000",
+      max_daily_orders: 5,
+      max_daily_loss_pct: "3",
+      max_drawdown_pct: "10",
+      market_hours_only: true,
+      enabled: true,
+    }],
   },
-  {
-    id: "beta",
-    name: "Beta",
-    status: "research",
-    summary: "Beta summary.",
-    mandate: { objective: "Beta objective.", universe: ["GLD"], benchmark_symbol: "SPY", rebalance: "Weekly", limits: [] },
-  },
+  { id: "beta", backtest_run_count: 0, latest_backtest_at: null, mandates: [] },
 ];
 
-function run(id: string, start: string, totalReturn: string): BacktestRun {
+function metrics(totalReturn: string): BacktestMetrics {
+  return {
+    final_equity: "128980.00",
+    total_return_pct: totalReturn,
+    annual_return_pct: "13.66",
+    max_drawdown_pct: "12.57",
+    sharpe: "1.26",
+    turnover: "0.40",
+  };
+}
+
+function run(id: number, start: string, totalReturn: string): BacktestRun {
   return {
     id,
     strategy_id: "alpha",
-    status: "completed",
+    params: {},
+    trial_number: id,
+    holdout: false,
     start_date: start,
     end_date: "2024-12-31",
-    completed_at: "2026-12-01T14:30:00Z",
+    sessions: 502,
+    initial_cash: "100000.00",
+    fee_bps: "1",
+    slippage_bps: "5",
+    trade_count: 48,
+    metrics: metrics(totalReturn),
     benchmark_symbol: "SPY",
-    metrics: {
-      total_return_pct: totalReturn,
-      benchmark_return_pct: "58.240",
-      excess_return_pct: "-29.26",
-      cagr_pct: "13.66",
-      volatility_pct: "10.60",
-      sharpe_ratio: "1.26",
-      max_drawdown_pct: "-12.57",
-      benchmark_max_drawdown_pct: "-9.97",
-      trades: 48,
-    },
-    points: [
-      { date: start, strategy: "100.00", benchmark: "100.00" },
-      { date: "2024-06-28", strategy: "110.50", benchmark: "120.25" },
-      { date: "2024-12-31", strategy: "128.98", benchmark: "158.24" },
-    ],
+    benchmark: { ...metrics("58.24"), max_drawdown_pct: "9.97" },
+    excess_return_pct: "-29.26",
+    created_at: "2026-12-01T14:30:00+00:00",
   };
 }
+
+const runs = [run(2, "2024-01-02", "11.57"), run(1, "2023-01-03", "28.98")];
 
 function renderSection() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -66,60 +74,84 @@ function renderSection() {
 
 describe("StrategiesSection", () => {
   beforeEach(() => {
-    api.getStrategies.mockResolvedValue({ strategies, is_sample: true });
-    api.getBacktestRuns.mockImplementation(async (id: string) => ({
-      runs: id === "alpha" ? [run("r1", "2023-01-03", "28.98"), run("r2", "2024-01-02", "11.57")] : [],
-      is_sample: true,
-    }));
+    api.getStrategies.mockResolvedValue({ strategies });
+    api.getBacktestRuns.mockImplementation(async (id: string) => ({ runs: id === "alpha" ? runs : [] }));
+    api.getBacktestRun.mockImplementation(async (id: number) => {
+      const summary = runs.find((candidate) => candidate.id === id)!;
+      return {
+        run: {
+          ...summary,
+          equity_curve: [
+            { date: summary.start_date, strategy: "100000.00", benchmark: "100000.00" },
+            { date: "2024-06-28", strategy: "110500.00", benchmark: "120250.00" },
+            { date: "2024-12-31", strategy: "128980.00", benchmark: "158240.00" },
+          ],
+        },
+      };
+    });
   });
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
   });
 
-  it("lists strategies with mandates and shows the first strategy's backtest against its benchmark", async () => {
+  it("lists real strategies with their mandates and charts the latest run against its benchmark", async () => {
     const { container } = renderSection();
     const list = await screen.findByRole("list", { name: "Strategy list" });
     expect(within(list).getAllByRole("button").map((button) => button.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
-    expect(screen.getByRole("note").textContent).toContain("Sample data");
+    expect(within(list).getByText("1 mandate · 2 backtest runs")).toBeTruthy();
+    expect(within(list).getByText("Backtest only")).toBeTruthy();
+    expect(screen.queryByText(/Sample data/)).toBeNull();
 
-    const mandate = screen.getByRole("region", { name: "Mandate" });
-    expect(within(mandate).getByText("Alpha objective.")).toBeTruthy();
+    const mandate = screen.getByRole("region", { name: "Mandate for Paper account" });
     expect(within(mandate).getByText("SPY, TLT")).toBeTruthy();
-    expect(within(mandate).getByText("60%")).toBeTruthy();
+    expect(within(mandate).getByText("$5000")).toBeTruthy();
+    expect(within(mandate).getByText("Market hours only")).toBeTruthy();
 
-    expect(await screen.findByRole("img", { name: "Alpha backtest against SPY, growth of 100" })).toBeTruthy();
+    expect(await screen.findByRole("img", { name: "alpha backtest equity against SPY" })).toBeTruthy();
     expect(container.querySelectorAll("path[data-series]")).toHaveLength(2);
-    expect(container.querySelector('path[data-series="strategy"]')?.getAttribute("d")).toContain("L 658.3 ");
-    const metrics = screen.getByLabelText("Backtest metrics");
-    expect(within(metrics).getByText("28.98%")).toBeTruthy();
-    expect(within(metrics).getByText("58.240%")).toBeTruthy();
-    expect(within(metrics).getByText("-29.26%").className).toContain("negative-value");
-    expect(within(metrics).getByText("1.26")).toBeTruthy();
+    const shown = screen.getByLabelText("Backtest metrics");
+    expect(within(shown).getByText("11.57%")).toBeTruthy();
+    expect(within(shown).getByText("58.24%")).toBeTruthy();
+    expect(within(shown).getByText("-29.26%").className).toContain("negative-value");
+    expect(within(shown).getByText("1.26")).toBeTruthy();
+    expect(within(shown).getByText("1 bps fee · 5 bps slippage")).toBeTruthy();
   });
 
   it("inspects chart dates and switches between runs", async () => {
     renderSection();
     const slider = await screen.findByLabelText("Inspect backtest date");
-    expect(slider.getAttribute("aria-valuetext")).toBe("2024-12-31: Alpha 128.98, SPY 158.24");
+    expect(slider.getAttribute("aria-valuetext")).toBe("2024-12-31: alpha 128980.00, SPY 158240.00");
     fireEvent.change(slider, { target: { value: "1" } });
-    expect(slider.getAttribute("aria-valuetext")).toBe("2024-06-28: Alpha 110.50, SPY 120.25");
+    expect(slider.getAttribute("aria-valuetext")).toBe("2024-06-28: alpha 110500.00, SPY 120250.00");
 
-    fireEvent.change(screen.getByLabelText("Backtest run"), { target: { value: "r2" } });
-    expect(within(screen.getByLabelText("Backtest metrics")).getByText("11.57%")).toBeTruthy();
-    expect(screen.getByText(/Growth of 100 from 2024-01-02 to 2024-12-31/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Backtest run"), { target: { value: "1" } });
+    expect(within(screen.getByLabelText("Backtest metrics")).getByText("28.98%")).toBeTruthy();
+    expect(await screen.findByText(/2023-01-03 to 2024-12-31, as recorded by the run/)).toBeTruthy();
   });
 
-  it("shows an explicit empty state for a strategy without a backtest", async () => {
+  it("shows explicit empty states for a strategy without a mandate or backtest", async () => {
     renderSection();
-    fireEvent.click(await screen.findByRole("button", { name: /Beta/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /beta/ }));
     expect(await screen.findByText("No backtest has been run for this strategy yet.")).toBeTruthy();
-    expect(screen.getByText("Beta objective.")).toBeTruthy();
+    expect(screen.getByText("No mandate has been created for this strategy yet.")).toBeTruthy();
     expect(screen.queryByLabelText("Backtest metrics")).toBeNull();
     expect(screen.queryByLabelText("Backtest run")).toBeNull();
   });
 
+  it("says so when no strategy exists", async () => {
+    api.getStrategies.mockResolvedValue({ strategies: [] });
+    renderSection();
+    expect(await screen.findByText(/No strategies yet/)).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Strategy list" })).toBeNull();
+  });
+
   it("reports failed loads instead of showing partial data", async () => {
+    api.getBacktestRun.mockRejectedValue(new Error("down"));
+    renderSection();
+    expect((await screen.findByRole("alert")).textContent).toBe("This run's equity curve is unavailable.");
+    expect(within(screen.getByLabelText("Backtest metrics")).getByText("11.57%")).toBeTruthy();
+    cleanup();
     api.getBacktestRuns.mockRejectedValue(new Error("down"));
     renderSection();
     expect((await screen.findByRole("alert")).textContent).toBe("Backtest runs are unavailable.");

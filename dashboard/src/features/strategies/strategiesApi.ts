@@ -1,63 +1,68 @@
-import { sampleBacktestRuns } from "./sampleBacktestRuns";
-import { sampleStrategies } from "./sampleStrategies";
-
-export type MandateLimit = { label: string; value: string };
+import { getJson } from "../../api/client";
 
 export type Mandate = {
-  objective: string;
-  universe: string[];
-  benchmark_symbol: string;
-  rebalance: string;
-  limits: MandateLimit[];
+  id: string;
+  strategy_id: string;
+  account_id: string;
+  account_label: string | null;
+  environment: string;
+  allowed_symbols: string[];
+  max_position_weight: string;
+  max_daily_notional_usd: string;
+  max_daily_orders: number;
+  max_daily_loss_pct: string;
+  max_drawdown_pct: string;
+  market_hours_only: boolean;
+  enabled: boolean;
 };
 
 export type Strategy = {
   id: string;
-  name: string;
-  status: "research" | "paper" | "live" | "paused";
-  summary: string;
-  mandate: Mandate;
+  mandates: Mandate[];
+  backtest_run_count: number;
+  latest_backtest_at: string | null;
 };
 
-export type BacktestPoint = { date: string; strategy: string; benchmark: string };
-
 export type BacktestMetrics = {
+  final_equity: string;
   total_return_pct: string;
-  benchmark_return_pct: string;
-  excess_return_pct: string;
-  cagr_pct: string;
-  volatility_pct: string;
-  sharpe_ratio: string;
+  annual_return_pct: string;
   max_drawdown_pct: string;
-  benchmark_max_drawdown_pct: string;
-  trades: number;
+  sharpe: string | null;
+  turnover: string;
 };
 
 export type BacktestRun = {
-  id: string;
+  id: number;
   strategy_id: string;
-  status: string;
+  params: Record<string, unknown>;
+  trial_number: number;
+  holdout: boolean;
   start_date: string;
   end_date: string;
-  completed_at: string;
-  benchmark_symbol: string;
+  sessions: number;
+  initial_cash: string;
+  fee_bps: string;
+  slippage_bps: string;
+  trade_count: number;
   metrics: BacktestMetrics;
-  points: BacktestPoint[];
+  benchmark_symbol: string;
+  benchmark: BacktestMetrics;
+  excess_return_pct: string;
+  created_at: string;
 };
 
-export type StrategiesResponse = { strategies: Strategy[]; is_sample: boolean };
-export type BacktestRunsResponse = { runs: BacktestRun[]; is_sample: boolean };
+export type BacktestPoint = { date: string; strategy: string; benchmark: string };
+export type BacktestRunDetail = BacktestRun & { equity_curve: BacktestPoint[] };
 
-// The strategy, mandate and backtest_runs endpoints do not exist yet. These two
-// functions are the only place sample data enters the dashboard: replace their
-// bodies with requests to the real endpoints and return is_sample: false.
-export async function getStrategies(): Promise<StrategiesResponse> {
-  return { strategies: sampleStrategies, is_sample: true };
+export function getStrategies(): Promise<{ strategies: Strategy[] }> {
+  return getJson("/api/strategies");
 }
 
-export async function getBacktestRuns(strategyId: string): Promise<BacktestRunsResponse> {
-  return {
-    runs: sampleBacktestRuns.filter((run) => run.strategy_id === strategyId),
-    is_sample: true,
-  };
+export function getBacktestRuns(strategyId: string): Promise<{ runs: BacktestRun[] }> {
+  return getJson(`/api/backtest-runs?strategy=${encodeURIComponent(strategyId)}`);
+}
+
+export function getBacktestRun(runId: number): Promise<{ run: BacktestRunDetail }> {
+  return getJson(`/api/backtest-runs/${runId}`);
 }

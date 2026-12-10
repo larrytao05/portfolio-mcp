@@ -29,6 +29,7 @@ from portfolio_mcp.cancellation_service import CancellationService
 from portfolio_mcp.config import ExecutionSettings, SchwabSettings
 from portfolio_mcp.connection_store import ConnectionBusyError, ConnectionStore
 from portfolio_mcp.database import Database
+from portfolio_mcp.desk_views import register_desk_view_routes
 from portfolio_mcp.direct_schwab_orders import DirectSchwabOrders
 from portfolio_mcp.execution import (
     ExecutionProvider,
@@ -516,6 +517,7 @@ def create_app(
             service_clock,
         ),
     )
+    register_desk_view_routes(app, database, mandate_service)
 
     @app.post("/api/connections/snaptrade/portal")
     async def snaptrade_portal(
