@@ -7,6 +7,7 @@ produce target weights; mandates, risk limits and the shared guard decide orders
 import asyncio
 import json
 import re
+from hashlib import sha256
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -64,6 +65,13 @@ _SYNCABLE = (
 )
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 _RUN_AT = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
+
+
+def _run_id(today: date, schedule: "StrategySchedule") -> str:
+    run_id = f"{today}:{schedule.strategy_id}"
+    # Mandate run ids are capped at 64 characters; strategy ids may use all 64.
+    return run_id if len(run_id) <= 64 else sha256(run_id.encode()).hexdigest()
+
 
 Status = Literal["running", "ok", "halted", "refused", "failed", "skipped", "missed"]
 Detail = dict[str, object]
@@ -448,7 +456,7 @@ class DeskScheduler:
         if weights is None:
             return "ok", {**detail, "decision": "hold"}
         runs = [
-            await self._run_mandate(mandate, f"{today}:{schedule.strategy_id}", weights)
+            await self._run_mandate(mandate, _run_id(today, schedule), weights)
             for mandate in mandates
         ]
         halted = next(

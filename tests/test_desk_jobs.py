@@ -37,6 +37,18 @@ def test_kill_switch_overrides_the_scheduled_run(tmp_path) -> None:
     assert not any(run["job"] == "reconcile" for run in result["runs"])
 
 
+def test_long_strategy_ids_get_a_run_id_mandates_accept() -> None:
+    from portfolio_mcp import desk_jobs
+
+    schedule = desk_jobs.StrategySchedule("s" * 64, "fixed_weights", {}, "09:45", True)
+    run_id = desk_jobs._run_id(desk.DAY, schedule)
+    assert len(run_id) == 64 and run_id != desk_jobs._run_id(
+        date(2026, 9, 14), schedule
+    )
+    short = desk_jobs.StrategySchedule("core", "fixed_weights", {}, "09:45", True)
+    assert desk_jobs._run_id(desk.DAY, short) == "2026-09-11:core"
+
+
 def client_at(tmp_path, at: datetime, **options) -> TestClient:
     return TestClient(
         create_app(
