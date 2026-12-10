@@ -48,7 +48,7 @@ def bot_checks(api, mandate_id, suffix):
     return len(routes)
 
 
-def check(api):
+def check(api, history):
     expect("refresh", call(api, "POST", "/api/refresh", payload={})[0], 200)
     accounts = call(api, "GET", "/api/accounts")[1]["accounts"]
     account_id = accounts[0]["id"]
@@ -78,8 +78,12 @@ def check(api):
     status, body = call(api, "POST", f"{path}/runs", payload=RUN)
     expect("run", status, 200)
     orders = body["run"]["orders"]
-    if not orders or any(order["state"] is not None for order in orders):
-        raise RuntimeError(f"blocked safeguards did not stop the run: {orders}")
+    if not history:
+        # No earlier day's value: the daily loss limit cannot be judged.
+        expect("first-day run", body["run"]["breaker"], "risk_state_unavailable")
+        expect("first-day orders", orders, [])
+    elif not orders or any(order["state"] is not None for order in orders):
+        raise RuntimeError(f"blocked safeguards did not stop the run: {body['run']}")
     expect("orders unchanged", call(api, "GET", "/api/orders")[1]["orders"], before)
 
     limits = call(api, "GET", "/api/risk/limits")[1]["limits"]
@@ -104,7 +108,8 @@ def check(api):
     expect("disable mandate", (status, body["mandate"]["enabled"]), (200, False))
     status, body = call(api, "POST", f"{path}/runs", payload=RUN)
     expect("disabled run", error_code(body), "mandate_disabled")
-    return 13 + bot_checks(api, mandate["id"], suffix), [o["code"] for o in orders]
+    codes = [o["code"] for o in orders] if history else ["risk_state_unavailable"]
+    return 13 + bot_checks(api, mandate["id"], suffix), codes
 
 
 def main():
@@ -113,8 +118,11 @@ def main():
     state = json.loads((Path(sys.argv[1]) / "state.json").read_text())
     if state.get("mode") != "fixture":
         raise SystemExit("Run mandate checks on a fixture run, not --paper.")
-    checks, codes = check(f"http://127.0.0.1:{state['api_port']}")
+    history = bool(state.get("history_seeded"))
+    checks, codes = check(f"http://127.0.0.1:{state['api_port']}", history)
     print(f"Mandates passed: {checks} checks; blocked run refused with {codes}.")
+    if not history:
+        print("Guard refusal of planned orders not exercised: use start --history.")
 
 
 if __name__ == "__main__":
