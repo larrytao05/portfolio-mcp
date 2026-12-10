@@ -24,3 +24,13 @@ Version conflicts, remote authorization revocation, malformed/cross-account
 provider responses and failed refresh retention also have API tests. Report that
 evidence separately from browser actions. Local disconnect does not revoke
 provider access or cancel outstanding orders.
+
+## Connect refreshes the portfolio
+
+On a fresh fixture run, before any refresh, confirm `/api/accounts` is empty and
+Overview says "No accounts refreshed yet."; stop if it is populated. Click
+**Connect fixture accounts** once and do not use **Refresh portfolio**. In the
+browser network log, the connect POST returns 200 before a single successful
+`POST /api/refresh`. Connections then shows both account names (not "Account
+awaiting refresh"), Overview shows fresh totals, and Performance shows a Fixture
+point. Report resource 404s separately from JavaScript exceptions.
