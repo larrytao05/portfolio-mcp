@@ -154,6 +154,10 @@ def _performance(database: Database) -> list[dict[str, object]]:
                 ConnectionRecord,
                 ConnectionRecord.id == AccountRouteRecord.connection_id,
             )
+            .where(
+                AccountRouteRecord.included.is_(True),
+                ConnectionRecord.active.is_(True),
+            )
             .order_by(AccountRecord.label, AccountRecord.id)
         ).all()
         groups: dict[tuple[str, str], list] = defaultdict(list)
