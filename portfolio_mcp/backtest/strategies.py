@@ -66,9 +66,9 @@ class MovingAverageTrend:
         "Each symbol whose adjusted close is above its own simple moving average "
         "gets an equal share of the portfolio (1 / number of symbols). A symbol "
         "at or below its average, or without enough history to compute it, gets "
-        "0 and its share stays in cash. It trades at the next open after a "
-        "symbol crosses its average and after the first close of each month, "
-        "and holds otherwise."
+        "0 and its share stays in cash. It trades at the next open after a run's "
+        "first decision, after a symbol crosses its average and after the first "
+        "close of each month, and holds otherwise."
     )
     param_specs = (
         ParamSpec(
