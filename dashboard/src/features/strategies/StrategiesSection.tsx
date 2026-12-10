@@ -2,21 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { BacktestChart } from "./BacktestChart";
-import { getBacktestRuns, getStrategies, type BacktestMetrics, type Strategy } from "./strategiesApi";
-
-const statusLabels: Record<Strategy["status"], string> = {
-  research: "Research",
-  paper: "Paper trading",
-  live: "Live",
-  paused: "Paused",
-};
-
-const statusClasses: Record<Strategy["status"], string> = {
-  research: "status-empty",
-  paper: "",
-  live: "",
-  paused: "status-stale",
-};
+import {
+  getBacktestRun,
+  getBacktestRuns,
+  getStrategies,
+  type BacktestRun,
+  type Mandate,
+  type Strategy,
+} from "./strategiesApi";
 
 function percent(value: string) {
   return `${value}%`;
@@ -26,57 +19,105 @@ function signClass(value: string) {
   return value.startsWith("-") ? "negative-value" : "positive-value";
 }
 
-function Metrics({ metrics, benchmark }: { metrics: BacktestMetrics; benchmark: string }) {
+function strategyStatus(strategy: Strategy) {
+  if (!strategy.mandates.length) return { label: "Backtest only", className: "status-empty" };
+  if (strategy.mandates.some((mandate) => mandate.enabled)) return { label: "Mandate enabled", className: "" };
+  return { label: "Mandate disabled", className: "status-stale" };
+}
+
+function strategySummary(strategy: Strategy) {
+  const mandates = strategy.mandates.length === 1 ? "1 mandate" : `${strategy.mandates.length} mandates`;
+  const runs = strategy.backtest_run_count === 1 ? "1 backtest run" : `${strategy.backtest_run_count} backtest runs`;
+  return `${mandates} · ${runs}`;
+}
+
+function MandateTerms({ mandate }: { mandate: Mandate }) {
+  return (
+    <section className="strategy-mandate" aria-label={`Mandate for ${mandate.account_label ?? mandate.account_id}`}>
+      <div className="card-heading">
+        <h4>Mandate · {mandate.account_label ?? mandate.account_id}</h4>
+        <span className={`status ${mandate.enabled ? "" : "status-stale"}`}>{mandate.enabled ? "Enabled" : "Disabled"}</span>
+      </div>
+      <dl className="mandate-grid">
+        <div><dt>Environment</dt><dd>{mandate.environment}</dd></div>
+        <div><dt>Allowed symbols</dt><dd>{mandate.allowed_symbols.join(", ")}</dd></div>
+        <div><dt>Max position weight</dt><dd>{mandate.max_position_weight}</dd></div>
+        <div><dt>Max daily notional</dt><dd>${mandate.max_daily_notional_usd}</dd></div>
+        <div><dt>Max daily orders</dt><dd>{mandate.max_daily_orders}</dd></div>
+        <div><dt>Max daily loss</dt><dd>{percent(mandate.max_daily_loss_pct)}</dd></div>
+        <div><dt>Max drawdown</dt><dd>{percent(mandate.max_drawdown_pct)}</dd></div>
+        <div><dt>Trading window</dt><dd>{mandate.market_hours_only ? "Market hours only" : "Any time"}</dd></div>
+      </dl>
+    </section>
+  );
+}
+
+function Metrics({ run }: { run: BacktestRun }) {
+  const { metrics, benchmark, benchmark_symbol: symbol } = run;
   return (
     <dl className="metric-grid backtest-metrics" aria-label="Backtest metrics">
       <div><dt>Total return</dt><dd className={signClass(metrics.total_return_pct)}>{percent(metrics.total_return_pct)}</dd></div>
-      <div><dt>{benchmark} return</dt><dd>{percent(metrics.benchmark_return_pct)}</dd></div>
-      <div><dt>Excess over {benchmark}</dt><dd className={signClass(metrics.excess_return_pct)}>{percent(metrics.excess_return_pct)}</dd></div>
-      <div><dt>Annualized return</dt><dd>{percent(metrics.cagr_pct)}</dd></div>
-      <div><dt>Annualized volatility</dt><dd>{percent(metrics.volatility_pct)}</dd></div>
-      <div><dt>Sharpe ratio</dt><dd>{metrics.sharpe_ratio}</dd></div>
+      <div><dt>{symbol} return</dt><dd>{percent(benchmark.total_return_pct)}</dd></div>
+      <div><dt>Excess over {symbol}</dt><dd className={signClass(run.excess_return_pct)}>{percent(run.excess_return_pct)}</dd></div>
+      <div><dt>Annualized return</dt><dd>{percent(metrics.annual_return_pct)}</dd></div>
+      <div><dt>Sharpe ratio</dt><dd>{metrics.sharpe ?? "Not available"}</dd></div>
       <div><dt>Max drawdown</dt><dd>{percent(metrics.max_drawdown_pct)}</dd></div>
-      <div><dt>{benchmark} max drawdown</dt><dd>{percent(metrics.benchmark_max_drawdown_pct)}</dd></div>
-      <div><dt>Trades</dt><dd>{metrics.trades}</dd></div>
+      <div><dt>{symbol} max drawdown</dt><dd>{percent(benchmark.max_drawdown_pct)}</dd></div>
+      <div><dt>Final equity</dt><dd>{metrics.final_equity}</dd></div>
+      <div><dt>Turnover</dt><dd>{metrics.turnover}</dd></div>
+      <div><dt>Trades</dt><dd>{run.trade_count}</dd></div>
+      <div><dt>Costs</dt><dd>{run.fee_bps} bps fee · {run.slippage_bps} bps slippage</dd></div>
+      <div><dt>Parameters</dt><dd>{Object.entries(run.params).map(([name, value]) => `${name}=${String(value)}`).join(", ") || "None"}</dd></div>
+      <div><dt>Trial</dt><dd>#{run.trial_number}{run.holdout ? " · holdout" : ""}</dd></div>
     </dl>
   );
 }
 
-function StrategyBacktest({ strategy }: { strategy: Strategy }) {
-  const [runId, setRunId] = useState<string | null>(null);
+function RunDetail({ run, strategyId }: { run: BacktestRun; strategyId: string }) {
+  const detailQuery = useQuery({
+    queryKey: ["backtest-runs", run.id],
+    queryFn: () => getBacktestRun(run.id),
+  });
+  return (
+    <>
+      {detailQuery.isPending ? <p className="state" role="status">Loading equity curve…</p>
+        : detailQuery.isError ? <p className="inline-alert" role="alert">This run's equity curve is unavailable.</p>
+        : <BacktestChart run={detailQuery.data.run} strategyName={strategyId} />}
+      <Metrics run={run} />
+    </>
+  );
+}
+
+function StrategyDetail({ strategy }: { strategy: Strategy }) {
+  const [runId, setRunId] = useState<number | null>(null);
   const runsQuery = useQuery({
     queryKey: ["strategies", strategy.id, "backtest-runs"],
     queryFn: () => getBacktestRuns(strategy.id),
   });
   const runs = runsQuery.data?.runs ?? [];
   const run = runs.find((candidate) => candidate.id === runId) ?? runs[0];
+  const status = strategyStatus(strategy);
 
   return (
-    <article className="strategy-detail" aria-label={`${strategy.name} details`}>
+    <article className="strategy-detail" aria-label={`${strategy.id} details`}>
       <div className="card-heading">
-        <h3>{strategy.name}</h3>
-        <span className={`status ${statusClasses[strategy.status]}`}>{statusLabels[strategy.status]}</span>
+        <h3>{strategy.id}</h3>
+        <span className={`status ${status.className}`}>{status.label}</span>
       </div>
-      <section className="strategy-mandate" aria-label="Mandate">
-        <h4>Mandate</h4>
-        <p>{strategy.mandate.objective}</p>
-        <dl className="mandate-grid">
-          <div><dt>Universe</dt><dd>{strategy.mandate.universe.join(", ")}</dd></div>
-          <div><dt>Benchmark</dt><dd>{strategy.mandate.benchmark_symbol}</dd></div>
-          <div><dt>Rebalance</dt><dd>{strategy.mandate.rebalance}</dd></div>
-          {strategy.mandate.limits.map((limit) =>
-            <div key={limit.label}><dt>{limit.label}</dt><dd>{limit.value}</dd></div>)}
-        </dl>
-      </section>
+      {strategy.mandates.length
+        ? strategy.mandates.map((mandate) => <MandateTerms key={mandate.id} mandate={mandate} />)
+        : <p className="state state-empty">No mandate has been created for this strategy yet.</p>}
       <section className="strategy-backtest" aria-label="Backtest">
         <div className="chart-toolbar">
           <h4>Backtest</h4>
           {runs.length > 1 && run && (
             <label className="backtest-run-picker">
               Backtest run
-              <select value={run.id} onChange={(event) => setRunId(event.target.value)}>
+              <select value={run.id} onChange={(event) => setRunId(Number(event.target.value))}>
                 {runs.map((candidate) =>
-                  <option key={candidate.id} value={candidate.id}>{candidate.start_date} to {candidate.end_date}</option>)}
+                  <option key={candidate.id} value={candidate.id}>
+                    #{candidate.trial_number} · {candidate.start_date} to {candidate.end_date}
+                  </option>)}
               </select>
             </label>
           )}
@@ -84,10 +125,7 @@ function StrategyBacktest({ strategy }: { strategy: Strategy }) {
         {runsQuery.isPending ? <p className="state" role="status">Loading backtest runs…</p>
           : runsQuery.isError ? <p className="inline-alert" role="alert">Backtest runs are unavailable.</p>
           : !run ? <p className="chart-empty">No backtest has been run for this strategy yet.</p>
-          : <>
-            <BacktestChart key={run.id} run={run} strategyName={strategy.name} />
-            <Metrics metrics={run.metrics} benchmark={run.benchmark_symbol} />
-          </>}
+          : <RunDetail key={run.id} run={run} strategyId={strategy.id} />}
       </section>
     </article>
   );
@@ -108,29 +146,28 @@ export function StrategiesSection() {
         </div>
         <span className="muted">{strategies.length} strategies</span>
       </div>
-      {strategiesQuery.data?.is_sample && (
-        <p className="stale-note" role="note">Sample data. These strategies, mandates and backtests are illustrative until the real tables exist.</p>
-      )}
       {strategiesQuery.isPending ? <p className="state" role="status">Loading strategies…</p>
         : strategiesQuery.isError ? <p className="inline-alert" role="alert">Strategies are unavailable.</p>
-        : !selected ? <p className="state state-empty">No strategies defined yet.</p>
+        : !selected ? <p className="state state-empty">No strategies yet. A strategy appears here once it has a mandate or a backtest run.</p>
         : <div className="strategies-layout">
           <ul className="strategy-list" aria-label="Strategy list">
-            {strategies.map((strategy) => (
-              <li key={strategy.id}>
-                <button type="button" className="strategy-card" aria-pressed={strategy.id === selected.id}
-                  onClick={() => setSelectedId(strategy.id)}>
-                  <span className="strategy-card-heading">
-                    <strong>{strategy.name}</strong>
-                    <span className={`status ${statusClasses[strategy.status]}`}>{statusLabels[strategy.status]}</span>
-                  </span>
-                  <span className="strategy-card-summary">{strategy.summary}</span>
-                  <span className="muted">{strategy.mandate.universe.join(" · ")} · {strategy.mandate.rebalance}</span>
-                </button>
-              </li>
-            ))}
+            {strategies.map((strategy) => {
+              const status = strategyStatus(strategy);
+              return (
+                <li key={strategy.id}>
+                  <button type="button" className="strategy-card" aria-pressed={strategy.id === selected.id}
+                    onClick={() => setSelectedId(strategy.id)}>
+                    <span className="strategy-card-heading">
+                      <strong>{strategy.id}</strong>
+                      <span className={`status ${status.className}`}>{status.label}</span>
+                    </span>
+                    <span className="muted">{strategySummary(strategy)}</span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
-          <StrategyBacktest key={selected.id} strategy={selected} />
+          <StrategyDetail key={selected.id} strategy={selected} />
         </div>}
     </section>
   );

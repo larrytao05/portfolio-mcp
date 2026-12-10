@@ -103,6 +103,7 @@ def concrete(path):
         "mandate_id",
         "memo_id",
         "strategy_id",
+        "run_id",
     ):
         path = path.replace(f"{{{name}}}", "example")
     assert "{" not in path, path

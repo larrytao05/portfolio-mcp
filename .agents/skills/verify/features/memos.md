@@ -14,4 +14,4 @@ Also confirm:
 2. For schema or migration changes, run `scripts/postgres_suite.py` (see [Hosting](hosting.md)); the check constraints must hold on Postgres too.
 3. Memo scores are logged only. No order, draft or trading-settings path may read `research_theses`; `rg "MemoStore|ResearchThesisRecord" portfolio_mcp` should list only `memos.py`, `schema.py` and the route registration in `api/app.py` until a strategy consumes the typed readers.
 
-There is no dashboard page for memos yet, so this journey has no browser step.
+The four rows it leaves are what the dashboard's [Research](research.md) page shows; run that journey after this script when the page or `GET /api/memos` changes.

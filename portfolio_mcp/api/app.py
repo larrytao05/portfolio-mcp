@@ -36,6 +36,7 @@ from portfolio_mcp.desk_jobs import (
     DeskScheduler,
     register_desk_job_routes,
 )
+from portfolio_mcp.desk_views import register_desk_view_routes
 from portfolio_mcp.direct_schwab_orders import DirectSchwabOrders
 from portfolio_mcp.execution import (
     ExecutionProvider,
@@ -551,6 +552,7 @@ def create_app(
             bar_provider=daily_bar_provider,
         ),
     )
+    register_desk_view_routes(app, database, mandate_service)
 
     @app.post("/api/connections/snaptrade/portal")
     async def snaptrade_portal(

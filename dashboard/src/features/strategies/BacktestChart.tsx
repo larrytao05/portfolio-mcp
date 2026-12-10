@@ -1,12 +1,12 @@
 import { useState } from "react";
 
-import type { BacktestRun } from "./strategiesApi";
+import type { BacktestRunDetail } from "./strategiesApi";
 
 const LEFT = 24, RIGHT = 876, TOP = 35, BOTTOM = 235;
 
-export function BacktestChart({ run, strategyName }: { run: BacktestRun; strategyName: string }) {
+export function BacktestChart({ run, strategyName }: { run: BacktestRunDetail; strategyName: string }) {
   const [inspection, setInspection] = useState<number | null>(null);
-  const points = run.points.filter((point) =>
+  const points = run.equity_curve.filter((point) =>
     Number.isFinite(Number(point.strategy)) && Number.isFinite(Number(point.benchmark))
     && Number.isFinite(Date.parse(point.date)));
   if (points.length < 2) return <p className="chart-empty">This run has no equity curve to chart.</p>;
@@ -38,9 +38,9 @@ export function BacktestChart({ run, strategyName }: { run: BacktestRun; strateg
       </div>
       <div className="chart-plot">
         <svg viewBox="0 0 900 270" preserveAspectRatio="none" role="img"
-          aria-label={`${strategyName} backtest against ${benchmark}, growth of 100`}>
+          aria-label={`${strategyName} backtest equity against ${benchmark}`}>
           <title>{strategyName} against {benchmark}</title>
-          <desc>Both lines start at 100 on {run.start_date}. Use the slider to inspect exact values.</desc>
+          <desc>Both lines start with {run.initial_cash} on {run.start_date}. Use the slider to inspect exact values.</desc>
           {[TOP, (TOP + BOTTOM) / 2, BOTTOM].map((gridY) =>
             <line key={gridY} x1={LEFT} x2={RIGHT} y1={gridY} y2={gridY} className="chart-grid" />)}
           <path d={path("benchmark")} className="backtest-line-benchmark" data-series="benchmark" vectorEffect="non-scaling-stroke" />
@@ -68,7 +68,7 @@ export function BacktestChart({ run, strategyName }: { run: BacktestRun; strateg
           aria-valuetext={`${selected.date}: ${strategyName} ${selected.strategy}, ${benchmark} ${selected.benchmark}`}
           onChange={(event) => setInspection(Number(event.target.value))} />
       </label>
-      <p className="chart-caption">Growth of 100 from {run.start_date} to {run.end_date}, as reported by the run. Backtested results are hypothetical and are not account performance.</p>
+      <p className="chart-caption">Equity from {run.initial_cash} starting cash, {run.start_date} to {run.end_date}, as recorded by the run. Backtested results are hypothetical and are not account performance.</p>
     </div>
   );
 }
