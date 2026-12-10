@@ -190,14 +190,11 @@ def _environment(session, environment, currency, accounts, values) -> dict[str, 
     for account_id, snapshot_date, value in values:
         if account_id in ids:
             by_date[snapshot_date][account_id] = value
-    seen: set[str] = set()
     peak: Decimal | None = None
     max_drawdown = Decimal(0)
     points = []
     for snapshot_date, recorded in by_date.items():
-        seen |= set(recorded)
-        # A date missing an account that has reported before is a partial total.
-        complete = set(recorded) == seen
+        complete = set(recorded) == ids
         equity = sum(recorded.values(), start=Decimal(0))
         drawdown = None
         if complete and equity.is_finite() and equity > 0:
