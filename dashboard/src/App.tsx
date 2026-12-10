@@ -105,6 +105,7 @@ export function App() {
         queryClient.invalidateQueries({ queryKey: ["trading", "status"] }),
         queryClient.invalidateQueries({ queryKey: ["orders"] }),
         queryClient.invalidateQueries({ queryKey: ["order-audit"] }),
+        queryClient.invalidateQueries({ queryKey: ["performance"] }),
       ]);
     },
   });
