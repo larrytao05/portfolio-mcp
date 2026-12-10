@@ -176,7 +176,7 @@ describe("App", () => {
     const { container } = renderApp();
     await screen.findByRole("heading", { name: "Portfolio Dashboard" });
     const panels = Array.from(container.querySelectorAll<HTMLDetailsElement>(".workspace-panel"));
-    expect(panels).toHaveLength(7);
+    expect(panels).toHaveLength(9);
     expect(panels.every((panel) => !panel.open)).toBe(true);
     const overview = container.querySelector("#overview")!;
     const positions = container.querySelector("#positions")!;
