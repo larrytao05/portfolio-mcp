@@ -9,6 +9,7 @@ import {
   type RuleMenu,
   type Rules,
   type Strategy,
+  type StrategyRevision,
 } from "./strategiesApi";
 
 const FIXED = "value";
@@ -146,17 +147,20 @@ function rulesOf(draft: Draft, menu: RuleMenu): Rules {
   };
 }
 
-export function StrategyAuthoringForm({ menu, strategy, onSaved, onCancel }: {
+export function StrategyAuthoringForm({ menu, strategy, source, onSaved, onCancel }: {
   menu: RuleMenu;
   strategy?: Strategy;
+  // The saved revision the form starts from; the latest when not given.
+  source?: StrategyRevision;
   onSaved: (id: string) => void;
   onCancel: () => void;
 }) {
   const queryClient = useQueryClient();
   const latest = strategy?.revisions[0];
+  const start = source ?? latest;
   const [id, setId] = useState(strategy?.id ?? "");
-  const [description, setDescription] = useState(latest?.description ?? "");
-  const [draft, setDraft] = useState(() => draftOf(latest?.rules ?? STARTING_RULES));
+  const [description, setDescription] = useState(start?.description ?? "");
+  const [draft, setDraft] = useState(() => draftOf(start?.rules ?? STARTING_RULES));
   const review = useMutation({ mutationFn: reviewRules });
   const save = useMutation({
     mutationFn: saveStrategy,
@@ -194,6 +198,7 @@ export function StrategyAuthoringForm({ menu, strategy, onSaved, onCancel }: {
         <p className="muted">
           Pick rules from the menu below. Saving stores them as revision {nextRevision}; it does not trade, schedule or
           activate anything, and earlier revisions stay as they were.
+          {start && ` This form starts from revision ${start.revision}.`}
         </p>
         <label>Name
           <input type="text" required maxLength={64} pattern="[A-Za-z0-9][A-Za-z0-9_.:\-]*" value={id} disabled={Boolean(strategy)}

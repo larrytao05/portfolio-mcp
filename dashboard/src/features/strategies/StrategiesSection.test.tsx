@@ -357,8 +357,8 @@ describe("StrategiesSection", () => {
     fireEvent.click(within(rules).getByRole("button", { name: "Edit as new revision" }));
     const edit = screen.getByRole("form", { name: "Strategy rules" });
     expect((within(edit).getByLabelText(/^Name/) as HTMLInputElement).disabled).toBe(true);
-    expect((within(edit).getByLabelText("Buy condition 1 compared with days") as HTMLInputElement).value).toBe("50");
-    expect(within(edit).getByText(/Saving stores them as revision 3/)).toBeTruthy();
+    expect((within(edit).getByLabelText("Buy condition 1 compared with days") as HTMLInputElement).value).toBe("20");
+    expect(within(edit).getByText(/Saving stores them as revision 3.*starts from revision 1/)).toBeTruthy();
   });
 
   it("says so when no strategy exists", async () => {

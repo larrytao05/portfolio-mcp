@@ -202,7 +202,7 @@ function SavedRules({ strategy, revision, onPick, onEdit }: {
   );
 }
 
-function StrategyDetail({ strategy, limits, onEdit }: { strategy: Strategy; limits?: BacktestLimits; onEdit?: () => void }) {
+function StrategyDetail({ strategy, limits, onEdit }: { strategy: Strategy; limits?: BacktestLimits; onEdit?: (source: StrategyRevision) => void }) {
   const [runId, setRunId] = useState<number | null>(null);
   const [revisionNumber, setRevisionNumber] = useState<number | null>(null);
   const revision = strategy.revisions.find((candidate) => candidate.revision === revisionNumber) ?? strategy.revisions[0];
@@ -223,7 +223,7 @@ function StrategyDetail({ strategy, limits, onEdit }: { strategy: Strategy; limi
       {(revision?.description ?? strategy.description) &&
         <p className="strategy-description">{revision?.description ?? strategy.description}</p>}
       {strategy.authored && revision &&
-        <SavedRules strategy={strategy} revision={revision} onPick={setRevisionNumber} onEdit={onEdit} />}
+        <SavedRules strategy={strategy} revision={revision} onPick={setRevisionNumber} onEdit={onEdit && (() => onEdit(revision))} />}
       {strategy.mandates.length
         ? strategy.mandates.map((mandate) => <MandateTerms key={mandate.id} mandate={mandate} />)
         : <p className="state state-empty">No mandate has been created for this strategy yet.</p>}
@@ -256,6 +256,7 @@ function StrategyDetail({ strategy, limits, onEdit }: { strategy: Strategy; limi
 export function StrategiesSection() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [authoring, setAuthoring] = useState<"new" | "edit" | null>(null);
+  const [source, setSource] = useState<StrategyRevision>();
   const strategiesQuery = useQuery({ queryKey: ["strategies"], queryFn: getStrategies });
   const strategies = strategiesQuery.data?.strategies ?? [];
   const selected = strategies.find((strategy) => strategy.id === selectedId) ?? strategies[0];
@@ -301,9 +302,9 @@ export function StrategiesSection() {
             })}
           </ul>
           {menu && authoring === "edit" && selected.authored
-            ? <StrategyAuthoringForm key={`edit:${selected.id}`} menu={menu} strategy={selected} onSaved={saved} onCancel={() => setAuthoring(null)} />
+            ? <StrategyAuthoringForm key={`edit:${selected.id}`} menu={menu} strategy={selected} source={source} onSaved={saved} onCancel={() => setAuthoring(null)} />
             : <StrategyDetail key={selected.id} strategy={selected} limits={strategiesQuery.data?.backtest_limits}
-                onEdit={menu && selected.authored ? () => setAuthoring("edit") : undefined} />}
+                onEdit={menu && selected.authored ? (from) => { setSource(from); setAuthoring("edit"); } : undefined} />}
         </div>}
     </section>
   );
