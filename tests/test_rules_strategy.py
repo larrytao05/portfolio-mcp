@@ -475,6 +475,20 @@ def test_a_schedule_keeps_its_revision_until_its_rules_change(tmp_path):
     assert save(client, description="Reworded.").json()["revision"] == 2
     # Only the time changed: the mandate's approved revision still runs.
     assert schedule("10:15", rules()) == 1
+    # Nor does the same rules text written another way.
+    spaced = json.dumps(rules(), indent=2)
+    response = client.put(
+        "/api/strategy-schedules/my-trend",
+        json={
+            "strategy": "rules",
+            "params": {"rules": spaced},
+            "run_at": "10:30",
+            "active": False,
+        },
+        headers=OWNER,
+    )
+    assert response.status_code == 200, response.text
+    assert store.schedules()[0].revision == 1
     daily = rules(rebalance="daily")
     assert save(client, rules=daily).json()["revision"] == 3
     assert schedule("10:15", daily) == 3

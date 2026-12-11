@@ -163,6 +163,19 @@ def _keep_authored(
         )
 
 
+def _same_revision(
+    session: Session, record: StrategyScheduleRecord, factory: str, strategy: Strategy
+) -> bool:
+    pinned = session.get(
+        StrategyRevisionRecord, (record.strategy_id, record.strategy_revision)
+    )
+    return (
+        pinned is not None
+        and pinned.strategy == factory
+        and pinned.params_json == params_json(strategy.params)
+    )
+
+
 class DeskJobStore:
     def __init__(
         self,
@@ -215,7 +228,7 @@ class DeskJobStore:
             if record is None:
                 record = StrategyScheduleRecord(strategy_id=schedule.strategy_id)
                 session.add(record)
-            elif (record.strategy, record.params_json) == (schedule.strategy, encoded):
+            elif _same_revision(session, record, schedule.strategy, strategy):
                 # Changing only the time or the switch keeps the pinned revision.
                 revision = record.strategy_revision
             record.strategy_revision = revision
