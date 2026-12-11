@@ -233,25 +233,30 @@ class DeskJobStore:
         strategy = self.build(schedule)
         with self._db.sessions.begin() as session:
             _keep_authored(session, schedule.strategy_id, schedule.strategy, strategy)
-            # The built strategy's params include defaults, as a backtest's do.
-            revision = resolve_revision(
-                session,
-                schedule.strategy_id,
-                schedule.strategy,
-                strategy.params,
-                self._db.now(),
-            )
+            # The owner named the revision: the schedule is pinned to it.
+            revision = schedule.revision
+            if revision is None:
+                # The built strategy's params include defaults, as a backtest's do.
+                revision = resolve_revision(
+                    session,
+                    schedule.strategy_id,
+                    schedule.strategy,
+                    strategy.params,
+                    self._db.now(),
+                )
             encoded = json.dumps(dict(schedule.params), sort_keys=True)
             record = session.get(StrategyScheduleRecord, schedule.strategy_id)
             if record is None:
                 record = StrategyScheduleRecord(strategy_id=schedule.strategy_id)
                 session.add(record)
-            if schedule.revision is not None:
-                # The owner named the revision: the schedule is pinned to it.
-                revision = schedule.revision
-            elif record.strategy_revision is not None and (
-                (record.strategy, record.params_json) == (schedule.strategy, encoded)
-                or _same_revision(session, record, schedule.strategy, strategy)
+            if (
+                schedule.revision is None
+                and record.strategy_revision is not None
+                and (
+                    (record.strategy, record.params_json)
+                    == (schedule.strategy, encoded)
+                    or _same_revision(session, record, schedule.strategy, strategy)
+                )
             ):
                 # Changing only the time or the switch keeps the pinned revision.
                 revision = record.strategy_revision

@@ -28,7 +28,12 @@ from portfolio_mcp.desk_views import _run
 from portfolio_mcp.mandate_runs import MandateRunner
 from portfolio_mcp.mandates import MandateError, MandateService
 from portfolio_mcp.portfolio_risk import PortfolioSnapshot, RiskLimits, plan_orders
-from portfolio_mcp.schema import DailyBarRecord, MandateOrderRecord, OrderDraftRecord
+from portfolio_mcp.schema import (
+    DailyBarRecord,
+    MandateOrderRecord,
+    OrderDraftRecord,
+    StrategyRevisionRecord,
+)
 from portfolio_mcp.strategy_revisions import latest_revision
 from tests.test_backtest import bars, fixture_database
 from tests.test_mandates import ACCOUNT, NOW, TERMS
@@ -408,9 +413,27 @@ def test_a_schedule_names_the_revision_it_runs(tmp_path):
         {},
     ):
         assert put(**body).status_code == 422, body
-    assert client.get("/api/strategy-schedules").json()["schedules"][0] == kept
+    assert kept in client.get("/api/strategy-schedules").json()["schedules"]
     with ctx.database.sessions() as session:
         assert latest_revision(session, "momentum") == 2
+    # A revision stored before defaults were recorded is pinned as it is, not copied.
+    with ctx.database.sessions.begin() as session:
+        session.add(
+            StrategyRevisionRecord(
+                strategy_id="legacy",
+                revision=1,
+                strategy="moving_average_trend",
+                params_json="{}",
+                created_at=ctx.database.now(),
+            )
+        )
+    legacy = client.put(
+        "/api/strategy-schedules/legacy",
+        json={"strategy_revision": 1, "run_at": "10:15", "active": False},
+    )
+    assert legacy.status_code == 200, legacy.text
+    with ctx.database.sessions() as session:
+        assert latest_revision(session, "legacy") == 1
     # The dashboard picks from every saved revision, newest first.
     listed = client.get("/api/strategies").json()["strategies"]
     momentum = next(item for item in listed if item["id"] == "momentum")
