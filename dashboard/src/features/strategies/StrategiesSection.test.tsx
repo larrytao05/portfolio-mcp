@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrategiesSection } from "./StrategiesSection";
 import type { BacktestMetrics, BacktestRun, RuleMenu, Rules, Strategy, StrategyRevision } from "./strategiesApi";
 
-const api = vi.hoisted(() => ({ getStrategies: vi.fn(), getBacktestRuns: vi.fn(), getBacktestRun: vi.fn(), runBacktest: vi.fn(), reviewRules: vi.fn(), saveStrategy: vi.fn() }));
+const api = vi.hoisted(() => ({ getStrategies: vi.fn(), getBacktestRuns: vi.fn(), getBacktestRun: vi.fn(), runBacktest: vi.fn(), reviewRules: vi.fn(), saveStrategy: vi.fn(),
+  createMandate: vi.fn(), updateMandate: vi.fn(), getSchedules: vi.fn(), saveSchedule: vi.fn(), getJobRuns: vi.fn(), getJobAlerts: vi.fn(),
+}));
+const client = vi.hoisted(() => ({ getAccounts: vi.fn() }));
+vi.mock("../../api/client", () => client);
 vi.mock("./strategiesApi", () => api);
 
 const strategies: Strategy[] = [
@@ -14,6 +18,7 @@ const strategies: Strategy[] = [
     shipped: false,
     authored: false,
     revisions: [],
+    strategy_revisions: [],
     description: null,
     params: [],
     backtest_run_count: 2,
@@ -21,6 +26,8 @@ const strategies: Strategy[] = [
     mandates: [{
       id: "m1",
       strategy_id: "alpha",
+      strategy_revision: 1,
+      version: 3,
       account_id: "acct-1",
       account_label: "Paper account",
       environment: "paper",
@@ -34,12 +41,13 @@ const strategies: Strategy[] = [
       enabled: true,
     }],
   },
-  { id: "beta", shipped: false, authored: false, revisions: [], description: null, params: [], backtest_run_count: 0, latest_backtest_at: null, mandates: [] },
+  { id: "beta", shipped: false, authored: false, revisions: [], strategy_revisions: [], description: null, params: [], backtest_run_count: 0, latest_backtest_at: null, mandates: [] },
   {
     id: "moving_average_trend",
     shipped: true,
     authored: false,
     revisions: [],
+    strategy_revisions: [],
     description: "Holds each symbol while it closes above its moving average.",
     params: [
       { name: "symbols_csv", label: "Symbols", kind: "symbols", default: "SPY,TLT", help: "1 to 10 symbols.", minimum: 1, maximum: 10 },
@@ -97,6 +105,7 @@ const authored: Strategy = {
   shipped: false,
   authored: true,
   revisions: [revision(2, 50, "Slower trend."), revision(1, 20, "Fast trend.")],
+  strategy_revisions: [2, 1].map((number) => ({ revision: number, strategy: "rules", params: { rules: "{}" }, created_at: `2026-12-0${number}T14:30:00+00:00` })),
   description: "Slower trend.",
   params: [],
   backtest_run_count: 0,
@@ -149,6 +158,10 @@ function renderSection() {
 describe("StrategiesSection", () => {
   beforeEach(() => {
     api.getStrategies.mockResolvedValue({ strategies, backtest_limits, rule_menu });
+    api.getSchedules.mockResolvedValue({ schedules: [] });
+    api.getJobRuns.mockResolvedValue({ trading_date: null, runs: [] });
+    api.getJobAlerts.mockResolvedValue({ trading_date: null, channel: null, alerts: [] });
+    client.getAccounts.mockResolvedValue({ accounts: [{ id: "acct-1", label: "Paper account" }, { id: "acct-2", label: "Second paper account" }] });
     api.getBacktestRuns.mockImplementation(async (id: string) => ({ runs: id === "alpha" ? runs : [] }));
     api.getBacktestRun.mockImplementation(async (id: number) => {
       const summary = runs.find((candidate) => candidate.id === id) ?? run(id, "2023-01-03", "9.50", "moving_average_trend");
@@ -382,5 +395,142 @@ describe("StrategiesSection", () => {
     renderSection();
     expect((await screen.findByRole("alert")).textContent).toBe("Strategies are unavailable.");
     expect(screen.queryByRole("list", { name: "Strategy list" })).toBeNull();
+  });
+  it("saves a mandate awaiting approval and approves it as a separate action", async () => {
+    api.getStrategies.mockResolvedValue({ strategies: [authored], backtest_limits, rule_menu });
+    api.createMandate.mockResolvedValue({ mandate: {} });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "New mandate" }));
+    const form = screen.getByRole("form", { name: "New mandate" });
+    await within(form).findByRole("option", { name: "Second paper account" });
+    fireEvent.change(within(form).getByLabelText("Account"), { target: { value: "acct-2" } });
+    fireEvent.change(within(form).getByLabelText("Strategy revision"), { target: { value: "1" } });
+    fireEvent.change(within(form).getByLabelText(/Allowed symbols/), { target: { value: "spy, tlt" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save mandate" }));
+    await waitFor(() => expect(api.createMandate).toHaveBeenCalledWith({
+      strategy_id: "my-trend",
+      account_id: "acct-2",
+      strategy_revision: 1,
+      allowed_symbols: ["SPY", "TLT"],
+      max_position_weight: "0.25",
+      max_daily_notional_usd: "5000",
+      max_daily_orders: 5,
+      max_daily_loss_pct: "3",
+      max_drawdown_pct: "10",
+      market_hours_only: true,
+      enabled: false,
+    }));
+    expect(api.updateMandate).not.toHaveBeenCalled();
+  });
+
+  it("approves and revokes a mandate without changing its terms or revision", async () => {
+    const [alpha] = strategies;
+    const waiting = { ...alpha, mandates: [{ ...alpha.mandates[0], enabled: false }] };
+    api.getStrategies.mockResolvedValue({ strategies: [waiting], backtest_limits, rule_menu });
+    api.updateMandate.mockResolvedValue({ mandate: {} });
+    renderSection();
+    const mandate = await screen.findByRole("region", { name: "Mandate for Paper account" });
+    expect(within(mandate).getByText("Awaiting approval")).toBeTruthy();
+    expect(within(mandate).getByText("Revision 1")).toBeTruthy();
+    fireEvent.click(within(mandate).getByRole("button", { name: "Approve mandate" }));
+    await waitFor(() => expect(api.updateMandate).toHaveBeenCalledWith("m1", {
+      version: 3,
+      allowed_symbols: ["SPY", "TLT"],
+      max_position_weight: "0.6",
+      max_daily_notional_usd: "5000",
+      max_daily_orders: 5,
+      max_daily_loss_pct: "3",
+      max_drawdown_pct: "10",
+      market_hours_only: true,
+      enabled: true,
+    }));
+    expect(api.saveSchedule).not.toHaveBeenCalled();
+  });
+
+  it("returns an edited mandate to awaiting approval and shows a refused save", async () => {
+    const [alpha] = strategies;
+    const revisions = [2, 1].map((number) => ({ revision: number, strategy: "trend", params: {}, created_at: "2026-12-01T14:30:00+00:00" }));
+    api.getStrategies.mockResolvedValue({ strategies: [{ ...alpha, strategy_revisions: revisions }], backtest_limits, rule_menu });
+    api.updateMandate.mockRejectedValue(new Error("The mandate was changed by someone else"));
+    renderSection();
+    const mandate = await screen.findByRole("region", { name: "Mandate for Paper account" });
+    expect(within(mandate).getByText("Approved")).toBeTruthy();
+    fireEvent.click(within(mandate).getByRole("button", { name: "Edit terms" }));
+    const form = within(mandate).getByRole("form", { name: "Edit mandate terms" });
+    fireEvent.change(within(form).getByLabelText("Max daily orders"), { target: { value: "2" } });
+    expect((within(form).getByLabelText("Strategy revision") as HTMLSelectElement).value).toBe("1");
+    fireEvent.click(within(form).getByRole("button", { name: "Save mandate" }));
+    await waitFor(() => expect(api.updateMandate).toHaveBeenCalledWith("m1", expect.objectContaining({ version: 3, max_daily_orders: 2, enabled: false, strategy_revision: 1 })));
+    expect((await within(form).findByRole("alert")).textContent).toContain("Mandate not saved: The mandate was changed by someone else");
+  });
+
+  it("saves a schedule paused on the picked revision and activates it as a separate action", async () => {
+    api.getStrategies.mockResolvedValue({ strategies: [authored], backtest_limits, rule_menu });
+    api.saveSchedule.mockResolvedValue({ schedule: {} });
+    renderSection();
+    const schedule = await screen.findByRole("region", { name: "Schedule" });
+    expect(await within(schedule).findByText("No schedule has been saved for this strategy yet.")).toBeTruthy();
+    expect(within(schedule).queryByRole("button", { name: "Activate schedule" })).toBeNull();
+    fireEvent.change(within(schedule).getByLabelText("Strategy revision"), { target: { value: "1" } });
+    fireEvent.change(within(schedule).getByLabelText("Run at (New York time)"), { target: { value: "10:15" } });
+    fireEvent.click(within(schedule).getByRole("button", { name: "Save schedule" }));
+    await waitFor(() => expect(api.saveSchedule).toHaveBeenCalledWith("my-trend", { strategy_revision: 1, run_at: "10:15", active: false }));
+
+    api.getSchedules.mockResolvedValue({ schedules: [{ strategy_id: "my-trend", strategy_revision: 1, strategy: "rules", params: {}, run_at: "10:15", active: false }] });
+    cleanup();
+    renderSection();
+    const saved = await screen.findByRole("region", { name: "Schedule" });
+    expect(await within(saved).findByText("Paused")).toBeTruthy();
+    expect(within(saved).getByText("No approved mandate covers revision 1, so this schedule places no orders.")).toBeTruthy();
+    fireEvent.click(within(saved).getByRole("button", { name: "Activate schedule" }));
+    await waitFor(() => expect(api.saveSchedule).toHaveBeenLastCalledWith("my-trend", { strategy_revision: 1, run_at: "10:15", active: true }));
+    expect(api.updateMandate).not.toHaveBeenCalled();
+    expect(api.createMandate).not.toHaveBeenCalled();
+  });
+
+  it("keeps an unpinned mandate unpinned when its terms are edited", async () => {
+    const [alpha] = strategies;
+    const revisions = [{ revision: 1, strategy: "trend", params: {}, created_at: "2026-12-01T14:30:00+00:00" }];
+    const unpinned = { ...alpha, strategy_revisions: revisions, mandates: [{ ...alpha.mandates[0], strategy_revision: null }] };
+    api.getStrategies.mockResolvedValue({ strategies: [unpinned], backtest_limits, rule_menu });
+    api.updateMandate.mockResolvedValue({ mandate: {} });
+    renderSection();
+    const mandate = await screen.findByRole("region", { name: "Mandate for Paper account" });
+    expect(within(mandate).getByText("Not pinned")).toBeTruthy();
+    fireEvent.click(within(mandate).getByRole("button", { name: "Edit terms" }));
+    fireEvent.click(within(mandate).getByRole("button", { name: "Save mandate" }));
+    await waitFor(() => expect(api.updateMandate).toHaveBeenCalled());
+    expect(api.updateMandate.mock.calls[0][1]).not.toHaveProperty("strategy_revision");
+  });
+
+  it("asks for a saved revision before a strategy can be scheduled", async () => {
+    renderSection();
+    const schedule = await screen.findByRole("region", { name: "Schedule" });
+    expect(await within(schedule).findByText("A schedule is pinned to a saved revision. Run a backtest first to record one.")).toBeTruthy();
+    expect(within(schedule).queryByRole("button", { name: "Save schedule" })).toBeNull();
+  });
+
+  it("shows recent job runs and alerts, and says when either is unavailable", async () => {
+    api.getJobRuns.mockResolvedValue({
+      trading_date: "2026-09-11",
+      runs: [{ trading_date: "2026-09-11", job: "strategy", key: "alpha", scheduled_for: "2026-09-11T13:45:00+00:00", started_at: "2026-09-11T13:45:02+00:00", finished_at: "2026-09-11T13:45:03+00:00", status: "blocked", detail: { code: "kill_switch" } }],
+    });
+    api.getJobAlerts.mockResolvedValue({
+      trading_date: "2026-09-11",
+      channel: null,
+      alerts: [{ trading_date: "2026-09-11", job: "strategy", key: "alpha", code: "kill_switch", kind: "blocked", title: "Strategy alpha was blocked", body: "The kill switch is on.", created_at: "2026-09-11T13:45:03+00:00", sent_at: null, last_error: null }],
+    });
+    renderSection();
+    const activity = await screen.findByRole("region", { name: "Desk activity" });
+    const run = within(await within(activity).findByRole("table", { name: "Job runs" })).getAllByRole("row")[1];
+    expect(run.textContent).toBe("09:45 AMstrategy · alphablockedkill_switch");
+    const alert = within(within(activity).getByRole("table", { name: "Alerts" })).getAllByRole("row")[1];
+    expect(alert.textContent).toContain("Strategy alpha was blockedThe kill switch is on.Not sent");
+    expect(within(activity).getByText("Trading day 2026-09-11 · New York time")).toBeTruthy();
+
+    api.getJobRuns.mockRejectedValue(new Error("down"));
+    cleanup();
+    renderSection();
+    expect(await screen.findByText("Job runs are unavailable.")).toBeTruthy();
   });
 });

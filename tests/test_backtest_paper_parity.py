@@ -1,12 +1,14 @@
 """Backtests and the paper desk must make the same decisions on the same bars."""
 
+import asyncio
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import cast
 
 import pytest
 from alembic.config import Config
-from sqlalchemy import create_engine, delete, text
+from sqlalchemy import create_engine, delete, select, text
 
 from alembic import command
 from portfolio_mcp.backtest import (
@@ -23,10 +25,13 @@ from portfolio_mcp.backtest.engine import _rebalance
 from portfolio_mcp.backtest.strategies import BuyAndHold, MovingAverageTrend
 from portfolio_mcp.desk_jobs import DeskJobStore, StrategySchedule
 from portfolio_mcp.desk_views import _run
+from portfolio_mcp.mandate_runs import MandateRunner
+from portfolio_mcp.mandates import MandateError, MandateService
 from portfolio_mcp.portfolio_risk import PortfolioSnapshot, RiskLimits, plan_orders
-from portfolio_mcp.schema import DailyBarRecord
+from portfolio_mcp.schema import DailyBarRecord, MandateOrderRecord, OrderDraftRecord
+from portfolio_mcp.strategy_revisions import latest_revision
 from tests.test_backtest import bars, fixture_database
-from tests.test_mandates import ACCOUNT, TERMS
+from tests.test_mandates import ACCOUNT, NOW, TERMS
 from tests.test_mandates import build as build_desk
 
 WINDOW = 50
@@ -283,6 +288,139 @@ def test_a_mandate_is_pinned_to_the_revision_it_was_approved_for(tmp_path):
     ).json()["mandate"]
     assert kept["strategy_revision"] == 2
     del ctx
+
+
+def _pinned_desk(tmp_path):
+    """A mandate pinned to revision 1 of a strategy that also has revision 2."""
+    ctx, client = build_desk(tmp_path)
+    for symbol in ("VTI", "NVDA"):
+        saved = client.put(
+            "/api/strategy-schedules/momentum",
+            json={
+                "strategy": "buy_and_hold",
+                "params": {"symbol": symbol},
+                "run_at": "09:45",
+                "active": False,
+            },
+        )
+        assert saved.status_code == 200, saved.text
+    created = client.post(
+        "/api/mandates",
+        json={
+            "strategy_id": "momentum",
+            "account_id": ACCOUNT,
+            **TERMS,
+            "strategy_revision": 1,
+        },
+    )
+    assert created.status_code == 200, created.text
+    return ctx, client, created.json()["mandate"]
+
+
+def _repin(client, mandate: dict, revision: int) -> None:
+    response = client.put(
+        f"/api/mandates/{mandate['id']}",
+        json={**TERMS, "version": mandate["version"], "strategy_revision": revision},
+    )
+    assert response.status_code == 200, response.text
+
+
+def test_a_repin_during_a_run_refuses_orders_from_the_old_revision(tmp_path):
+    ctx, client, mandate = _pinned_desk(tmp_path)
+    runner = MandateRunner(
+        ctx.database,
+        MandateService(ctx.database),
+        ctx.market_data,
+        ctx.drafts,
+        ctx.submission,
+        lambda: NOW,
+    )
+    create_draft = ctx.drafts.create
+
+    async def repin_then_draft(**order):
+        # The owner re-pins after the run read the mandate, before it submits.
+        _repin(client, mandate, 2)
+        return await create_draft(**order)
+
+    ctx.drafts.create = repin_then_draft
+    result = asyncio.run(
+        runner.run(mandate["id"], "run-1", {"VTI": "0.90", "NVDA": "0.02"}, 1)
+    )
+
+    orders = cast(list[dict[str, object]], result["orders"])
+    assert [order["code"] for order in orders] == ["mandate_revision_changed"]
+    assert [call for call in ctx.execution.invocations if call[0] == "submit"] == []
+    with ctx.database.sessions() as session:
+        assert session.scalar(select(MandateOrderRecord)) is None
+
+
+def test_a_run_of_another_revision_is_refused_before_any_draft(tmp_path):
+    ctx, client, mandate = _pinned_desk(tmp_path)
+    runner = MandateRunner(
+        ctx.database,
+        MandateService(ctx.database),
+        ctx.market_data,
+        ctx.drafts,
+        ctx.submission,
+        lambda: NOW,
+    )
+    with pytest.raises(MandateError) as error:
+        asyncio.run(runner.run(mandate["id"], "run-1", {"VTI": "0.90"}, 2))
+    assert error.value.code == "mandate_revision_changed"
+    with ctx.database.sessions() as session:
+        assert session.scalar(select(OrderDraftRecord)) is None
+    del client
+
+
+def test_a_schedule_names_the_revision_it_runs(tmp_path):
+    ctx, client, _ = _pinned_desk(tmp_path)
+
+    def put(**body):
+        return client.put(
+            "/api/strategy-schedules/momentum",
+            json={"run_at": "10:15", "active": False, **body},
+        )
+
+    assert (
+        client.get("/api/strategy-schedules").json()["schedules"][0][
+            "strategy_revision"
+        ]
+        == 2
+    )
+    pinned = put(strategy_revision=1)
+    assert pinned.status_code == 200, pinned.text
+    assert pinned.json()["schedule"] == {
+        "strategy_id": "momentum",
+        "strategy_revision": 1,
+        "strategy": "buy_and_hold",
+        "params": {"symbol": "VTI"},
+        "run_at": "10:15",
+        "active": False,
+    }
+    # Changing only the switch keeps the named revision.
+    kept = put(strategy_revision=1, active=True).json()["schedule"]
+    assert (kept["strategy_revision"], kept["active"]) == (1, True)
+    for body in (
+        {"strategy_revision": 9},
+        {"strategy_revision": 0},
+        {"strategy_revision": 2, "params": {"symbol": "VTI"}},
+        {"strategy_revision": 2, "strategy": "trend"},
+        {},
+    ):
+        assert put(**body).status_code == 422, body
+    assert client.get("/api/strategy-schedules").json()["schedules"][0] == kept
+    with ctx.database.sessions() as session:
+        assert latest_revision(session, "momentum") == 2
+    # The dashboard picks from every saved revision, newest first.
+    listed = client.get("/api/strategies").json()["strategies"]
+    momentum = next(item for item in listed if item["id"] == "momentum")
+    assert [
+        (saved["revision"], saved["strategy"], saved["params"])
+        for saved in momentum["strategy_revisions"]
+    ] == [
+        (2, "buy_and_hold", {"symbol": "NVDA"}),
+        (1, "buy_and_hold", {"symbol": "VTI"}),
+    ]
 
 
 def test_migration_gives_existing_rows_their_strategy_id_and_revision(tmp_path):

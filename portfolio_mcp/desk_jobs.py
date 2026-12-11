@@ -8,13 +8,13 @@ import asyncio
 import json
 import re
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, ConfigDict, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -196,6 +196,22 @@ class DeskJobStore:
                 "validation_error", "Strategy parameters are invalid"
             ) from error
 
+    def _named_revision(self, schedule: StrategySchedule) -> StrategySchedule:
+        """The schedule with the factory and params of the revision it names."""
+        with self._db.sessions() as session:
+            pinned = session.get(
+                StrategyRevisionRecord, (schedule.strategy_id, schedule.revision)
+            )
+        if pinned is None:
+            raise DeskJobError("validation_error", "strategy_revision does not exist")
+        params = json.loads(pinned.params_json)
+        if schedule.strategy not in ("", pinned.strategy) or schedule.params:
+            raise DeskJobError(
+                "validation_error",
+                "Name a strategy_revision or a strategy with params, not both",
+            )
+        return replace(schedule, strategy=pinned.strategy, params=params)
+
     def schedules(self) -> list[StrategySchedule]:
         with self._db.sessions() as session:
             records = session.scalars(
@@ -212,6 +228,8 @@ class DeskJobStore:
             raise DeskJobError(
                 "validation_error", "run_at must be HH:MM in New York time"
             )
+        if schedule.revision is not None:
+            schedule = self._named_revision(schedule)
         strategy = self.build(schedule)
         with self._db.sessions.begin() as session:
             _keep_authored(session, schedule.strategy_id, schedule.strategy, strategy)
@@ -228,10 +246,13 @@ class DeskJobStore:
             if record is None:
                 record = StrategyScheduleRecord(strategy_id=schedule.strategy_id)
                 session.add(record)
-            elif (record.strategy, record.params_json) == (
-                schedule.strategy,
-                encoded,
-            ) or _same_revision(session, record, schedule.strategy, strategy):
+            if schedule.revision is not None:
+                # The owner named the revision: the schedule is pinned to it.
+                revision = schedule.revision
+            elif record.strategy_revision is not None and (
+                (record.strategy, record.params_json) == (schedule.strategy, encoded)
+                or _same_revision(session, record, schedule.strategy, strategy)
+            ):
                 # Changing only the time or the switch keeps the pinned revision.
                 revision = record.strategy_revision
             record.strategy_revision = revision
@@ -602,7 +623,9 @@ class DeskScheduler:
         if weights is None:
             return "ok", {**detail, "decision": "hold"}
         runs = [
-            await self._run_mandate(mandate, _run_id(today, schedule), weights)
+            await self._run_mandate(
+                mandate, _run_id(today, schedule), weights, schedule.revision
+            )
             for mandate in mandates
         ]
         halted = next(
@@ -618,7 +641,11 @@ class DeskScheduler:
         return status, {**detail, "code": halted, "runs": runs}
 
     async def _run_mandate(
-        self, mandate: Mandate, run_id: str, weights: Mapping[str, object]
+        self,
+        mandate: Mandate,
+        run_id: str,
+        weights: Mapping[str, object],
+        revision: int | None,
     ) -> Detail:
         unknown = self._order_ids((OrderState.UNKNOWN.value,), mandate.account_id)
         if unknown:
@@ -629,7 +656,7 @@ class DeskScheduler:
             }
         try:
             return await self._runner.run(
-                mandate.id, run_id, {s: str(w) for s, w in weights.items()}
+                mandate.id, run_id, {s: str(w) for s, w in weights.items()}, revision
             )
         except (MandateError, TradingValidationError) as error:
             return {"mandate_id": mandate.id, "breaker": None, "code": error.code}
@@ -698,8 +725,10 @@ class DeskScheduler:
 class StrategyScheduleRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    strategy: str
+    # Name a saved strategy_revision, or a strategy and params that resolve to one.
+    strategy: str = ""
     params: dict[str, str] = {}
+    strategy_revision: StrictInt | None = Field(default=None, ge=1)
     run_at: str
     active: StrictBool
 
@@ -755,6 +784,7 @@ def register_desk_job_routes(
                     request.params,
                     request.run_at,
                     request.active,
+                    request.strategy_revision,
                 )
             )
         except DeskJobError as error:

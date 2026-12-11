@@ -4,7 +4,12 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
 from portfolio_mcp.database import Database
-from portfolio_mcp.mandates import MandateError, MandateService
+from portfolio_mcp.mandates import (
+    MANDATE_REVISION_CHANGED,
+    Mandate,
+    MandateError,
+    MandateService,
+)
 from portfolio_mcp.portfolio_risk import (
     DAILY_LOSS_LIMIT_REACHED,
     DRAWDOWN_LIMIT_REACHED,
@@ -43,13 +48,26 @@ class MandateRunner:
         self._clock = clock
 
     async def run(
-        self, mandate_id: str, run_id: str, target_weights: Mapping[str, str]
+        self,
+        mandate_id: str,
+        run_id: str,
+        target_weights: Mapping[str, str],
+        strategy_revision: int | None = None,
     ) -> dict[str, object]:
+        """strategy_revision is the revision that produced target_weights."""
         mandate = self._mandates.get(mandate_id)
         if mandate is None:
             raise MandateError("mandate_not_found", "Mandate not found")
         if not mandate.enabled:
             raise MandateError("mandate_disabled", "The mandate is disabled")
+        if strategy_revision is not None and mandate.strategy_revision not in (
+            None,
+            strategy_revision,
+        ):
+            raise MandateError(
+                MANDATE_REVISION_CHANGED,
+                "The mandate is pinned to another strategy revision",
+            )
         try:
             weights = {
                 symbol: Decimal(weight) for symbol, weight in target_weights.items()
@@ -91,17 +109,16 @@ class MandateRunner:
         outcomes: list[dict[str, object]] = []
         for order in plan.orders:
             outcome = await self._submit(
-                mandate_id, mandate.account_id, run_id, order, instruments, sell_prices
+                mandate, run_id, order, instruments, sell_prices
             )
             outcomes.append(outcome)
-            if outcome["code"] in _BREAKERS:
+            if outcome["code"] in _BREAKERS | {MANDATE_REVISION_CHANGED}:
                 break
         return _result(mandate_id, run_id, plan.breaker, outcomes, plan.skipped)
 
     async def _submit(
         self,
-        mandate_id: str,
-        account_id: str,
+        mandate: Mandate,
         run_id: str,
         order: PlannedOrder,
         instruments: Mapping[str, str],
@@ -119,15 +136,16 @@ class MandateRunner:
         }
         try:
             draft = await self._drafts.create(
-                account_id=account_id,
+                account_id=mandate.account_id,
                 instrument_id=instruments[order.symbol],
                 side=order.side,
                 order_type="limit",
                 quantity=str(order.quantity),
                 limit_price=str(price),
             )
+            # The revision pinned when this run began: a re-pin since refuses it.
             stored = await self._submission.submit_by_mandate(
-                draft.id, mandate_id, run_id
+                draft.id, mandate.id, run_id, mandate.strategy_revision
             )
         except TradingValidationError as error:
             return {**outcome, "code": error.code}

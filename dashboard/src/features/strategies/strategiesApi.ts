@@ -3,6 +3,8 @@ import { getJson } from "../../api/client";
 export type Mandate = {
   id: string;
   strategy_id: string;
+  strategy_revision: number | null;
+  version: number;
   account_id: string;
   account_label: string | null;
   environment: string;
@@ -14,6 +16,46 @@ export type Mandate = {
   max_drawdown_pct: string;
   market_hours_only: boolean;
   enabled: boolean;
+};
+
+export type MandateTerms = Pick<Mandate,
+  "allowed_symbols" | "max_position_weight" | "max_daily_notional_usd" | "max_daily_orders" |
+  "max_daily_loss_pct" | "max_drawdown_pct" | "market_hours_only" | "enabled">;
+
+/** A saved revision of any strategy: what a mandate or a schedule is pinned to. */
+export type SavedRevision = { revision: number; strategy: string; params: Record<string, string>; created_at: string };
+
+export type StrategySchedule = {
+  strategy_id: string;
+  strategy_revision: number | null;
+  strategy: string;
+  params: Record<string, string>;
+  run_at: string;
+  active: boolean;
+};
+
+export type JobRun = {
+  trading_date: string;
+  job: string;
+  key: string;
+  scheduled_for: string;
+  started_at: string;
+  finished_at: string | null;
+  status: string;
+  detail: Record<string, unknown>;
+};
+
+export type JobAlert = {
+  trading_date: string;
+  job: string;
+  key: string;
+  code: string;
+  kind: string;
+  title: string;
+  body: string;
+  created_at: string;
+  sent_at: string | null;
+  last_error: string | null;
 };
 
 export type StrategyParam = {
@@ -78,6 +120,7 @@ export type Strategy = {
   shipped: boolean;
   authored: boolean;
   revisions: StrategyRevision[];
+  strategy_revisions: SavedRevision[];
   description: string | null;
   params: StrategyParam[];
   mandates: Mandate[];
@@ -153,4 +196,36 @@ export function reviewRules(rules: unknown): Promise<ReviewedRules> {
 
 export function saveStrategy(input: { id: string; description: string; rules: Rules; revision: number }): Promise<StrategyRevision & { id: string }> {
   return postJson("/api/strategies", input);
+}
+
+function putJson<T>(path: string, body: unknown): Promise<T> {
+  return getJson(path, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function createMandate(input: MandateTerms & { strategy_id: string; account_id: string; strategy_revision?: number }): Promise<{ mandate: Mandate }> {
+  return postJson("/api/mandates", input);
+}
+
+export function updateMandate(mandateId: string, input: MandateTerms & { version: number; strategy_revision?: number }): Promise<{ mandate: Mandate }> {
+  return putJson(`/api/mandates/${encodeURIComponent(mandateId)}`, input);
+}
+
+export function getSchedules(): Promise<{ schedules: StrategySchedule[] }> {
+  return getJson("/api/strategy-schedules");
+}
+
+export function saveSchedule(strategyId: string, input: { strategy_revision: number; run_at: string; active: boolean }): Promise<{ schedule: StrategySchedule }> {
+  return putJson(`/api/strategy-schedules/${encodeURIComponent(strategyId)}`, input);
+}
+
+export function getJobRuns(): Promise<{ trading_date: string | null; runs: JobRun[] }> {
+  return getJson("/api/jobs/runs");
+}
+
+export function getJobAlerts(): Promise<{ trading_date: string | null; channel: string | null; alerts: JobAlert[] }> {
+  return getJson("/api/jobs/alerts");
 }

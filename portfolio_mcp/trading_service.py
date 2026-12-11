@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from typing import Literal
 from uuid import uuid4
 
 from portfolio_mcp.alpaca_market_data import AlpacaMarketDataProvider
@@ -365,7 +366,11 @@ class OrderSubmissionService:
         return await self._execute_submission(draft, OrderEventActor.MCP)
 
     async def submit_by_mandate(
-        self, draft_id: str, mandate_id: str, run_id: str
+        self,
+        draft_id: str,
+        mandate_id: str,
+        run_id: str,
+        run_revision: int | None | Literal["any"] = "any",
     ) -> StoredOrder:
         """Submit a draft under a mandate's bounds instead of a one-time code."""
         attempt_id = uuid4()
@@ -392,7 +397,9 @@ class OrderSubmissionService:
                     replace(_trade_intent(draft), external_buy_notional=external),
                 )
                 try:
-                    self._mandates.authorize(draft, mandate_id, run_id, now, external)
+                    self._mandates.authorize(
+                        draft, mandate_id, run_id, now, external, run_revision
+                    )
                 except MandateError as error:
                     raise TradingValidationError(error.code, str(error)) from error
                 return await self._execute_submission(
