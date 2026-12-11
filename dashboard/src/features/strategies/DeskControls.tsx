@@ -57,6 +57,8 @@ function MandateForm({ strategy, mandate, onDone }: { strategy: Strategy; mandat
   const accountsQuery = useQuery({ queryKey: ["accounts"], queryFn: getAccounts, enabled: !mandate });
   const taken = new Set(strategy.mandates.map((existing) => existing.account_id));
   const accounts = (accountsQuery.data?.accounts ?? []).filter((account) => !taken.has(account.id));
+  // The version the owner opened: a save over someone else's later edit is refused.
+  const [version] = useState(mandate?.version);
   const mutation = useMutation({
     mutationFn: (form: FormData) => {
       const text = (name: string) => String(form.get(name) ?? "").trim();
@@ -74,7 +76,7 @@ function MandateForm({ strategy, mandate, onDone }: { strategy: Strategy; mandat
         ...(revision ? { strategy_revision: Number(revision) } : {}),
       };
       return mandate
-        ? updateMandate(mandate.id, { ...input, version: mandate.version })
+        ? updateMandate(mandate.id, { ...input, version: version ?? mandate.version })
         : createMandate({ ...input, strategy_id: strategy.id, account_id: text("account_id") });
     },
     onSuccess: async () => {
@@ -237,12 +239,12 @@ function ScheduleControls({ strategy, schedule }: { strategy: Strategy; schedule
         ? <form className="backtest-form" aria-label="Schedule" onSubmit={submit} key={`${pinned}:${schedule?.run_at}`}>
           <p className="muted">
             A schedule runs exactly the revision you pick, once each trading day. Saving leaves it paused:
-            it runs nothing until you activate it.
+            it runs nothing until you activate it. Pick a time during market hours: a run at or after the close is missed.
           </p>
           <div className="backtest-form-fields">
             <RevisionPicker revisions={revisions} defaultValue={pinned} />
             <label>Run at (New York time)
-              <input name="run_at" type="time" required defaultValue={schedule?.run_at ?? "09:45"} />
+              <input name="run_at" type="time" required min="09:30" max="15:59" defaultValue={schedule?.run_at ?? "09:45"} />
             </label>
           </div>
           <div className="backtest-form-actions">

@@ -464,6 +464,27 @@ describe("StrategiesSection", () => {
     expect((await within(form).findByRole("alert")).textContent).toContain("Mandate not saved: The mandate was changed by someone else");
   });
 
+  it("saves an edit against the version the owner opened, not a later one", async () => {
+    const [alpha] = strategies;
+    api.updateMandate.mockResolvedValue({ mandate: {} });
+    api.createMandate.mockResolvedValue({ mandate: {} });
+    renderSection();
+    const mandate = await screen.findByRole("region", { name: "Mandate for Paper account" });
+    fireEvent.click(within(mandate).getByRole("button", { name: "Edit terms" }));
+    // Someone else's edit arrives with the next refetch, here after a second mandate is saved.
+    api.getStrategies.mockResolvedValue({
+      strategies: [{ ...alpha, mandates: [{ ...alpha.mandates[0], version: 4, max_daily_orders: 9 }] }], backtest_limits, rule_menu,
+    });
+    api.getStrategies.mockClear();
+    window.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => expect(api.getStrategies).toHaveBeenCalled());
+    await within(mandate).findByText("Mandate · Paper account");
+    await waitFor(() => expect(api.getStrategies.mock.results[0]).toBeTruthy());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    fireEvent.click(within(mandate).getByRole("button", { name: "Save mandate" }));
+    await waitFor(() => expect(api.updateMandate).toHaveBeenCalledWith("m1", expect.objectContaining({ version: 3 })));
+  });
+
   it("saves a schedule paused on the picked revision and activates it as a separate action", async () => {
     api.getStrategies.mockResolvedValue({ strategies: [authored], backtest_limits, rule_menu });
     api.saveSchedule.mockResolvedValue({ schedule: {} });
