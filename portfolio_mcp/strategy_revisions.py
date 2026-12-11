@@ -19,7 +19,7 @@ def params_json(params: Mapping[str, str]) -> str:
 
 def latest_revision(session: Session, strategy_id: str) -> int | None:
     return session.scalar(
-        select(func.min(StrategyRevisionRecord.revision)).where(
+        select(func.max(StrategyRevisionRecord.revision)).where(
             StrategyRevisionRecord.strategy_id == strategy_id
         )
     )
@@ -42,10 +42,9 @@ def resolve_revision(
     else becomes the next one, so a revision never changes meaning.
     """
     encoded = params_json(params)
-    # Authored revisions may share rules and differ in description. The
-    # earliest is the answer that never changes as later ones are saved.
+    # Authored revisions may share rules and differ in description: the newest.
     existing = session.scalar(
-        select(func.min(StrategyRevisionRecord.revision)).where(
+        select(func.max(StrategyRevisionRecord.revision)).where(
             StrategyRevisionRecord.strategy_id == strategy_id,
             StrategyRevisionRecord.strategy == strategy,
             StrategyRevisionRecord.params_json == encoded,

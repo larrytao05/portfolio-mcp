@@ -210,13 +210,17 @@ class DeskJobStore:
                 strategy.params,
                 self._db.now(),
             )
+            encoded = json.dumps(dict(schedule.params), sort_keys=True)
             record = session.get(StrategyScheduleRecord, schedule.strategy_id)
             if record is None:
                 record = StrategyScheduleRecord(strategy_id=schedule.strategy_id)
                 session.add(record)
+            elif (record.strategy, record.params_json) == (schedule.strategy, encoded):
+                # Changing only the time or the switch keeps the pinned revision.
+                revision = record.strategy_revision
             record.strategy_revision = revision
             record.strategy = schedule.strategy
-            record.params_json = json.dumps(dict(schedule.params), sort_keys=True)
+            record.params_json = encoded
             record.run_at = schedule.run_at
             record.active = schedule.active
             record.updated_at = self._db.now()

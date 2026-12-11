@@ -18,6 +18,7 @@ from portfolio_mcp.backtest.rules import describe, parse_rules
 from portfolio_mcp.desk_jobs import DeskJobStore
 from portfolio_mcp.price_store import read_bars_csv, sync_universe, upsert_daily_bars
 from portfolio_mcp.schema import StrategyRevisionRecord
+from portfolio_mcp.strategy_revisions import latest_revision
 from tests.test_backtest import FIXTURE, bars
 from tests.test_mandates import OWNER, build
 
@@ -450,24 +451,38 @@ def test_a_schedule_cannot_hide_or_mint_authored_revisions(tmp_path):
     assert [saved["revision"] for saved in mine["revisions"]] == [1]
 
 
-def test_a_description_only_revision_does_not_repin_a_schedule(tmp_path):
+def test_a_schedule_keeps_its_revision_until_its_rules_change(tmp_path):
     ctx, client = build(tmp_path, owner_token="owner-test-token")
+    store = DeskJobStore(ctx.database, {"rules": RulesStrategy})
+
+    def schedule(run_at, saved_rules):
+        canonical = RulesStrategy(json.dumps(saved_rules)).params["rules"]
+        response = client.put(
+            "/api/strategy-schedules/my-trend",
+            json={
+                "strategy": "rules",
+                "params": {"rules": canonical},
+                "run_at": run_at,
+                "active": False,
+            },
+            headers=OWNER,
+        )
+        assert response.status_code == 200, response.text
+        return store.schedules()[0].revision
+
     save(client)
+    assert schedule("09:45", rules()) == 1
     assert save(client, description="Reworded.").json()["revision"] == 2
-    canonical = RulesStrategy(json.dumps(rules())).params["rules"]
-    response = client.put(
-        "/api/strategy-schedules/my-trend",
-        json={
-            "strategy": "rules",
-            "params": {"rules": canonical},
-            "run_at": "10:15",
-            "active": False,
-        },
-        headers=OWNER,
-    )
-    assert response.status_code == 200, response.text
-    schedule = DeskJobStore(ctx.database, {"rules": RulesStrategy}).schedules()[0]
-    assert schedule.revision == 1
+    # Only the time changed: the mandate's approved revision still runs.
+    assert schedule("10:15", rules()) == 1
+    daily = rules(rebalance="daily")
+    assert save(client, rules=daily).json()["revision"] == 3
+    assert schedule("10:15", daily) == 3
+    # Restoring earlier rules is a new revision, and scheduling them pins it.
+    assert save(client).json()["revision"] == 4
+    assert schedule("10:15", rules()) == 4
+    with ctx.database.sessions() as session:
+        assert latest_revision(session, "my-trend") == 4
 
 
 def test_a_new_strategy_cannot_append_to_an_existing_name(tmp_path):
