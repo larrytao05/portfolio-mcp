@@ -228,7 +228,10 @@ class DeskJobStore:
             if record is None:
                 record = StrategyScheduleRecord(strategy_id=schedule.strategy_id)
                 session.add(record)
-            elif _same_revision(session, record, schedule.strategy, strategy):
+            elif (record.strategy, record.params_json) == (
+                schedule.strategy,
+                encoded,
+            ) or _same_revision(session, record, schedule.strategy, strategy):
                 # Changing only the time or the switch keeps the pinned revision.
                 revision = record.strategy_revision
             record.strategy_revision = revision
