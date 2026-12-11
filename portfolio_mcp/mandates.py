@@ -3,7 +3,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, time
 from decimal import Decimal
-from typing import cast
+from typing import Literal, cast
 from uuid import uuid4
 
 from sqlalchemy import select, update
@@ -42,6 +42,7 @@ _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 _SYMBOL = re.compile(r"[A-Z][A-Z0-9.]{0,15}")
 _MARKET_OPEN = time(9, 30)
 _MARKET_CLOSE = time(16, 0)
+MANDATE_REVISION_CHANGED = "mandate_revision_changed"
 
 
 class MandateError(ValueError):
@@ -312,8 +313,13 @@ class MandateService:
         run_id: str,
         now: datetime,
         external_buys: Decimal = Decimal("0"),
+        run_revision: int | None | Literal["any"] = "any",
     ) -> None:
-        """Reserve this draft against the mandate's daily budget, or refuse."""
+        """Reserve this draft against the mandate's daily budget, or refuse.
+
+        run_revision is the strategy revision the mandate was pinned to when the
+        run producing this draft began; a mandate re-pinned since is refused.
+        """
         if not _IDENTIFIER.fullmatch(run_id):
             raise MandateError("validation_error", "run_id is invalid")
         notional = draft.estimated_notional
@@ -336,6 +342,11 @@ class MandateService:
             mandate = _mandate(record)
             if not mandate.enabled:
                 raise MandateError("mandate_disabled", "The mandate is disabled")
+            if run_revision != "any" and mandate.strategy_revision != run_revision:
+                raise MandateError(
+                    MANDATE_REVISION_CHANGED,
+                    "The mandate is pinned to another strategy revision",
+                )
             if draft.account_id != mandate.account_id:
                 raise MandateError(
                     "mandate_account_mismatch", "The mandate covers another account"

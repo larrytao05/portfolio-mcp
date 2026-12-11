@@ -1381,3 +1381,12 @@ input, select { border-radius: 5px; }
 .performance-environment { border-top: 1px solid var(--line); padding-block: 18px; min-width: 0; }
 .performance-drawdown { fill: rgba(180, 35, 24, .18); stroke: none; }
 .legend-drawdown { background: rgba(180, 35, 24, .45); }
+.desk-actions { margin-top: 14px; }
+.desk-check { display: flex; align-items: center; gap: 8px; align-self: center; }
+.desk-check input { width: auto; }
+.desk-activity { border-top: 1px solid var(--line); margin-top: 28px; padding-top: 20px; }
+.desk-activity-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 24px; margin-top: 12px; }
+.desk-activity h4 { margin: 0 0 8px; font-size: 14px; font-weight: 500; color: var(--muted); }
+.desk-activity table { width: 100%; min-width: 420px; }
+.desk-activity-tables > div { min-width: 0; }
+.desk-activity td .muted { white-space: pre-line; }

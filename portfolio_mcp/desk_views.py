@@ -1,3 +1,4 @@
+import json
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 from datetime import date
@@ -34,6 +35,7 @@ from portfolio_mcp.schema import (
     DailyAccountValueRecord,
     OrderDraftRecord,
     OrderRecord,
+    StrategyRevisionRecord,
 )
 
 _PERCENT = Decimal("0.01")
@@ -204,6 +206,7 @@ def _strategies(
                 "shipped": False,
                 "authored": False,
                 "revisions": [],
+                "strategy_revisions": [],
                 "description": None,
                 "params": [],
                 "mandates": [],
@@ -226,6 +229,23 @@ def _strategies(
         entry["authored"] = True
         entry["description"] = revisions[0].description
         entry["revisions"] = [revision.to_dict() for revision in revisions]
+    with database.sessions() as session:
+        saved = session.scalars(
+            select(StrategyRevisionRecord).order_by(
+                StrategyRevisionRecord.strategy_id,
+                StrategyRevisionRecord.revision.desc(),
+            )
+        ).all()
+    # Every saved revision, the ones a mandate or a schedule can be pinned to.
+    for record in saved:
+        strategy(record.strategy_id)["strategy_revisions"].append(
+            {
+                "revision": record.revision,
+                "strategy": record.strategy,
+                "params": json.loads(record.params_json),
+                "created_at": record.created_at.isoformat(),
+            }
+        )
     for mandate in mandates.list():
         strategy(mandate.strategy_id)["mandates"].append(
             {**mandate.to_dict(), "account_label": labels.get(mandate.account_id)}

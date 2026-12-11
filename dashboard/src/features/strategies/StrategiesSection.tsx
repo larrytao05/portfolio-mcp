@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
 import { BacktestChart } from "./BacktestChart";
+import { DeskActivity, MandateForms, ScheduleForm } from "./DeskControls";
 import {
   getBacktestRun,
   getBacktestRuns,
@@ -9,7 +10,6 @@ import {
   runBacktest,
   type BacktestLimits,
   type BacktestRun,
-  type Mandate,
   type RuleMenu,
   type Strategy,
   type StrategyRevision,
@@ -34,27 +34,6 @@ function strategySummary(strategy: Strategy) {
   const mandates = strategy.mandates.length === 1 ? "1 mandate" : `${strategy.mandates.length} mandates`;
   const runs = strategy.backtest_run_count === 1 ? "1 backtest run" : `${strategy.backtest_run_count} backtest runs`;
   return `${mandates} · ${runs}`;
-}
-
-function MandateTerms({ mandate }: { mandate: Mandate }) {
-  return (
-    <section className="strategy-mandate" aria-label={`Mandate for ${mandate.account_label ?? mandate.account_id}`}>
-      <div className="card-heading">
-        <h4>Mandate · {mandate.account_label ?? mandate.account_id}</h4>
-        <span className={`status ${mandate.enabled ? "" : "status-stale"}`}>{mandate.enabled ? "Enabled" : "Disabled"}</span>
-      </div>
-      <dl className="mandate-grid">
-        <div><dt>Environment</dt><dd>{mandate.environment}</dd></div>
-        <div><dt>Allowed symbols</dt><dd>{mandate.allowed_symbols.join(", ")}</dd></div>
-        <div><dt>Max position weight</dt><dd>{mandate.max_position_weight}</dd></div>
-        <div><dt>Max daily notional</dt><dd>${mandate.max_daily_notional_usd}</dd></div>
-        <div><dt>Max daily orders</dt><dd>{mandate.max_daily_orders}</dd></div>
-        <div><dt>Max daily loss</dt><dd>{percent(mandate.max_daily_loss_pct)}</dd></div>
-        <div><dt>Max drawdown</dt><dd>{percent(mandate.max_drawdown_pct)}</dd></div>
-        <div><dt>Trading window</dt><dd>{mandate.market_hours_only ? "Market hours only" : "Any time"}</dd></div>
-      </dl>
-    </section>
-  );
 }
 
 function Metrics({ run }: { run: BacktestRun }) {
@@ -224,9 +203,8 @@ function StrategyDetail({ strategy, limits, onEdit }: { strategy: Strategy; limi
         <p className="strategy-description">{revision?.description ?? strategy.description}</p>}
       {strategy.authored && revision &&
         <SavedRules strategy={strategy} revision={revision} onPick={setRevisionNumber} onEdit={onEdit && (() => onEdit(revision))} />}
-      {strategy.mandates.length
-        ? strategy.mandates.map((mandate) => <MandateTerms key={mandate.id} mandate={mandate} />)
-        : <p className="state state-empty">No mandate has been created for this strategy yet.</p>}
+      <MandateForms strategy={strategy} />
+      <ScheduleForm strategy={strategy} />
       <section className="strategy-backtest" aria-label="Backtest">
         <div className="chart-toolbar">
           <h4>Backtest</h4>
@@ -271,7 +249,7 @@ export function StrategiesSection() {
       <div className="section-heading">
         <div>
           <h2 id="strategies-heading">Strategies</h2>
-          <p className="muted">Each strategy, its mandate, and how it backtests against SPY.</p>
+          <p className="muted">Each strategy, its mandate and schedule, and how it backtests against SPY.</p>
         </div>
         <div className="strategies-actions">
           <span className="muted">{strategies.length} strategies</span>
@@ -306,6 +284,7 @@ export function StrategiesSection() {
             : <StrategyDetail key={selected.id} strategy={selected} limits={strategiesQuery.data?.backtest_limits}
                 onEdit={menu && selected.authored ? (from) => { setSource(from); setAuthoring("edit"); } : undefined} />}
         </div>}
+      {strategiesQuery.isSuccess && <DeskActivity />}
     </section>
   );
 }
