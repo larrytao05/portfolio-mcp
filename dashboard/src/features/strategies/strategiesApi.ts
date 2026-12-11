@@ -36,6 +36,7 @@ export type BacktestLimits = {
 export type RunBacktestInput = {
   strategy: string;
   params: Record<string, string>;
+  revision?: number;
   start_date: string;
   end_date: string;
   initial_cash: string;
@@ -43,9 +44,40 @@ export type RunBacktestInput = {
   slippage_bps: string;
 };
 
+export type Measure = { indicator: string; days?: number } | { value: string };
+export type Condition = { left: Measure; op: string; right: Measure };
+export type Rules = {
+  version: number;
+  universe: string[];
+  entry: Condition[];
+  exit: Condition[];
+  rank: { by: Measure; order: string; top: number } | null;
+  weight: { kind: string; percent?: string };
+  rebalance: string;
+};
+export type ReviewedRules = { rules: Rules; rules_text: string[] };
+export type StrategyRevision = ReviewedRules & { revision: number; description: string; created_at: string };
+
+type Choice = { name: string; label: string };
+export type RuleMenu = {
+  version: number;
+  symbols: string[];
+  max_symbols: number;
+  max_conditions: number;
+  max_days: number;
+  max_description: number;
+  indicators: (Choice & { min_days: number | null; unit: "dollars" | "percent" })[];
+  operators: Choice[];
+  rank_orders: Choice[];
+  weightings: Choice[];
+  rebalances: Choice[];
+};
+
 export type Strategy = {
   id: string;
   shipped: boolean;
+  authored: boolean;
+  revisions: StrategyRevision[];
   description: string | null;
   params: StrategyParam[];
   mandates: Mandate[];
@@ -65,6 +97,8 @@ export type BacktestMetrics = {
 export type BacktestRun = {
   id: number;
   strategy_id: string;
+  strategy_revision: number;
+  strategy: string;
   params: Record<string, unknown>;
   trial_number: number;
   holdout: boolean;
@@ -85,7 +119,7 @@ export type BacktestRun = {
 export type BacktestPoint = { date: string; strategy: string; benchmark: string };
 export type BacktestRunDetail = BacktestRun & { equity_curve: BacktestPoint[] };
 
-export function getStrategies(): Promise<{ strategies: Strategy[]; backtest_limits: BacktestLimits }> {
+export function getStrategies(): Promise<{ strategies: Strategy[]; backtest_limits: BacktestLimits; rule_menu: RuleMenu }> {
   return getJson("/api/strategies");
 }
 
@@ -103,4 +137,20 @@ export function runBacktest(input: RunBacktestInput): Promise<{ run: BacktestRun
     headers: { "content-type": "application/json" },
     body: JSON.stringify(input),
   });
+}
+
+function postJson<T>(path: string, body: unknown): Promise<T> {
+  return getJson(path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function reviewRules(rules: unknown): Promise<ReviewedRules> {
+  return postJson("/api/strategy-rules/review", { rules });
+}
+
+export function saveStrategy(input: { id: string; description: string; rules: Rules; revision: number }): Promise<StrategyRevision & { id: string }> {
+  return postJson("/api/strategies", input);
 }

@@ -655,7 +655,11 @@ class BacktestRunRecord(Base):
 
 
 class StrategyRevisionRecord(Base):
-    """One immutable (factory, params) pair a strategy id has stood for."""
+    """One immutable (factory, params) pair a strategy id has stood for.
+
+    An authored revision also keeps the owner's description, which is prose
+    for people and is never read by the engine.
+    """
 
     __tablename__ = "strategy_revisions"
 
@@ -663,6 +667,7 @@ class StrategyRevisionRecord(Base):
     revision: Mapped[int] = mapped_column(Integer, primary_key=True)
     strategy: Mapped[str] = mapped_column(String(64), nullable=False)
     params_json: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
 
 

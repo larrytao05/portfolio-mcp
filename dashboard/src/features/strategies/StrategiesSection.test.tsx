@@ -3,15 +3,17 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { StrategiesSection } from "./StrategiesSection";
-import type { BacktestMetrics, BacktestRun, Strategy } from "./strategiesApi";
+import type { BacktestMetrics, BacktestRun, RuleMenu, Rules, Strategy, StrategyRevision } from "./strategiesApi";
 
-const api = vi.hoisted(() => ({ getStrategies: vi.fn(), getBacktestRuns: vi.fn(), getBacktestRun: vi.fn(), runBacktest: vi.fn() }));
+const api = vi.hoisted(() => ({ getStrategies: vi.fn(), getBacktestRuns: vi.fn(), getBacktestRun: vi.fn(), runBacktest: vi.fn(), reviewRules: vi.fn(), saveStrategy: vi.fn() }));
 vi.mock("./strategiesApi", () => api);
 
 const strategies: Strategy[] = [
   {
     id: "alpha",
     shipped: false,
+    authored: false,
+    revisions: [],
     description: null,
     params: [],
     backtest_run_count: 2,
@@ -32,10 +34,12 @@ const strategies: Strategy[] = [
       enabled: true,
     }],
   },
-  { id: "beta", shipped: false, description: null, params: [], backtest_run_count: 0, latest_backtest_at: null, mandates: [] },
+  { id: "beta", shipped: false, authored: false, revisions: [], description: null, params: [], backtest_run_count: 0, latest_backtest_at: null, mandates: [] },
   {
     id: "moving_average_trend",
     shipped: true,
+    authored: false,
+    revisions: [],
     description: "Holds each symbol while it closes above its moving average.",
     params: [
       { name: "symbols_csv", label: "Symbols", kind: "symbols", default: "SPY,TLT", help: "1 to 10 symbols.", minimum: 1, maximum: 10 },
@@ -47,6 +51,58 @@ const strategies: Strategy[] = [
   },
 ];
 const backtest_limits = { holdout_start: "2025-01-01", min_initial_cash: "1000", max_initial_cash: "100000000", max_cost_bps: "100" };
+
+const rule_menu: RuleMenu = {
+  version: 1,
+  symbols: ["GLD", "QQQ", "SPY", "TLT"],
+  max_symbols: 20,
+  max_conditions: 6,
+  max_days: 250,
+  max_description: 2000,
+  indicators: [
+    { name: "price", label: "Price (adjusted close)", min_days: null, unit: "dollars" },
+    { name: "moving_average", label: "Moving average of the price", min_days: 2, unit: "dollars" },
+    { name: "momentum", label: "Return over N days", min_days: 1, unit: "percent" },
+  ],
+  operators: [{ name: "above", label: "is above" }, { name: "below", label: "is below" }, { name: "crosses_below", label: "crosses below" }],
+  rank_orders: [{ name: "highest", label: "Highest first" }, { name: "lowest", label: "Lowest first" }],
+  weightings: [{ name: "equal_slots", label: "Equal slots" }, { name: "fixed", label: "A fixed percent" }],
+  rebalances: [{ name: "on_change", label: "Only on change" }, { name: "monthly", label: "Monthly" }],
+};
+
+function savedRules(days: number): Rules {
+  return {
+    version: 1,
+    universe: ["SPY", "TLT"],
+    entry: [{ left: { indicator: "price" }, op: "above", right: { indicator: "moving_average", days } }],
+    exit: [],
+    rank: null,
+    weight: { kind: "equal_slots" },
+    rebalance: "monthly",
+  };
+}
+
+function revision(number: number, days: number, description: string): StrategyRevision {
+  return {
+    revision: number,
+    description,
+    rules: savedRules(days),
+    rules_text: ["Universe: SPY, TLT.", `Hold a symbol only while its price is above its ${days}-day moving average.`],
+    created_at: `2026-12-0${number}T14:30:00+00:00`,
+  };
+}
+
+const authored: Strategy = {
+  id: "my-trend",
+  shipped: false,
+  authored: true,
+  revisions: [revision(2, 50, "Slower trend."), revision(1, 20, "Fast trend.")],
+  description: "Slower trend.",
+  params: [],
+  backtest_run_count: 0,
+  latest_backtest_at: null,
+  mandates: [],
+};
 
 function metrics(totalReturn: string): BacktestMetrics {
   return {
@@ -63,6 +119,8 @@ function run(id: number, start: string, totalReturn: string, strategyId = "alpha
   return {
     id,
     strategy_id: strategyId,
+    strategy_revision: 1,
+    strategy: strategyId,
     params: {},
     trial_number: id,
     holdout: false,
@@ -90,7 +148,7 @@ function renderSection() {
 
 describe("StrategiesSection", () => {
   beforeEach(() => {
-    api.getStrategies.mockResolvedValue({ strategies, backtest_limits });
+    api.getStrategies.mockResolvedValue({ strategies, backtest_limits, rule_menu });
     api.getBacktestRuns.mockImplementation(async (id: string) => ({ runs: id === "alpha" ? runs : [] }));
     api.getBacktestRun.mockImplementation(async (id: number) => {
       const summary = runs.find((candidate) => candidate.id === id) ?? run(id, "2023-01-03", "9.50", "moving_average_trend");
@@ -202,8 +260,109 @@ describe("StrategiesSection", () => {
     expect(screen.getByText("No backtest has been run for this strategy yet.")).toBeTruthy();
   });
 
+  it("authors a strategy: builds rules from the menu, reviews what the desk read back, then saves", async () => {
+    const reviewed = { rules: savedRules(50), rules_text: ["Universe: SPY, TLT.", "Hold while above the 50-day average."] };
+    api.reviewRules.mockResolvedValue(reviewed);
+    api.saveStrategy.mockImplementation(async () => {
+      api.getStrategies.mockResolvedValue({ strategies: [...strategies, { ...authored, revisions: [revision(1, 50, "Hold what trends.")], description: "Hold what trends." }], backtest_limits, rule_menu });
+      return { id: "my-trend", ...revision(1, 50, "Hold what trends.") };
+    });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "New strategy" }));
+    const form = screen.getByRole("form", { name: "Strategy rules" });
+    expect(within(form).getByText(/stored and shown, and never run/)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Rules to review" })).toBeNull();
+
+    fireEvent.change(within(form).getByLabelText(/^Name/), { target: { value: "my-trend" } });
+    fireEvent.change(within(form).getByLabelText(/^Description/), { target: { value: "Hold what trends." } });
+    fireEvent.click(within(form).getByLabelText("TLT"));
+    fireEvent.change(within(form).getByLabelText("Buy condition 1 compared with days"), { target: { value: "50" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Add sell condition" }));
+    fireEvent.change(within(form).getByLabelText("Sell condition 1 comparison"), { target: { value: "crosses_below" } });
+    fireEvent.change(within(form).getByLabelText("Sell condition 1 compared with"), { target: { value: "value" } });
+    fireEvent.change(within(form).getByLabelText("Sell condition 1 compared with number"), { target: { value: "90.5" } });
+    fireEvent.click(within(form).getByLabelText("Hold only the top symbols by a score"));
+    fireEvent.change(within(form).getByLabelText("Weights"), { target: { value: "fixed" } });
+    fireEvent.change(within(form).getByLabelText("Percent each"), { target: { value: "40" } });
+    fireEvent.submit(form);
+
+    const review = await screen.findByRole("region", { name: "Rules to review" });
+    expect(api.reviewRules.mock.calls[0][0]).toEqual({
+      version: 1,
+      universe: ["SPY", "TLT"],
+      entry: [{ left: { indicator: "price" }, op: "above", right: { indicator: "moving_average", days: 50 } }],
+      exit: [{ left: { indicator: "price" }, op: "crosses_below", right: { value: "90.5" } }],
+      rank: { by: { indicator: "momentum", days: 60 }, order: "highest", top: 1 },
+      weight: { kind: "fixed", percent: "40" },
+      rebalance: "monthly",
+    });
+    expect(within(review).getAllByRole("listitem").map((item) => item.textContent)).toEqual(reviewed.rules_text);
+    expect(api.saveStrategy).not.toHaveBeenCalled();
+
+    // Changing a rule discards the review: only reviewed rules can be saved.
+    fireEvent.change(within(form).getByLabelText("Rebalance"), { target: { value: "on_change" } });
+    expect(screen.queryByRole("region", { name: "Rules to review" })).toBeNull();
+    fireEvent.submit(form);
+    fireEvent.click(await screen.findByRole("button", { name: "Save as revision 1" }));
+
+    expect(await screen.findByRole("region", { name: "Saved rules" })).toBeTruthy();
+    expect(api.saveStrategy.mock.calls[0][0]).toEqual({ id: "my-trend", description: "Hold what trends.", rules: reviewed.rules, revision: 1 });
+    expect(screen.getByRole("article", { name: "my-trend details" })).toBeTruthy();
+    expect(screen.getByText("Hold what trends.")).toBeTruthy();
+  });
+
+  it("shows why rules or a save were refused and saves nothing", async () => {
+    api.reviewRules.mockRejectedValueOnce(new Error("Choose 1 to 20 symbols"));
+    api.reviewRules.mockResolvedValue({ rules: savedRules(200), rules_text: ["Universe: SPY."] });
+    api.saveStrategy.mockRejectedValue(new Error("That name belongs to a built-in strategy"));
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "New strategy" }));
+    const form = screen.getByRole("form", { name: "Strategy rules" });
+    fireEvent.change(within(form).getByLabelText(/^Name/), { target: { value: "buy_and_hold" } });
+    fireEvent.change(within(form).getByLabelText(/^Description/), { target: { value: "Words." } });
+    fireEvent.submit(form);
+    expect((await screen.findByRole("alert")).textContent).toBe("Rules not accepted: Choose 1 to 20 symbols");
+    expect(screen.queryByRole("button", { name: /Save as revision/ })).toBeNull();
+    fireEvent.submit(form);
+    fireEvent.click(await screen.findByRole("button", { name: "Save as revision 1" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Not saved: That name belongs to a built-in strategy");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("list", { name: "Strategy list" })).toBeTruthy();
+  });
+
+  it("shows an authored strategy's saved revisions and backtests the one picked", async () => {
+    api.getStrategies.mockResolvedValue({ strategies: [...strategies, authored], backtest_limits, rule_menu });
+    const recorded = { ...run(9, "2023-01-03", "7.25", "my-trend"), trial_number: 1, strategy: "rules" };
+    api.runBacktest.mockImplementation(async () => {
+      api.getBacktestRuns.mockResolvedValue({ runs: [recorded] });
+      return { run: recorded };
+    });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: /my-trend/ }));
+    const rules = screen.getByRole("region", { name: "Saved rules" });
+    expect(within(rules).getByRole("heading").textContent).toBe("Rules · revision 2");
+    expect(within(rules).getByText(/50-day moving average/)).toBeTruthy();
+    expect(screen.getByText("Slower trend.")).toBeTruthy();
+
+    fireEvent.change(within(rules).getByLabelText("Revision"), { target: { value: "1" } });
+    expect(within(rules).getByText(/20-day moving average/)).toBeTruthy();
+    expect(screen.getByText("Fast trend.")).toBeTruthy();
+    const form = screen.getByRole("form", { name: "Run backtest" });
+    expect(within(form).getByText(/runs the saved rules of revision 1/)).toBeTruthy();
+    fireEvent.submit(form);
+    expect(await within(form).findByText("Recorded trial #1.")).toBeTruthy();
+    expect(api.runBacktest.mock.calls[0][0]).toMatchObject({ strategy: "my-trend", params: {}, revision: 1 });
+    expect(await within(screen.getByLabelText("Backtest metrics")).findByText("Saved rules, revision 1")).toBeTruthy();
+
+    fireEvent.click(within(rules).getByRole("button", { name: "Edit as new revision" }));
+    const edit = screen.getByRole("form", { name: "Strategy rules" });
+    expect((within(edit).getByLabelText(/^Name/) as HTMLInputElement).disabled).toBe(true);
+    expect((within(edit).getByLabelText("Buy condition 1 compared with days") as HTMLInputElement).value).toBe("20");
+    expect(within(edit).getByText(/Saving stores them as revision 3.*starts from revision 1/)).toBeTruthy();
+  });
+
   it("says so when no strategy exists", async () => {
-    api.getStrategies.mockResolvedValue({ strategies: [], backtest_limits });
+    api.getStrategies.mockResolvedValue({ strategies: [], backtest_limits, rule_menu });
     renderSection();
     expect(await screen.findByText(/No strategies yet/)).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Strategy list" })).toBeNull();

@@ -1343,6 +1343,26 @@ input, select { border-radius: 5px; }
 .backtest-form-fields input { width: 100%; min-width: 0; }
 .backtest-form-wide { grid-column: 1 / -1; }
 .backtest-form-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.strategies-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: flex-end; }
+.strategy-rules { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; }
+.strategy-rules ol, .rule-review ol { margin: 12px 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; line-height: 1.5; max-width: 80ch; }
+.strategy-rules > .muted, .rule-review > .muted { margin: 0 0 12px; font-size: 13px; }
+.authoring-form { display: grid; gap: 16px; margin-top: 12px; }
+.authoring-form > .muted { margin: 0; font-size: 13px; line-height: 1.5; max-width: 72ch; }
+.authoring-form > label { display: grid; gap: 6px; font-size: 14px; font-weight: 500; }
+.authoring-form > label .muted { font-size: 12px; font-weight: 400; }
+.authoring-form input[type="text"], .authoring-form textarea { width: 100%; min-width: 0; max-width: 72ch; font: inherit; }
+.rule-group { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px 14px; margin: 0; min-width: 0; display: grid; gap: 10px; }
+.rule-group legend { font-size: 14px; font-weight: 600; padding: 0 6px; }
+.rule-group .muted { margin: 0; font-size: 13px; line-height: 1.5; }
+.rule-group > button { justify-self: start; }
+.rule-symbols { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px 12px; font-size: 14px; }
+.rule-symbols label, .rule-check { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.rule-condition { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.rule-condition select, .rule-condition input { min-width: 0; max-width: 100%; }
+.rule-condition input[type="number"] { width: 96px; }
+.rule-condition label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.rule-review { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 16px; }
 .backtest-form-actions p { margin: 0; }
 .memo-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .memo-card { border: 1px solid var(--line); border-radius: 8px; padding: 16px; min-width: 0; overflow-wrap: anywhere; }

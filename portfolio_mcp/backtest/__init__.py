@@ -10,6 +10,7 @@ from portfolio_mcp.backtest.engine import (
     decide,
     simulate,
 )
+from portfolio_mcp.backtest.rules import RULES_STRATEGY, RulesStrategy
 from portfolio_mcp.backtest.runs import (
     BENCHMARK_SYMBOL,
     HOLDOUT_START,
@@ -29,6 +30,7 @@ from portfolio_mcp.backtest.strategies import (
 __all__ = [
     "BENCHMARK_SYMBOL",
     "HOLDOUT_START",
+    "RULES_STRATEGY",
     "STRATEGIES",
     "BacktestError",
     "BacktestRun",
@@ -39,6 +41,7 @@ __all__ = [
     "MarketView",
     "Metrics",
     "MovingAverageTrend",
+    "RulesStrategy",
     "Simulation",
     "Strategy",
     "Trade",

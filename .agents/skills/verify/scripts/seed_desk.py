@@ -38,6 +38,19 @@ BACKTEST = {
     "fee_bps": "1",
     "slippage_bps": "5",
 }
+RULES = {
+    "version": 1,
+    "universe": ["SPY"],
+    "entry": [],
+    "exit": [],
+    "rank": None,
+    "weight": {"kind": "equal_slots"},
+    "rebalance": "monthly",
+}
+AUTHORING = (
+    ("/api/strategy-rules/review", {"rules": RULES}),
+    ("/api/strategies", {"id": "bot-made", "description": "x", "rules": RULES}),
+)
 MANDATE = {
     "strategy_id": BuyAndHold.name,
     "allowed_symbols": ["QQQ", "SPY"],
@@ -92,6 +105,9 @@ def deny_bots(api: str) -> None:
             api, "POST", "/api/backtest-runs", body["token"], payload=BACKTEST
         )
         expect("bot POST /api/backtest-runs", status, 403)
+        for path, payload in AUTHORING:
+            status, _ = call(api, "POST", path, body["token"], payload=payload)
+            expect(f"bot POST {path}", status, 403)
     finally:
         call(api, "POST", f"/api/bot-tokens/{body['bot_token']['id']}/revoke")
 
@@ -107,7 +123,8 @@ def main():
     print(
         f"Seeded 1 {BuyAndHold.name} mandate and {runs} backtest runs; "
         f"a bot token got 403 on {len(OWNER_ONLY)} owner-only desk reads "
-        "and on POST /api/backtest-runs."
+        "and on POST /api/backtest-runs, /api/strategy-rules/review "
+        "and /api/strategies."
     )
 
 

@@ -10,8 +10,11 @@ import {
   type BacktestLimits,
   type BacktestRun,
   type Mandate,
+  type RuleMenu,
   type Strategy,
+  type StrategyRevision,
 } from "./strategiesApi";
+import { StrategyAuthoringForm } from "./StrategyAuthoringForm";
 
 function percent(value: string) {
   return `${value}%`;
@@ -69,7 +72,7 @@ function Metrics({ run }: { run: BacktestRun }) {
       <div><dt>Turnover</dt><dd>{metrics.turnover}</dd></div>
       <div><dt>Trades</dt><dd>{run.trade_count}</dd></div>
       <div><dt>Costs</dt><dd>{run.fee_bps} bps fee · {run.slippage_bps} bps slippage</dd></div>
-      <div><dt>Parameters</dt><dd>{Object.entries(run.params).map(([name, value]) => `${name}=${String(value)}`).join(", ") || "None"}</dd></div>
+      <div><dt>Parameters</dt><dd>{run.strategy === "rules" ? `Saved rules, revision ${run.strategy_revision}` : Object.entries(run.params).map(([name, value]) => `${name}=${String(value)}`).join(", ") || "None"}</dd></div>
       <div><dt>Trial</dt><dd>#{run.trial_number}{run.holdout ? " · holdout" : ""}</dd></div>
     </dl>
   );
@@ -96,8 +99,9 @@ function dayBefore(day: string) {
   return date.toISOString().slice(0, 10);
 }
 
-function RunBacktestForm({ strategy, limits, onRecorded }: {
+function RunBacktestForm({ strategy, revision, limits, onRecorded }: {
   strategy: Strategy;
+  revision?: StrategyRevision;
   limits: BacktestLimits;
   onRecorded: (run: BacktestRun) => void;
 }) {
@@ -118,6 +122,7 @@ function RunBacktestForm({ strategy, limits, onRecorded }: {
     mutation.mutate({
       strategy: strategy.id,
       params: Object.fromEntries(strategy.params.map((param) => [param.name, text(`param:${param.name}`)])),
+      ...(revision ? { revision: revision.revision } : {}),
       start_date: text("start_date"),
       end_date: text("end_date"),
       initial_cash: text("initial_cash"),
@@ -132,6 +137,7 @@ function RunBacktestForm({ strategy, limits, onRecorded }: {
       <p className="muted">
         A simulation over stored daily bars: it places no orders. Each run is recorded as a new trial.
         Sessions from {limits.holdout_start} are held out, so the last allowed end date is {lastDay}.
+        {revision && ` This runs the saved rules of revision ${revision.revision}.`}
       </p>
       <div className="backtest-form-fields">
         {strategy.params.map((param) =>
@@ -165,8 +171,41 @@ function RunBacktestForm({ strategy, limits, onRecorded }: {
   );
 }
 
-function StrategyDetail({ strategy, limits }: { strategy: Strategy; limits?: BacktestLimits }) {
+function SavedRules({ strategy, revision, onPick, onEdit }: {
+  strategy: Strategy;
+  revision: StrategyRevision;
+  onPick: (revision: number) => void;
+  onEdit?: () => void;
+}) {
+  return (
+    <section className="strategy-rules" aria-label="Saved rules">
+      <div className="chart-toolbar">
+        <h4>Rules · revision {revision.revision}</h4>
+        {strategy.revisions.length > 1 && (
+          <label className="backtest-run-picker">
+            Revision
+            <select value={revision.revision} onChange={(event) => onPick(Number(event.target.value))}>
+              {strategy.revisions.map((candidate) =>
+                <option key={candidate.revision} value={candidate.revision}>
+                  {candidate.revision}{candidate === strategy.revisions[0] ? " (latest)" : ""} · saved {candidate.created_at.slice(0, 10)}
+                </option>)}
+            </select>
+          </label>
+        )}
+      </div>
+      <ol>{revision.rules_text.map((line) => <li key={line}>{line}</li>)}</ol>
+      <p className="muted">
+        Saved {revision.created_at.slice(0, 10)}. A saved revision never changes; editing saves a new one.
+      </p>
+      {onEdit && <button type="button" onClick={onEdit}>Edit as new revision</button>}
+    </section>
+  );
+}
+
+function StrategyDetail({ strategy, limits, onEdit }: { strategy: Strategy; limits?: BacktestLimits; onEdit?: (source: StrategyRevision) => void }) {
   const [runId, setRunId] = useState<number | null>(null);
+  const [revisionNumber, setRevisionNumber] = useState<number | null>(null);
+  const revision = strategy.revisions.find((candidate) => candidate.revision === revisionNumber) ?? strategy.revisions[0];
   const runsQuery = useQuery({
     queryKey: ["strategies", strategy.id, "backtest-runs"],
     queryFn: () => getBacktestRuns(strategy.id),
@@ -181,7 +220,10 @@ function StrategyDetail({ strategy, limits }: { strategy: Strategy; limits?: Bac
         <h3>{strategy.id}</h3>
         <span className={`status ${status.className}`}>{status.label}</span>
       </div>
-      {strategy.description && <p className="strategy-description">{strategy.description}</p>}
+      {(revision?.description ?? strategy.description) &&
+        <p className="strategy-description">{revision?.description ?? strategy.description}</p>}
+      {strategy.authored && revision &&
+        <SavedRules strategy={strategy} revision={revision} onPick={setRevisionNumber} onEdit={onEdit && (() => onEdit(revision))} />}
       {strategy.mandates.length
         ? strategy.mandates.map((mandate) => <MandateTerms key={mandate.id} mandate={mandate} />)
         : <p className="state state-empty">No mandate has been created for this strategy yet.</p>}
@@ -204,8 +246,8 @@ function StrategyDetail({ strategy, limits }: { strategy: Strategy; limits?: Bac
           : runsQuery.isError ? <p className="inline-alert" role="alert">Backtest runs are unavailable.</p>
           : !run ? <p className="chart-empty">No backtest has been run for this strategy yet.</p>
           : <RunDetail key={run.id} run={run} strategyId={strategy.id} />}
-        {strategy.shipped && limits &&
-          <RunBacktestForm strategy={strategy} limits={limits} onRecorded={(recorded) => setRunId(recorded.id)} />}
+        {(strategy.shipped || strategy.authored) && limits &&
+          <RunBacktestForm strategy={strategy} revision={strategy.authored ? revision : undefined} limits={limits} onRecorded={(recorded) => setRunId(recorded.id)} />}
       </section>
     </article>
   );
@@ -213,9 +255,16 @@ function StrategyDetail({ strategy, limits }: { strategy: Strategy; limits?: Bac
 
 export function StrategiesSection() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [authoring, setAuthoring] = useState<"new" | "edit" | null>(null);
+  const [source, setSource] = useState<StrategyRevision>();
   const strategiesQuery = useQuery({ queryKey: ["strategies"], queryFn: getStrategies });
   const strategies = strategiesQuery.data?.strategies ?? [];
   const selected = strategies.find((strategy) => strategy.id === selectedId) ?? strategies[0];
+  const menu: RuleMenu | undefined = strategiesQuery.data?.rule_menu;
+  const saved = (id: string) => {
+    setSelectedId(id);
+    setAuthoring(null);
+  };
 
   return (
     <section id="strategies" className="content-section strategies-section" aria-labelledby="strategies-heading">
@@ -224,10 +273,15 @@ export function StrategiesSection() {
           <h2 id="strategies-heading">Strategies</h2>
           <p className="muted">Each strategy, its mandate, and how it backtests against SPY.</p>
         </div>
-        <span className="muted">{strategies.length} strategies</span>
+        <div className="strategies-actions">
+          <span className="muted">{strategies.length} strategies</span>
+          {menu && <button type="button" onClick={() => setAuthoring("new")} disabled={authoring === "new"}>New strategy</button>}
+        </div>
       </div>
       {strategiesQuery.isPending ? <p className="state" role="status">Loading strategies…</p>
         : strategiesQuery.isError ? <p className="inline-alert" role="alert">Strategies are unavailable.</p>
+        : menu && (authoring === "new" || !selected && authoring) ?
+          <StrategyAuthoringForm key="new" menu={menu} onSaved={saved} onCancel={() => setAuthoring(null)} />
         : !selected ? <p className="state state-empty">No strategies yet. A strategy appears here once it ships, has a mandate, or has a backtest run.</p>
         : <div className="strategies-layout">
           <ul className="strategy-list" aria-label="Strategy list">
@@ -236,7 +290,7 @@ export function StrategiesSection() {
               return (
                 <li key={strategy.id}>
                   <button type="button" className="strategy-card" aria-pressed={strategy.id === selected.id}
-                    onClick={() => setSelectedId(strategy.id)}>
+                    onClick={() => { setSelectedId(strategy.id); setAuthoring(null); }}>
                     <span className="strategy-card-heading">
                       <strong>{strategy.id}</strong>
                       <span className={`status ${status.className}`}>{status.label}</span>
@@ -247,7 +301,10 @@ export function StrategiesSection() {
               );
             })}
           </ul>
-          <StrategyDetail key={selected.id} strategy={selected} limits={strategiesQuery.data?.backtest_limits} />
+          {menu && authoring === "edit" && selected.authored
+            ? <StrategyAuthoringForm key={`edit:${selected.id}`} menu={menu} strategy={selected} source={source} onSaved={saved} onCancel={() => setAuthoring(null)} />
+            : <StrategyDetail key={selected.id} strategy={selected} limits={strategiesQuery.data?.backtest_limits}
+                onEdit={menu && selected.authored ? (from) => { setSource(from); setAuthoring("edit"); } : undefined} />}
         </div>}
     </section>
   );

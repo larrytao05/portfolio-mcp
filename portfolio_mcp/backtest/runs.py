@@ -69,6 +69,7 @@ def run_backtest(
     costs: Costs = Costs(),
     holdout: bool = False,
     strategy_id: str | None = None,
+    revision: int | None = None,
 ) -> BacktestRun:
     """Replay a strategy over stored bars and record the run as one more trial.
 
@@ -113,7 +114,8 @@ def run_backtest(
         )
         record = BacktestRunRecord(
             strategy_id=strategy_id,
-            strategy_revision=resolve_revision(
+            strategy_revision=revision
+            or resolve_revision(
                 session, strategy_id, strategy.name, strategy.params, database.now()
             ),
             strategy=strategy.name,

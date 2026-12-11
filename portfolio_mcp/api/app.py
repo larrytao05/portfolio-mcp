@@ -16,6 +16,7 @@ from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
 from portfolio_mcp.alpaca_trading_policy import AlpacaTradingPolicy
 from portfolio_mcp.authorization_records import McpAuthorizationError
 from portfolio_mcp.backtest.engine import Strategy
+from portfolio_mcp.backtest.rules import RULES_STRATEGY, RulesStrategy
 from portfolio_mcp.backtest.strategies import STRATEGIES
 from portfolio_mcp.bootstrap import (
     create_execution_settings,
@@ -533,7 +534,8 @@ def create_app(
         service_clock,
     )
     register_mandate_routes(app, database, mandate_service, mandate_runner)
-    desk_jobs = DeskJobStore(database, strategies)
+    # Schedules may also run a saved rule set through the one rules engine.
+    desk_jobs = DeskJobStore(database, {**strategies, RULES_STRATEGY: RulesStrategy})
     desk_alerts = DeskAlerts(database, alert_sender)
     register_desk_job_routes(
         app,

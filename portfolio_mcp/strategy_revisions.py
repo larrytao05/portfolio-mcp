@@ -42,8 +42,9 @@ def resolve_revision(
     else becomes the next one, so a revision never changes meaning.
     """
     encoded = params_json(params)
+    # Authored revisions may share rules and differ in description: the newest.
     existing = session.scalar(
-        select(StrategyRevisionRecord.revision).where(
+        select(func.max(StrategyRevisionRecord.revision)).where(
             StrategyRevisionRecord.strategy_id == strategy_id,
             StrategyRevisionRecord.strategy == strategy,
             StrategyRevisionRecord.params_json == encoded,
