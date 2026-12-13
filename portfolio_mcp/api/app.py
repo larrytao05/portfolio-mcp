@@ -268,6 +268,7 @@ class UpdateTradingSettingsRequest(BaseModel):
     max_order_shares: str | None
     max_order_notional_usd: str | None
     version: int = Field(ge=0)
+    pilot_only: StrictBool | None = None
 
 
 def create_app(

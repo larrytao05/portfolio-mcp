@@ -42,6 +42,7 @@ from portfolio_mcp.market_calendar import (
 from portfolio_mcp.order_query_store import order as load_order
 from portfolio_mcp.order_reconciliation import OrderReconciliationService
 from portfolio_mcp.order_submission_store import recover_stranded_submissions
+from portfolio_mcp.pilot_schedules import PilotScheduleStore
 from portfolio_mcp.price_store import DailyBarProvider, backfill_daily_bars
 from portfolio_mcp.refresh import PortfolioRefreshService
 from portfolio_mcp.schema import (
@@ -363,6 +364,7 @@ class DeskScheduler:
         self._clock = clock
         self._refresh = refresh
         self._mandates = mandates
+        self._pilots = PilotScheduleStore(database)
         self._runner = runner
         self._reconciliation = reconciliation
         self._bars = bar_provider
@@ -571,10 +573,21 @@ class DeskScheduler:
     ) -> tuple[Status, Detail]:
         if now >= session.close_at:
             return "missed", {"code": "market_closed"}
+        pilot = self._pilots.get(schedule.strategy_id)
+        if pilot is not None:
+            # A pilot strategy never runs outside its one approved attempt.
+            if pilot.trading_date != today:
+                return "skipped", {"code": "pilot_not_designated_date"}
+            if pilot.strategy_revision != schedule.revision:
+                return "skipped", {"code": "pilot_revision_mismatch"}
+            if not self._pilots.claim(pilot):
+                return "skipped", {"code": "pilot_already_attempted"}
         mandates = [
             mandate
             for mandate in self._mandates.list()
-            if mandate.strategy_id == schedule.strategy_id and mandate.enabled
+            if mandate.strategy_id == schedule.strategy_id
+            and mandate.enabled
+            and (pilot is None or mandate.id == pilot.mandate_id)
         ]
         if not mandates:
             return "skipped", {"code": "no_enabled_mandate"}
@@ -629,7 +642,11 @@ class DeskScheduler:
             return "ok", {**detail, "decision": "hold"}
         runs = [
             await self._run_mandate(
-                mandate, _run_id(today, schedule), weights, schedule.revision
+                mandate,
+                _run_id(today, schedule),
+                weights,
+                schedule.revision,
+                pilot.strategy_id if pilot else None,
             )
             for mandate in mandates
         ]
@@ -651,6 +668,7 @@ class DeskScheduler:
         run_id: str,
         weights: Mapping[str, object],
         revision: int | None,
+        pilot_id: str | None = None,
     ) -> Detail:
         unknown = self._order_ids((OrderState.UNKNOWN.value,), mandate.account_id)
         if unknown:
@@ -661,7 +679,11 @@ class DeskScheduler:
             }
         try:
             return await self._runner.run(
-                mandate.id, run_id, {s: str(w) for s, w in weights.items()}, revision
+                mandate.id,
+                run_id,
+                {s: str(w) for s, w in weights.items()},
+                revision,
+                pilot_id,
             )
         except (MandateError, TradingValidationError) as error:
             return {"mandate_id": mandate.id, "breaker": None, "code": error.code}

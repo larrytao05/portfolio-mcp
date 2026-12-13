@@ -61,6 +61,7 @@ from portfolio_mcp.order_submission_store import (
     record_draft_expiry,
     save_order_draft,
 )
+from portfolio_mcp.pilot_schedules import PILOT_ORDER_NOT_PERMITTED, PilotScheduleStore
 from portfolio_mcp.portfolio_risk import RISK_STATE_UNAVAILABLE
 from portfolio_mcp.portfolio_store import (
     account_capability,
@@ -81,6 +82,7 @@ from portfolio_mcp.trading_safety import (
     TradeIntent,
     TradingGuard,
     TradingSettingsService,
+    pilot_submission,
 )
 
 
@@ -140,6 +142,7 @@ class OrderDraftService:
         order_type: str,
         quantity: str,
         limit_price: str | None,
+        pilot_id: str | None = None,
     ) -> OrderDraft:
         parsed_quantity = _positive_decimal(quantity, "quantity", whole_shares=True)
         parsed_limit_price = _limit_price(order_type, limit_price)
@@ -194,6 +197,7 @@ class OrderDraftService:
                 bid_price=quote.bid_price,
                 ask_price=quote.ask_price,
                 last_price=quote.last_price,
+                pilot_id=pilot_id,
             ),
         )
         stored_account = load_stored_account(self._database, account_id)
@@ -263,6 +267,7 @@ class OrderSubmissionService:
             open_order_reader = execution_provider
         self._open_orders = open_order_reader
         self._mandates = mandate_service or MandateService(database)
+        self._pilots = PilotScheduleStore(database)
         self._execution_provider = execution_provider
         self._provider_for_account = provider_for_account or (
             lambda _account_id: execution_provider
@@ -371,6 +376,7 @@ class OrderSubmissionService:
         mandate_id: str,
         run_id: str,
         run_revision: int | None | Literal["any"] = "any",
+        pilot_id: str | None = None,
     ) -> StoredOrder:
         """Submit a draft under a mandate's bounds instead of a one-time code."""
         attempt_id = uuid4()
@@ -394,17 +400,32 @@ class OrderSubmissionService:
                 external = await self._external_buys(draft, mandated=True)
                 _require_guard(
                     self._trading_guard,
-                    replace(_trade_intent(draft), external_buy_notional=external),
+                    replace(
+                        _trade_intent(draft),
+                        draft_id=draft.id if pilot_id else None,
+                        external_buy_notional=external,
+                        pilot_id=pilot_id,
+                    ),
                 )
+                if pilot_id is not None and not self._pilots.bind(pilot_id, draft.id):
+                    raise TradingValidationError(
+                        PILOT_ORDER_NOT_PERMITTED,
+                        "The pilot's one order has already been used",
+                    )
                 try:
                     self._mandates.authorize(
                         draft, mandate_id, run_id, now, external, run_revision
                     )
                 except MandateError as error:
                     raise TradingValidationError(error.code, str(error)) from error
-                return await self._execute_submission(
-                    draft, OrderEventActor.STRATEGY, external
-                )
+                if pilot_id is None:
+                    return await self._execute_submission(
+                        draft, OrderEventActor.STRATEGY, external
+                    )
+                with pilot_submission(pilot_id, draft.id):
+                    return await self._execute_submission(
+                        draft, OrderEventActor.STRATEGY, external, pilot_id
+                    )
         except TradingValidationError as error:
             if error.code in {"submission_in_progress", "submission_lock_unavailable"}:
                 raise
@@ -483,6 +504,7 @@ class OrderSubmissionService:
         draft: OrderDraft,
         actor: OrderEventActor,
         external_buys: Decimal | None = None,
+        pilot_id: str | None = None,
     ) -> StoredOrder:
         await self._validator(draft, _utc_now(self._clock()))
         execution_provider = self._provider_for_account(draft.account_id)
@@ -544,6 +566,7 @@ class OrderSubmissionService:
                     checked.intent if checked else _trade_intent(draft),
                     draft_id=draft.id,
                     external_buy_notional=external_buys,
+                    pilot_id=pilot_id,
                 ),
             )
             command = replace(

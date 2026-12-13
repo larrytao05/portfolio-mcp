@@ -23,6 +23,7 @@ class StoredTradingSettings:
     max_order_notional_usd: Decimal | None
     updated_at: datetime | None
     version: int
+    pilot_only: bool = False
 
 
 def trading_settings(db: Database) -> StoredTradingSettings:
@@ -42,6 +43,7 @@ def replace_trading_settings(
     max_order_notional_usd: Decimal | None,
     expected_version: int,
     updated_at: datetime,
+    pilot_only: bool = False,
 ) -> StoredTradingSettings | None:
     values = {
         "live_trading_enabled": live_trading_enabled,
@@ -50,6 +52,7 @@ def replace_trading_settings(
         "max_order_notional_usd": max_order_notional_usd,
         "updated_at": updated_at,
         "version": expected_version + 1,
+        "pilot_only": pilot_only,
     }
     with db.sessions.begin() as session:
         if expected_version == 0:
@@ -91,4 +94,5 @@ def _stored_trading_settings(record: TradingSettingsRecord) -> StoredTradingSett
         max_order_notional_usd=record.max_order_notional_usd,
         updated_at=record.updated_at,
         version=record.version,
+        pilot_only=record.pilot_only,
     )
