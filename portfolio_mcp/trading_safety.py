@@ -1,5 +1,7 @@
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
@@ -21,6 +23,20 @@ from portfolio_mcp.trading_settings_store import (
     replace_trading_settings,
     trading_settings,
 )
+
+_pilot_submission: ContextVar[tuple[str, str] | None] = ContextVar(
+    "pilot_submission", default=None
+)
+
+
+@contextmanager
+def pilot_submission(pilot_id: str, draft_id: str) -> Iterator[None]:
+    """Marks every guard check made while one pilot draft is being submitted."""
+    token = _pilot_submission.set((pilot_id, draft_id))
+    try:
+        yield
+    finally:
+        _pilot_submission.reset(token)
 
 
 class TradingSettingsError(ValueError):
@@ -187,6 +203,9 @@ class TradingGuard:
         self._mandates = MandateService(database)
 
     def evaluate(self, intent: TradeIntent) -> GuardDecision:
+        submitting = _pilot_submission.get()
+        if intent.pilot_id is None and submitting is not None:
+            intent = replace(intent, pilot_id=submitting[0], draft_id=submitting[1])
         settings = self._settings_service.get()
         violations = [
             *self._settings_violations(settings),
@@ -231,7 +250,8 @@ class TradingGuard:
         pilot = self._pilots.get(intent.pilot_id)
         mandate = self._mandates.get(pilot.mandate_id) if pilot else None
         if (
-            pilot is not None
+            settings.pilot_only
+            and pilot is not None
             and mandate is not None
             and pilot.attempted_at is not None
             and pilot.trading_date
@@ -247,7 +267,8 @@ class TradingGuard:
         return [
             GuardViolation(
                 PILOT_ORDER_NOT_PERMITTED,
-                "The pilot allows one single-share SPY buy on its approved date.",
+                "The pilot allows one single-share SPY buy on its approved date, "
+                "with trading limited to the pilot.",
             )
         ]
 

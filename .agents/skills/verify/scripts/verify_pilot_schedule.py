@@ -233,6 +233,10 @@ class Desk:
     def submits(self) -> list[tuple[str, str, str]]:
         return self.broker.orders
 
+    @property
+    def spy_orders(self) -> int:
+        return sum(symbol == "SPY" for symbol, _, _ in self.submits)
+
     def pilot(self) -> dict:
         return self.client.get("/api/pilot-schedules", headers=OWNER).json()[
             "pilot_schedules"
@@ -323,6 +327,7 @@ def check(scratch: Path) -> list[tuple[str, bool, str]]:
         ("failed-run", {"strategy": "crashing"}, ["RuntimeError"]),
         ("broker-rejection", {"broker": "rejected"}, ["rejected"]),
         ("kill-switch", {"kill_switch": True}, ["kill_switch_active"]),
+        ("other-orders-open", {"pilot_only": False}, ["pilot_order_not_permitted"]),
         ("trading-disabled", {"live": False}, ["trading_disabled"]),
         (
             "over-1000-dollars",
@@ -332,7 +337,7 @@ def check(scratch: Path) -> list[tuple[str, bool, str]]:
     ):
         case = desk(name, **options)
         first = case.tick(DAY)[PILOT]
-        tried = len(case.submits)
+        tried = case.spy_orders
         retry = case.tick(NEXT)[PILOT]
         refused = case.approve(NEXT).status_code
         results.append(
@@ -340,12 +345,12 @@ def check(scratch: Path) -> list[tuple[str, bool, str]]:
                 f"no-retry-after-{name}",
                 codes(first) == expected
                 and tried == (1 if name == "broker-rejection" else 0)
-                and len(case.submits) == tried
+                and case.spy_orders == tried
                 and case.pilot()["attempted_at"] is not None
                 and codes(retry) == ["pilot_not_designated_date"]
                 and refused == 409,
                 f"{DAY}: {first['status']} {codes(first)}, broker orders {tried}; "
-                f"{NEXT}: {codes(retry)}, broker orders {len(case.submits)}; "
+                f"{NEXT}: {codes(retry)}, broker orders {case.spy_orders}; "
                 f"re-approval {refused}",
             )
         )

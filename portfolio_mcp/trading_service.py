@@ -82,6 +82,7 @@ from portfolio_mcp.trading_safety import (
     TradeIntent,
     TradingGuard,
     TradingSettingsService,
+    pilot_submission,
 )
 
 
@@ -417,9 +418,14 @@ class OrderSubmissionService:
                     )
                 except MandateError as error:
                     raise TradingValidationError(error.code, str(error)) from error
-                return await self._execute_submission(
-                    draft, OrderEventActor.STRATEGY, external, pilot_id
-                )
+                if pilot_id is None:
+                    return await self._execute_submission(
+                        draft, OrderEventActor.STRATEGY, external
+                    )
+                with pilot_submission(pilot_id, draft.id):
+                    return await self._execute_submission(
+                        draft, OrderEventActor.STRATEGY, external, pilot_id
+                    )
         except TradingValidationError as error:
             if error.code in {"submission_in_progress", "submission_lock_unavailable"}:
                 raise

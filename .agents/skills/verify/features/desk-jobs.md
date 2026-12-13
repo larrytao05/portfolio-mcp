@@ -52,7 +52,7 @@ Exit 0 with `RESULT: PASS` passes. The three tables are new, so also run the [Po
 
 A pilot schedule is the owner's separate approval (`PUT /api/pilot-schedules/{strategy_id}`: revision, mandate, trading date) for one attempt by one strategy. The mandate must be a paper mandate pinned to that revision that allows only SPY. Once it exists the strategy's schedule runs only on that date, once, under that mandate alone, and may place one SPY buy of one share for at most $1,000; sells, other symbols and further orders are refused. The attempt is spent when the run starts, so a failed, refused or rejected attempt is never retried, and a spent approval cannot be re-approved. Every existing check still applies: trading enabled, kill switch, mandate terms, risk limits.
 
-`pilot_only` in the trading settings narrows enabled trading to that pilot order: manual drafts and every other mandate get `pilot_only`. A settings save that leaves the field out keeps its value.
+`pilot_only` in the trading settings narrows enabled trading to that pilot order: manual drafts and every other mandate get `pilot_only`. The pilot order itself is refused unless `pilot_only` is on, so it never runs while other orders are open. A settings save that leaves the field out keeps its value.
 
 ```sh
 uv run python .agents/skills/verify/scripts/verify_pilot_schedule.py
