@@ -12,6 +12,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -171,6 +172,9 @@ class TradingSettingsRecord(Base):
     max_order_notional_usd: Mapped[Decimal | None] = mapped_column(ExactDecimal())
     updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False)
+    pilot_only: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
 
 
 class OrderDraftRecord(Base):
@@ -681,6 +685,18 @@ class StrategyScheduleRecord(Base):
     run_at: Mapped[str] = mapped_column(String(5), nullable=False)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+
+
+class PilotScheduleRecord(Base):
+    __tablename__ = "pilot_schedules"
+
+    strategy_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    strategy_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    mandate_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    trading_date: Mapped[date] = mapped_column(Date, nullable=False)
+    approved_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+    attempted_at: Mapped[datetime | None] = mapped_column(UtcTimestamp())
+    draft_id: Mapped[str | None] = mapped_column(String(36))
 
 
 class DeskJobRunRecord(Base):

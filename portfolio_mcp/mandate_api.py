@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
@@ -5,7 +7,9 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from portfolio_mcp.database import Database
 from portfolio_mcp.mandate_runs import MandateRunner
 from portfolio_mcp.mandates import MandateError, MandateService, MandateTerms
+from portfolio_mcp.pilot_schedules import PilotScheduleStore
 from portfolio_mcp.risk_state import (
+    MARKET_TIME_ZONE,
     RiskLimitsError,
     replace_risk_limits,
     risk_limits_dict,
@@ -55,10 +59,17 @@ class MandateRunRequest(_Strict):
     target_weights: dict[str, str]
 
 
+class PilotScheduleRequest(_Strict):
+    strategy_revision: StrictInt
+    mandate_id: str
+    trading_date: date
+
+
 def register_mandate_routes(
     app: FastAPI, database: Database, mandates: MandateService, runner: MandateRunner
 ) -> None:
     """Owner-only routes: none is in the bot-token allowlist."""
+    pilots = PilotScheduleStore(database)
 
     @app.get("/api/risk/limits")
     async def get_risk_limits() -> dict[str, object]:
@@ -107,6 +118,24 @@ def register_mandate_routes(
             "run": await runner.run(mandate_id, request.run_id, request.target_weights)
         }
 
+    @app.get("/api/pilot-schedules")
+    async def list_pilot_schedules() -> dict[str, object]:
+        return {"pilot_schedules": [pilot.to_dict() for pilot in pilots.list()]}
+
+    @app.put("/api/pilot-schedules/{strategy_id}")
+    async def approve_pilot_schedule(
+        strategy_id: str, request: PilotScheduleRequest
+    ) -> dict[str, object]:
+        pilot = pilots.approve(
+            mandates,
+            strategy_id,
+            request.strategy_revision,
+            request.mandate_id,
+            request.trading_date,
+            database.now().astimezone(MARKET_TIME_ZONE).date(),
+        )
+        return {"pilot_schedule": pilot.to_dict()}
+
     @app.exception_handler(MandateError)
     @app.exception_handler(RiskLimitsError)
     async def mandate_error(
@@ -117,7 +146,12 @@ def register_mandate_routes(
             if error.code == "mandate_not_found"
             else 409
             if error.code
-            in {"mandate_conflict", "mandate_exists", "risk_limits_conflict"}
+            in {
+                "mandate_conflict",
+                "mandate_exists",
+                "pilot_already_attempted",
+                "risk_limits_conflict",
+            }
             else 422
         )
         return JSONResponse(

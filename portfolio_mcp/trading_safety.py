@@ -5,11 +5,17 @@ from decimal import Decimal, InvalidOperation
 
 from portfolio_mcp.connection_store import ConnectionStore
 from portfolio_mcp.database import Database
+from portfolio_mcp.mandates import MANDATE_ENVIRONMENTS, MandateService
 from portfolio_mcp.models import AccountCapabilities
+from portfolio_mcp.pilot_schedules import (
+    PILOT_ORDER_NOT_PERMITTED,
+    PilotScheduleStore,
+    pilot_order_permitted,
+)
 from portfolio_mcp.portfolio_risk import RISK_STATE_UNAVAILABLE, buy_violation
 from portfolio_mcp.portfolio_store import account_capability
 from portfolio_mcp.portfolio_store import list_positions as load_positions
-from portfolio_mcp.risk_state import account_snapshot, risk_limits
+from portfolio_mcp.risk_state import MARKET_TIME_ZONE, account_snapshot, risk_limits
 from portfolio_mcp.trading_settings_store import (
     StoredTradingSettings,
     replace_trading_settings,
@@ -43,7 +49,9 @@ class TradingSettingsService:
         max_order_shares: str | None,
         max_order_notional_usd: str | None,
         version: int,
+        pilot_only: bool | None = None,
     ) -> StoredTradingSettings:
+        """pilot_only left out keeps its saved value, so no caller lifts it unasked."""
         shares = _limit(max_order_shares, "max_order_shares")
         notional = _limit(max_order_notional_usd, "max_order_notional_usd")
         if live_trading_enabled and (shares is None or notional is None):
@@ -59,6 +67,7 @@ class TradingSettingsService:
             max_order_notional_usd=notional,
             expected_version=version,
             updated_at=_utc_now(self._clock),
+            pilot_only=self.get().pilot_only if pilot_only is None else pilot_only,
         )
         if saved is None:
             raise TradingSettingsError(
@@ -72,11 +81,14 @@ def settings_dict(settings: StoredTradingSettings) -> dict[str, object]:
         state = "Trading blocked"
     elif settings.kill_switch_active:
         state = "Enabled but kill switch active"
+    elif settings.pilot_only:
+        state = "Pilot order only"
     else:
         state = "Trading enabled"
     return {
         "live_trading_enabled": settings.live_trading_enabled,
         "kill_switch_active": settings.kill_switch_active,
+        "pilot_only": settings.pilot_only,
         "max_order_shares": (
             str(settings.max_order_shares)
             if settings.max_order_shares is not None
@@ -143,6 +155,7 @@ class TradeIntent:
     last_price: Decimal | None
     draft_id: str | None = None
     external_buy_notional: Decimal = Decimal("0")
+    pilot_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -170,6 +183,8 @@ class TradingGuard:
         self._database = database
         self._connections = ConnectionStore(database)
         self._settings_service = settings_service
+        self._pilots = PilotScheduleStore(database)
+        self._mandates = MandateService(database)
 
     def evaluate(self, intent: TradeIntent) -> GuardDecision:
         settings = self._settings_service.get()
@@ -194,9 +209,47 @@ class TradingGuard:
                 )
             )
         violations.extend(self._limit_violations(settings, intent, estimated_notional))
+        violations.extend(self._pilot_violations(settings, intent, estimated_notional))
         violations.extend(self._holdings_violations(intent))
         violations.extend(self._risk_violations(intent, estimated_notional))
         return GuardDecision(tuple(violations), estimated_notional)
+
+    def _pilot_violations(
+        self,
+        settings: StoredTradingSettings,
+        intent: TradeIntent,
+        estimated_notional: Decimal | None,
+    ) -> list[GuardViolation]:
+        if intent.pilot_id is None:
+            if not settings.pilot_only:
+                return []
+            return [
+                GuardViolation(
+                    "pilot_only", "Trading is limited to the approved pilot order."
+                )
+            ]
+        pilot = self._pilots.get(intent.pilot_id)
+        mandate = self._mandates.get(pilot.mandate_id) if pilot else None
+        if (
+            pilot is not None
+            and mandate is not None
+            and pilot.attempted_at is not None
+            and pilot.trading_date
+            == self._database.now().astimezone(MARKET_TIME_ZONE).date()
+            and pilot.draft_id in (None, intent.draft_id)
+            and mandate.account_id == intent.account_id
+            and mandate.environment in MANDATE_ENVIRONMENTS
+            and pilot_order_permitted(
+                intent.symbol, intent.side, intent.quantity, estimated_notional
+            )
+        ):
+            return []
+        return [
+            GuardViolation(
+                PILOT_ORDER_NOT_PERMITTED,
+                "The pilot allows one single-share SPY buy on its approved date.",
+            )
+        ]
 
     def _risk_violations(
         self, intent: TradeIntent, estimated_notional: Decimal | None

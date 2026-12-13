@@ -47,3 +47,15 @@ Exit 0 with `RESULT: PASS` passes. The three tables are new, so also run the [Po
 - Only the current trading day's unsent alerts are retried, and only while ticks keep arriving. If the whole app or the GitHub schedule is down, no tick runs and nothing alerts.
 - `sync_bars` is `skipped` without Alpaca data credentials; strategies then halt on stale data unless bars were loaded another way.
 - GitHub schedules are UTC. `*/5 12-22 * * 1-5` covers 08:00 New York through the summary in both standard and daylight time. The workflow does nothing until the repository has a `CRON_SECRET` secret, and the hosted app refuses the call until the same value is set as `CRON_SECRET` in Vercel. Vercel's own cron is not used: the Hobby plan allows only daily cron jobs.
+
+## One-time paper pilot
+
+A pilot schedule is the owner's separate approval (`PUT /api/pilot-schedules/{strategy_id}`: revision, mandate, trading date) for one attempt by one strategy. The mandate must be a paper mandate pinned to that revision that allows only SPY. Once it exists the strategy's schedule runs only on that date, once, under that mandate alone, and may place one SPY buy of one share for at most $1,000; sells, other symbols and further orders are refused. The attempt is spent when the run starts, so a failed, refused or rejected attempt is never retried, and a spent approval cannot be re-approved. Every existing check still applies: trading enabled, kill switch, mandate terms, risk limits.
+
+`pilot_only` in the trading settings narrows enabled trading to that pilot order: manual drafts and every other mandate get `pilot_only`. A settings save that leaves the field out keeps its value.
+
+```sh
+uv run python .agents/skills/verify/scripts/verify_pilot_schedule.py
+```
+
+It replays the pilot on scratch SQLite databases with a fake clock and the fixture broker and prints one `PASS`/`FAIL` line per check, ending `RESULT: PASS`.

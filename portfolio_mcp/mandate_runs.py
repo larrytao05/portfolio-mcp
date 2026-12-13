@@ -10,6 +10,11 @@ from portfolio_mcp.mandates import (
     MandateError,
     MandateService,
 )
+from portfolio_mcp.pilot_schedules import (
+    PILOT_ORDER_NOT_PERMITTED,
+    PILOT_QUANTITY,
+    pilot_order_permitted,
+)
 from portfolio_mcp.portfolio_risk import (
     DAILY_LOSS_LIMIT_REACHED,
     DRAWDOWN_LIMIT_REACHED,
@@ -53,8 +58,12 @@ class MandateRunner:
         run_id: str,
         target_weights: Mapping[str, str],
         strategy_revision: int | None = None,
+        pilot_id: str | None = None,
     ) -> dict[str, object]:
-        """strategy_revision is the revision that produced target_weights."""
+        """strategy_revision is the revision that produced target_weights.
+
+        pilot_id limits the run to the one order its pilot schedule allows.
+        """
         mandate = self._mandates.get(mandate_id)
         if mandate is None:
             raise MandateError("mandate_not_found", "Mandate not found")
@@ -106,15 +115,19 @@ class MandateRunner:
             )
         except ValueError as error:
             raise MandateError("validation_error", str(error)) from error
+        orders, skipped = plan.orders, plan.skipped
+        if pilot_id is not None:
+            orders, refused = _pilot_orders(orders)
+            skipped = (*skipped, *refused)
         outcomes: list[dict[str, object]] = []
-        for order in plan.orders:
+        for order in orders:
             outcome = await self._submit(
-                mandate, run_id, order, instruments, sell_prices
+                mandate, run_id, order, instruments, sell_prices, pilot_id
             )
             outcomes.append(outcome)
             if outcome["code"] in _BREAKERS | {MANDATE_REVISION_CHANGED}:
                 break
-        return _result(mandate_id, run_id, plan.breaker, outcomes, plan.skipped)
+        return _result(mandate_id, run_id, plan.breaker, outcomes, skipped)
 
     async def _submit(
         self,
@@ -123,6 +136,7 @@ class MandateRunner:
         order: PlannedOrder,
         instruments: Mapping[str, str],
         sell_prices: Mapping[str, Decimal],
+        pilot_id: str | None = None,
     ) -> dict[str, object]:
         price = order.price if order.side == "buy" else sell_prices[order.symbol]
         outcome: dict[str, object] = {
@@ -142,10 +156,11 @@ class MandateRunner:
                 order_type="limit",
                 quantity=str(order.quantity),
                 limit_price=str(price),
+                pilot_id=pilot_id,
             )
             # The revision pinned when this run began: a re-pin since refuses it.
             stored = await self._submission.submit_by_mandate(
-                draft.id, mandate.id, run_id, mandate.strategy_revision
+                draft.id, mandate.id, run_id, mandate.strategy_revision, pilot_id
             )
         except TradingValidationError as error:
             return {**outcome, "code": error.code}
@@ -155,6 +170,23 @@ class MandateRunner:
             "state": stored.state.value,
             "code": stored.result_code,
         }
+
+
+def _pilot_orders(
+    orders: Iterable[PlannedOrder],
+) -> tuple[tuple[PlannedOrder, ...], list[tuple[str, str]]]:
+    """At most the pilot's one buy, cut to its single share; the rest is refused."""
+    allowed: list[PlannedOrder] = []
+    refused: list[tuple[str, str]] = []
+    for order in orders:
+        single = PlannedOrder(order.symbol, order.side, PILOT_QUANTITY, order.price)
+        if not allowed and pilot_order_permitted(
+            single.symbol, single.side, single.quantity, single.notional
+        ):
+            allowed.append(single)
+        else:
+            refused.append((order.symbol, PILOT_ORDER_NOT_PERMITTED))
+    return tuple(allowed), refused
 
 
 def _result(
