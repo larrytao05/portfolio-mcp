@@ -56,7 +56,8 @@ vi.mock("./api/client", async (importOriginal) => ({
   ApiError: (await importOriginal<typeof import("./api/client")>()).ApiError,
 }));
 
-function renderApp() {
+function renderApp(page = "overview") {
+  window.location.hash = `#${page}`;
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, retryDelay: 0 } },
   });
@@ -104,6 +105,7 @@ describe("App", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    window.scrollTo = vi.fn();
     api.getConnections.mockResolvedValue({ configured: {}, accounts: [] });
     api.getHealth.mockResolvedValue({ status: "ok" });
     api.getAccounts.mockResolvedValue({ accounts: [] });
@@ -172,28 +174,52 @@ describe("App", () => {
     ).toBeTruthy();
   });
 
-  it("keeps secondary panels collapsed and opens them from navigation, including repeated links", async () => {
+  it("shows one page at a time and switches pages from navigation", async () => {
     const { container } = renderApp();
     await screen.findByRole("heading", { name: "Portfolio Dashboard" });
-    const panels = Array.from(container.querySelectorAll<HTMLDetailsElement>(".workspace-panel"));
-    expect(panels).toHaveLength(9);
-    expect(panels.every((panel) => !panel.open)).toBe(true);
-    const overview = container.querySelector("#overview")!;
-    const positions = container.querySelector("#positions")!;
-    expect(overview.compareDocumentPosition(positions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    fireEvent.click(screen.getByRole("link", { name: "Accounts" }));
-    expect(panels[1].open).toBe(true);
-    fireEvent.click(screen.getByText("Account details", { selector: "summary" }));
-    expect(panels[1].open).toBe(false);
-    fireEvent.click(screen.getByRole("link", { name: "Accounts" }));
-    expect(panels[1].open).toBe(true);
-    fireEvent.click(screen.getByRole("link", { name: "Strategies" }));
-    expect(panels[5].open).toBe(true);
+    const shown = () =>
+      Array.from(container.querySelectorAll<HTMLElement>(".page"))
+        .filter((page) => !page.hidden)
+        .map((page) => page.dataset.page);
+    const visit = (name: string) => {
+      const link = screen.getByRole("link", { name });
+      window.location.hash = link.getAttribute("href")!;
+      fireEvent(window, new Event("hashchange"));
+      return link;
+    };
+    expect(shown()).toEqual(["overview"]);
+    expect(screen.getByRole("link", { name: "Overview" }).getAttribute("aria-current")).toBe("page");
+    expect(container.querySelector("#positions")).toBeNull();
+    expect(screen.getAllByRole("link").filter((link) => link.closest("nav"))).toHaveLength(12);
+
+    expect(visit("Strategies").getAttribute("aria-current")).toBe("page");
+    expect(shown()).toEqual(["strategies"]);
     expect(await screen.findByRole("heading", { name: "Strategies" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Portfolio overview" })).toBeNull();
+
+    visit("Overview");
+    expect(shown()).toEqual(["overview"]);
+    expect(screen.getByRole("heading", { name: "Portfolio overview" })).toBeTruthy();
+  });
+
+  it("falls back to the overview page for an unknown address", async () => {
+    const { container } = renderApp("nowhere");
+    expect(await screen.findByRole("heading", { name: "Portfolio overview" })).toBeTruthy();
+    expect(container.querySelectorAll(".page")).toHaveLength(1);
+  });
+
+  it("keeps an unsaved safeguard change when leaving the page and coming back", async () => {
+    renderApp("settings");
+    fireEvent.click(await screen.findByLabelText("Enable live trading"));
+    for (const page of ["#overview", "#settings"]) {
+      window.location.hash = page;
+      fireEvent(window, new Event("hashchange"));
+    }
+    expect((screen.getByLabelText("Enable live trading") as HTMLInputElement).checked).toBe(true);
   });
 
   it("starts with visibly blocking trading safeguards", async () => {
-    renderApp();
+    renderApp("settings");
 
     expect(await screen.findByText("Trading safeguards")).toBeTruthy();
     expect(screen.getByText("Trading blocked")).toBeTruthy();
@@ -203,7 +229,7 @@ describe("App", () => {
   });
 
   it("requires explicit confirmation before increasing trading authority", async () => {
-    renderApp();
+    renderApp("settings");
 
     fireEvent.click(
       await screen.findByLabelText("Enable live trading"),
@@ -245,7 +271,7 @@ describe("App", () => {
         is_stale: false, is_trade_capable: false,
       }],
     });
-    renderApp();
+    renderApp("settings");
 
     expect(await screen.findByText("Execution status")).toBeTruthy();
     expect(await screen.findByText("Monitoring only")).toBeTruthy();
@@ -261,7 +287,7 @@ describe("App", () => {
       }],
       accounts: [],
     });
-    renderApp();
+    renderApp("settings");
 
     expect(await screen.findByText("Provider authentication is required. reconnect_provider")).toBeTruthy();
     expect(screen.getByText(/Last successful observation/)).toBeTruthy();
@@ -335,7 +361,7 @@ describe("App", () => {
         currency: "USD",
       }],
     });
-    renderApp();
+    renderApp("trade");
 
     await waitFor(() =>
       expect(
@@ -390,7 +416,7 @@ describe("App", () => {
     api.confirmOrderDraft.mockResolvedValue({
       order: { id: "order-1", draft_id: "draft-1", fingerprint: "safe-fingerprint", state: "REJECTED", result: { code: "kill_switch_active", message: "The owner kill switch is active." } },
     });
-    renderApp();
+    renderApp("trade");
 
     await waitFor(() => expect(within(screen.getByLabelText("Trade account")).getAllByRole("option", { name: "Schwab Taxable ••••4821" })).toHaveLength(1));
     fireEvent.change(screen.getByLabelText("Trade account"), { target: { value: "schwab-taxable-demo" } });
@@ -423,7 +449,7 @@ describe("App", () => {
       ],
     });
     api.getAccount.mockRejectedValue(new Error("unavailable"));
-    renderApp();
+    renderApp("accounts");
     expect(
       await screen.findByText(/Saved account details are unavailable/),
     ).toBeTruthy();
@@ -467,8 +493,7 @@ describe("App", () => {
         ]),
       )
       .mockRejectedValueOnce(new Error("unavailable"));
-    renderApp();
-    fireEvent.click(screen.getByText("Account details", { selector: "summary" }));
+    renderApp("accounts");
     const accountScreen = within(screen.getByRole("region", { name: "Accounts" }));
 
     expect(
@@ -601,8 +626,7 @@ describe("App", () => {
       },
     });
 
-    renderApp();
-    fireEvent.click(screen.getByText("Account details", { selector: "summary" }));
+    renderApp("accounts");
     const accountScreen = within(screen.getByRole("region", { name: "Accounts" }));
 
     expect(
@@ -642,7 +666,7 @@ describe("App", () => {
       },
     });
 
-    renderApp();
+    renderApp("accounts");
 
     expect(
       await screen.findByText("This account has no saved holdings."),
@@ -697,8 +721,7 @@ describe("App", () => {
       ]),
     );
 
-    renderApp();
-    fireEvent.click(screen.getByText("Account details", { selector: "summary" }));
+    renderApp("accounts");
     const accountScreen = within(screen.getByRole("region", { name: "Accounts" }));
 
     fireEvent.click(
@@ -801,7 +824,7 @@ describe("App", () => {
       },
     });
 
-    renderApp();
+    renderApp("accounts");
     fireEvent.click(
       await screen.findByRole("button", { name: "Refresh portfolio" }),
     );
@@ -820,7 +843,7 @@ describe("App", () => {
   });
 
   it("shows an empty filtered activity feed", async () => {
-    renderApp();
+    renderApp("activity");
 
     expect(
       await screen.findByText("No activity matches these filters."),
@@ -866,7 +889,7 @@ describe("App", () => {
       }),
     );
 
-    renderApp();
+    renderApp("activity");
 
     expect(await screen.findByText(/VTI/)).toBeTruthy();
     expect(screen.getByText("Showing 1-50 of 51")).toBeTruthy();
@@ -917,7 +940,7 @@ describe("App", () => {
         currency: "USD",
       },
     });
-    renderApp();
+    renderApp("market-data");
 
     const input = screen.getByLabelText("Search instruments");
     fireEvent.change(input, { target: { value: "not-a-symbol" } });
@@ -945,7 +968,7 @@ describe("App", () => {
 
   it("shows a safe message when a provider-backed search fails", async () => {
     api.searchInstruments.mockRejectedValue(new Error("provider failure"));
-    renderApp();
+    renderApp("market-data");
 
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
 
@@ -963,7 +986,7 @@ describe("App", () => {
     api.searchInstruments.mockRejectedValueOnce(
       new ApiError(503, "Repair backend certificate trust.", "provider_tls_verification_failed"),
     );
-    renderApp();
+    renderApp("market-data");
 
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     expect((await screen.findByText("Repair backend certificate trust.")).getAttribute("role")).toBe("alert");
@@ -984,7 +1007,7 @@ describe("App", () => {
     api.getQuote.mockRejectedValueOnce(
       new ApiError(503, "Repair backend certificate trust.", "provider_tls_verification_failed"),
     );
-    renderApp();
+    renderApp("market-data");
 
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     const instrument = await screen.findByRole("button", { name: /VTI.*Vanguard Total Stock Market ETF/ });
@@ -1002,7 +1025,7 @@ describe("App", () => {
     api.searchInstruments.mockRejectedValueOnce(
       new ApiError(401, "Reauthorize the Schwab account.", "schwab_reauthorization_required"),
     );
-    renderApp();
+    renderApp("trade");
 
     fireEvent.change(screen.getByLabelText("Trade instrument search"), { target: { value: "VTI" } });
     fireEvent.click(screen.getByRole("button", { name: "Search trade instruments" }));
@@ -1285,7 +1308,7 @@ describe("App", () => {
   });
   it("reports an unavailable safeguard read instead of permanent loading", async () => {
     api.getTradingSettings.mockRejectedValue(new Error("Service unavailable"));
-    renderApp();
+    renderApp("settings");
     expect(await screen.findByText("Trading safeguards are unavailable. Reload to try again.")).toBeTruthy();
     expect(screen.queryByText("Loading trading safeguards…")).toBeNull();
   });

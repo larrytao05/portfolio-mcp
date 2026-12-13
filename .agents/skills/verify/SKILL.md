@@ -79,10 +79,10 @@ Use the available browser-control skill and its documented driver. In Codex, use
 
 Always exercise this common path:
 
-1. Confirm **Portfolio Dashboard**, **API ok**, **Portfolio overview**, and **Positions**. Confirm overview precedes positions and the secondary panels start collapsed.
+1. Confirm **Portfolio Dashboard**, **API ok**, and **Portfolio overview**. Confirm the dashboard opens on the **Overview** page and no other page's content is shown.
 2. Click **Refresh portfolio** once. Wait for the completion state. Confirm two fixture accounts, nine positions, and a portfolio value render. Observe the saved record and warnings; an HTTP 200 is insufficient.
-3. In the **Positions across accounts** region, confirm separate `VTI` rows identify Schwab and Fidelity. Set **Position account** to one account, then reset it; search **Search positions** for `VTI`, then for a nonmatching symbol. Confirm rows and the no-match state change correctly.
-4. Use links in **Primary navigation** to visit **Accounts**, **Activity**, and **Market data**. Confirm each link opens its collapsed panel. Collapse **Account details**, then click **Accounts** again; it must reopen even if the URL hash is unchanged.
+3. Click **Positions** in **Primary navigation**. In the **Positions across accounts** region, confirm separate `VTI` rows identify Schwab and Fidelity. Set **Position account** to one account, then reset it; search **Search positions** for `VTI`, then for a nonmatching symbol. Confirm rows and the no-match state change correctly.
+4. Use links in **Primary navigation** to visit **Accounts**, **Activity**, and **Market data**. Confirm each link shows only its own page, marks itself current, and changes the URL hash. Use the browser's Back button and confirm the previous page returns. Each page keeps its unsaved input while another page is shown.
 5. Under Market data, search **Search instruments** for `VTI`, click **Search**, select the VTI result, and inspect the **Instrument quote** region. Confirm fixture source, instrument identity, observed time, and prices or explicit unavailable values.
 6. Reload the dashboard. Confirm the saved accounts and positions survive without a second refresh. This verifies the persisted path alongside the UI.
 7. Inspect at 1440×1000 and 375×900 when viewport control exists. Verify the navigation wraps, the document fits the viewport, and wide tables scroll within their own regions. Inspect chart labels/markers, keyboard focus, and uncaught browser errors. Mark unsupported viewport/console/screenshot checks `BLOCKED`, never silently passed.

@@ -17,7 +17,7 @@ in this workflow.
    return, with trading permission still disabled. For SnapTrade, reconnecting at
    the provider and **Verify and restore connection** are separate required steps;
    fixture-only browser runs cannot prove the external portal journey.
-5. Collapse Connections and click its navigation link again; verify reopening.
+5. Open another page and click **Connections** again; verify the page returns.
    Inspect desktop/mobile wrapping and browser errors. Record screenshots.
 
 Version conflicts, remote authorization revocation, malformed/cross-account

@@ -11,7 +11,7 @@
 
 ## How to get to it (user POV)
 
-Open the dashboard, click **Refresh portfolio**, and use **Overview** or **Accounts** in **Primary navigation**. Expand **Portfolio breakdown & recorded history** for allocations, contributions and raw history. Accounts navigation opens **Account details**.
+Open the dashboard, click **Refresh portfolio**, and use **Overview** or **Accounts** in **Primary navigation**. Expand **Portfolio breakdown & recorded history** for allocations, contributions and raw history. Accounts navigation shows the **Accounts** page.
 
 ## Driving it with browser automation
 
@@ -20,7 +20,7 @@ Open the dashboard, click **Refresh portfolio**, and use **Overview** or **Accou
 3. Change **Inspect recorded snapshot** with keyboard/range input. Verify date, original exact decimal value, and account coverage change together. Inspect the known seeded gap and the partial point; verify breaks and the hollow-point coverage explanation. Hover a point when supported and compare its readout.
 4. Expand **Portfolio breakdown & recorded history**. Verify the table shows gaps and the partial row as **Incomplete**. Confirm chart and table agree on recorded dates/values. This is value history, not investment return.
 5. Click **Accounts**, open a fixture account, filter **Filter holdings** to `VTI`, and clear it. Exercise **Asset class**, **Sort by Quantity**, and **Sort by Gain/loss**. Confirm missing quotes/cost basis display **Unavailable**, not zero.
-6. Collapse **Account details** and click **Accounts** again without changing hash. Verify it opens. Reload and confirm the saved record persists.
+6. Reload on `#accounts` and confirm the **Accounts** page opens directly and the saved record persists.
 7. For stale/partial/failed refresh changes, use separately labeled fixture fault injection or relevant API/component tests. Verify retained data is flagged, missing coverage is visible, and retries do not silently erase prior records. For a history-endpoint failure, keep the overview successful and confirm **Portfolio history is unavailable** appears.
 
 ## Gotchas

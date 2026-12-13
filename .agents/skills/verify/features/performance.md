@@ -13,7 +13,7 @@ Use `start --history` so the fixture accounts have 43 seeded days plus the refre
 
 ## How to get to it (user POV)
 
-Click **Performance** in **Primary navigation**; it opens the collapsed **Performance** panel.
+Click **Performance** in **Primary navigation**; it shows the **Performance** page.
 
 ## Driving it with browser automation
 

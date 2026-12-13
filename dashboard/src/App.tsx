@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import {
   useMutation,
   useQuery,
@@ -26,51 +26,50 @@ import { StrategiesSection } from "./features/strategies/StrategiesSection";
 import { RecordStrip } from "./features/record/RecordStrip";
 import { ExecutionStatus, TradeSection, TradingSettingsPanel } from "./features/trading/TradingPanels";
 
-function revealSection(id: string) {
-  const target = document.getElementById(id);
-  let parent = target?.parentElement;
-  while (parent) {
-    if (parent instanceof HTMLDetailsElement) parent.open = true;
-    parent = parent.parentElement;
-  }
-  target?.scrollIntoView?.({ block: "start" });
+const PAGE_GROUPS = [
+  ["Portfolio", [["overview", "Overview"], ["positions", "Positions"], ["accounts", "Accounts"], ["activity", "Activity"]]],
+  ["Trading", [["trade", "Trade"], ["orders", "Orders"], ["market-data", "Market data"]]],
+  ["Desk", [["strategies", "Strategies"], ["research", "Research"], ["performance", "Performance"]]],
+  ["Setup", [["connections", "Connections"], ["settings", "Settings"]]],
+] as const;
+
+type PageId = (typeof PAGE_GROUPS)[number][1][number][0];
+
+const PAGE_IDS: readonly string[] = PAGE_GROUPS.flatMap(([, pages]) => pages.map(([id]) => id));
+
+function currentPage(): PageId {
+  const id = window.location.hash.slice(1);
+  return PAGE_IDS.includes(id) ? (id as PageId) : "overview";
 }
 
-function Navigation() {
-  const [hash, setHash] = useState(window.location.hash || "#overview");
+function usePage() {
+  const [page, setPage] = useState(currentPage);
+  const [visited, setVisited] = useState<ReadonlySet<PageId>>(() => new Set([page]));
   useEffect(() => {
     const update = () => {
-      setHash(window.location.hash || "#overview");
-      revealSection(window.location.hash.slice(1));
+      const next = currentPage();
+      setPage(next);
+      setVisited((seen) => (seen.has(next) ? seen : new Set(seen).add(next)));
+      window.scrollTo?.(0, 0);
     };
-    update();
     window.addEventListener("hashchange", update);
     return () => window.removeEventListener("hashchange", update);
   }, []);
+  return { page, visited };
+}
+
+function Navigation({ page }: { page: PageId }) {
   return (
     <nav aria-label="Primary navigation">
-      {[
-        ["overview", "Overview"],
-        ["positions", "Positions"],
-        ["accounts", "Accounts"],
-        ["connections", "Connections"],
-        ["activity", "Activity"],
-        ["orders", "Orders"],
-        ["market-data", "Market data"],
-        ["strategies", "Strategies"],
-        ["research", "Research"],
-        ["performance", "Performance"],
-        ["settings", "Settings"],
-        ["trade", "Trade"],
-      ].map(([id, label]) => (
-        <a
-          key={id}
-          href={`#${id}`}
-          onClick={() => revealSection(id)}
-          aria-current={hash === `#${id}` ? "location" : undefined}
-        >
-          {label}
-        </a>
+      {PAGE_GROUPS.map(([group, pages]) => (
+        <Fragment key={group}>
+          <span className="nav-group">{group}</span>
+          {pages.map(([id, label]) => (
+            <a key={id} href={`#${id}`} aria-current={page === id ? "page" : undefined}>
+              {label}
+            </a>
+          ))}
+        </Fragment>
       ))}
     </nav>
   );
@@ -78,6 +77,13 @@ function Navigation() {
 
 export function App() {
   const queryClient = useQueryClient();
+  const { page, visited } = usePage();
+  const renderPage = (id: PageId, children: () => ReactNode) =>
+    visited.has(id) && (
+      <div className="page" data-page={id} hidden={page !== id}>
+        {children()}
+      </div>
+    );
   const health = useQuery({ queryKey: ["health"], queryFn: getHealth });
   const accounts = useQuery({ queryKey: ["accounts"], queryFn: getAccounts });
   const latestRefresh = useQuery({
@@ -113,7 +119,7 @@ export function App() {
   return (
     <div className="app-shell">
       <aside className="side-rail">
-        <a className="wordmark" href="#top">
+        <a className="wordmark" href="#overview">
           <span className="wordmark-mark">P</span>
           <span>
             Portfolio
@@ -121,7 +127,7 @@ export function App() {
             <em>record</em>
           </span>
         </a>
-        <Navigation />
+        <Navigation page={page} />
         <div className="rail-footer">
           <span
             className={`connection-dot ${health.isError ? "connection-error" : health.isPending ? "connection-pending" : ""}`}
@@ -137,13 +143,7 @@ export function App() {
       </aside>
       <main id="top" className="main-content">
         <header className="page-header">
-          <div>
-            <p className="kicker">Your investments, together</p>
-            <h1>Portfolio Dashboard</h1>
-            <p className="lede">
-              A clear view across all your accounts.
-            </p>
-          </div>
+          <h1>Portfolio Dashboard</h1>
           <button
             className="refresh-button"
             disabled={refresh.isPending}
@@ -154,12 +154,6 @@ export function App() {
             {refresh.isPending ? "Refreshing…" : "Refresh portfolio"}
           </button>
         </header>
-        <RecordStrip
-          refresh={shownRefresh}
-          accounts={accounts.data?.accounts}
-          loading={latestRefresh.isPending || accounts.isPending}
-          unavailable={latestRefresh.isError || accounts.isError}
-        />
         {shownRefresh?.warnings.map((w) => (
           <p
             className={
@@ -171,63 +165,54 @@ export function App() {
             {w}
           </p>
         ))}
-        {refresh.isError && (
+        {(refresh.isError || refresh.data?.refresh.status === "failed") && (
           <p className="inline-alert" role="alert">
             Refresh failed. Your saved data is unchanged.
           </p>
         )}
-        <OverviewSection
-          overview={overviewQuery.data?.overview}
-          history={overviewHistoryQuery.data?.history ?? overviewQuery.data?.overview.history}
-          loading={overviewQuery.isPending}
-          error={overviewQuery.isError}
-          historyLoading={overviewHistoryQuery.isPending}
-          historyError={overviewHistoryQuery.isError}
-        />
-        <PositionsSection accounts={accounts.data?.accounts} loading={accounts.isPending} error={accounts.isError} />
-        <details className="workspace-panel">
-          <summary>Connections</summary>
-          <ConnectionsSection />
-        </details>
-        <details className="workspace-panel">
-          <summary>Account details</summary>
+        {renderPage("overview", () => (
+          <>
+            <RecordStrip
+              refresh={shownRefresh}
+              accounts={accounts.data?.accounts}
+              loading={latestRefresh.isPending || accounts.isPending}
+              unavailable={latestRefresh.isError || accounts.isError}
+            />
+            <OverviewSection
+              overview={overviewQuery.data?.overview}
+              history={overviewHistoryQuery.data?.history ?? overviewQuery.data?.overview.history}
+              loading={overviewQuery.isPending}
+              error={overviewQuery.isError}
+              historyLoading={overviewHistoryQuery.isPending}
+              historyError={overviewHistoryQuery.isError}
+            />
+          </>
+        ))}
+        {renderPage("positions", () => (
+          <PositionsSection accounts={accounts.data?.accounts} loading={accounts.isPending} error={accounts.isError} />
+        ))}
+        {renderPage("accounts", () => (
           <AccountsSection
             accounts={accounts.data?.accounts}
             capabilities={tradingStatus.data?.accounts}
             loading={accounts.isPending}
             error={accounts.isError}
           />
-        </details>
-        <details className="workspace-panel">
-          <summary>Activity</summary>
-          <ActivitySection accounts={accounts.data?.accounts ?? []} />
-        </details>
-        <details className="workspace-panel">
-          <summary>Orders</summary>
-          <OrdersSection accounts={accounts.data?.accounts ?? []} />
-        </details>
-        <details className="workspace-panel">
-          <summary>Market data</summary>
-          <MarketDataSection accounts={accounts.data?.accounts ?? []} />
-        </details>
-        <details className="workspace-panel">
-          <summary>Strategies</summary>
-          <StrategiesSection />
-        </details>
-        <details className="workspace-panel">
-          <summary>Research</summary>
-          <ResearchSection />
-        </details>
-        <details className="workspace-panel">
-          <summary>Performance</summary>
-          <PerformanceSection />
-        </details>
-        <details className="workspace-panel">
-          <summary>Trading &amp; settings</summary>
-          <ExecutionStatus status={tradingStatus.data} loading={tradingStatus.isPending} unavailable={tradingStatus.isError} />
-          <TradingSettingsPanel />
-          <TradeSection accounts={accounts.data?.accounts ?? []} />
-        </details>
+        ))}
+        {renderPage("activity", () => <ActivitySection accounts={accounts.data?.accounts ?? []} />)}
+        {renderPage("trade", () => <TradeSection accounts={accounts.data?.accounts ?? []} />)}
+        {renderPage("orders", () => <OrdersSection accounts={accounts.data?.accounts ?? []} />)}
+        {renderPage("market-data", () => <MarketDataSection accounts={accounts.data?.accounts ?? []} />)}
+        {renderPage("strategies", () => <StrategiesSection />)}
+        {renderPage("research", () => <ResearchSection />)}
+        {renderPage("performance", () => <PerformanceSection />)}
+        {renderPage("connections", () => <ConnectionsSection />)}
+        {renderPage("settings", () => (
+          <>
+            <ExecutionStatus status={tradingStatus.data} loading={tradingStatus.isPending} unavailable={tradingStatus.isError} />
+            <TradingSettingsPanel />
+          </>
+        ))}
       </main>
     </div>
   );
