@@ -118,12 +118,14 @@ class PilotScheduleStore:
             session.flush()
             return _pilot(record)
 
-    def claim(self, strategy_id: str, day: date) -> bool:
-        """Spends the one attempt; any other caller, that day or later, gets False."""
+    def claim(self, pilot: PilotSchedule) -> bool:
+        """Spends the one attempt of this exact approval; anyone else gets False."""
         return self._set(
             {"attempted_at": self._db.now()},
-            PilotScheduleRecord.strategy_id == strategy_id,
-            PilotScheduleRecord.trading_date == day,
+            PilotScheduleRecord.strategy_id == pilot.strategy_id,
+            PilotScheduleRecord.strategy_revision == pilot.strategy_revision,
+            PilotScheduleRecord.mandate_id == pilot.mandate_id,
+            PilotScheduleRecord.trading_date == pilot.trading_date,
             PilotScheduleRecord.attempted_at.is_(None),
         )
 

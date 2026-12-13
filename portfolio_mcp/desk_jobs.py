@@ -580,7 +580,7 @@ class DeskScheduler:
                 return "skipped", {"code": "pilot_not_designated_date"}
             if pilot.strategy_revision != schedule.revision:
                 return "skipped", {"code": "pilot_revision_mismatch"}
-            if not self._pilots.claim(schedule.strategy_id, today):
+            if not self._pilots.claim(pilot):
                 return "skipped", {"code": "pilot_already_attempted"}
         mandates = [
             mandate
