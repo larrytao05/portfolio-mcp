@@ -10,7 +10,7 @@
 
 ## How to get to it (user POV)
 
-Click **Settings** or **Trade** in **Primary navigation**. Both open **Trading & settings**. The helper constructs fixture portfolio/quotes and the app's default fake execution provider, using a new database.
+Click **Settings** in **Primary navigation** for **Execution status** and **Trading safeguards**, or **Trade** for **Trade review**; they are separate pages. The helper constructs fixture portfolio/quotes and the app's default fake execution provider, using a new database.
 
 ## Driving it with browser automation
 

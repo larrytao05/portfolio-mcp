@@ -13,7 +13,7 @@ An unseeded run proves the empty state. For data, run [`check_memos.py`](memos.m
 
 ## How to get to it (user POV)
 
-Click **Research** in **Primary navigation**; it opens the collapsed **Research** panel.
+Click **Research** in **Primary navigation**; it shows the **Research** page.
 
 ## Driving it with browser automation
 

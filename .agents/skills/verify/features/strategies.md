@@ -25,7 +25,7 @@ It refreshes the fixture portfolio, creates one enabled `buy_and_hold` mandate o
 
 ## How to get to it (user POV)
 
-Click **Strategies** in **Primary navigation**; it opens the collapsed **Strategies** panel.
+Click **Strategies** in **Primary navigation**; it shows the **Strategies** page.
 
 ## Driving it with browser automation
 
@@ -43,7 +43,7 @@ Click **Strategies** in **Primary navigation**; it opens the collapsed **Strateg
 12. Authored backtest. In the `my-trend` **Run backtest** form (no settings besides dates, cash and costs; it says it runs the saved rules of revision 1) set Start date `2023-01-01` and click **Run backtest**. Confirm **Recorded trial #1.**, two chart lines, Parameters `Saved rules, revision 1`, and metrics equal to a `moving_average_trend` run with Symbols `SPY,TLT`, Moving average days `50` over the same dates: the same rules through either path must agree. `GET /api/backtest-runs?strategy=my-trend` must show `strategy` `rules`, `strategy_revision` `1`.
 13. Revisions. Click **Edit as new revision**: Name is disabled and the form says it starts from the revision shown and holds that revision's rules. Set the days to `100`, review, **Save as revision 2**. Confirm **Rules · revision 2**, a **Revision** picker with `2 (latest)` and `1`; picking `1` shows the 50-day text and description again, unchanged, and the backtest form then names revision 1; **Edit as new revision** from there starts from revision 1's 50 days and still saves as the next number. Saving the unchanged latest again shows **Not saved: Nothing changed since revision 2**.
 14. Authoring rejections: Name `buy_and_hold` shows **Not saved: That name belongs to a built-in strategy**; unticking every symbol shows **Rules not accepted: Choose 1 to 20 symbols**; a buy condition that **crosses above** with no sell condition is refused naming the sell condition. Nothing is saved in any of these: the strategy count does not change.
-15. At 375×900 confirm the authoring form's condition rows wrap, the list stacks above the detail and the document does not widen. Confirm the other panels are still collapsed and the common path is unaffected.
+15. At 375×900 confirm the authoring form's condition rows wrap, the list stacks above the detail and the document does not widen. Confirm the common path is unaffected.
 
 16. Mandate forms (seeded run). In the Fidelity mandate region confirm **Approved** and Strategy revision **Not pinned** (the seed creates it before any revision exists). Click **Revoke approval**: the badge reads **Awaiting approval** and `GET /api/mandates` shows only `enabled`, `version` and `updated_at` changed. Approve it again, click **Edit terms**, set Max daily orders `3`, **Save mandate**: the badge returns to **Awaiting approval**, the value reads `3`, and the revision is still unpinned. Click **Approve mandate**: **Approved**, and `GET /api/strategy-schedules` is still empty.
 17. Click **New mandate**. Account offers only accounts without a mandate for this strategy; Strategy revision lists `Revision 2 · symbol=QQQ` and `Revision 1 · symbol=SPY`. Pick revision 1, enter Allowed symbols `spy`, **Save mandate**: a second mandate region appears, **Awaiting approval**, Revision 1, `SPY`, and the API agrees.

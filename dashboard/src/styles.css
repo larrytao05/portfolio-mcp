@@ -1079,10 +1079,14 @@ select {
 .positions-table td.identity-column { min-width: 160px; }
 .positive-value { color: var(--positive); }
 .negative-value { color: var(--danger); }
-.workspace-panel { margin-top: 16px; border: 1px solid var(--line); border-radius: 8px; background: white; padding: 18px 24px; }
-.workspace-panel > summary { cursor: pointer; font-size: 14px; font-weight: 500; }
-.workspace-panel .content-section { margin-top: 24px; }
-.workspace-panel .section-heading h2 { font-size: 18px; }
+.page-header { align-items: center; }
+.page-header h1 { margin-bottom: 0; }
+@media (min-width: 701px) {
+  .side-rail nav { margin-top: 36px; gap: 2px; overflow-y: auto; }
+  .side-rail nav a { padding: 8px 9px; }
+}
+.nav-group { margin: 14px 0 4px 11px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.nav-group:first-child { margin-top: 0; }
 .allocations-grid { grid-template-columns: minmax(0, 1fr); }
 .status { border-radius: 4px; }
 input, select { border-radius: 5px; }
@@ -1094,7 +1098,6 @@ input, select { border-radius: 5px; }
   .chart-axis { min-width: 84px; font-size: 10px; }
   .range-buttons { gap: 0; width: 100%; justify-content: space-between; }
   .range-buttons button { padding: 7px 9px; }
-  .workspace-panel { padding: 16px; }
   .positions-controls label:first-child { flex: auto; }
   .record-strip { flex-wrap: wrap; padding: 12px; }
   .positions-controls label { width: 100%; }
