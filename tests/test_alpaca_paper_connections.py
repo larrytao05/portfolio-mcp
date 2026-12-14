@@ -456,13 +456,96 @@ def test_downgrade_is_refused_only_while_keys_are_stored(tmp_path) -> None:
 
 def test_one_revoked_connection_does_not_hide_the_others(tmp_path) -> None:
     desk = Desk(tmp_path)
-    desk.link(desk.user_a, A_KEY, A_SECRET)
+    a = desk.link(desk.user_a, A_KEY, A_SECRET).json()["connection"]
     b = desk.link(desk.user_a, B_KEY, B_SECRET).json()["connection"]
     desk.broker.accounts.pop(A_KEY)
     store, resolver = _resolver(desk, _cipher(1), desk.user_a)
-    accounts = asyncio.run(ProviderRegistry(store, {}, resolver).list_accounts())
-    assert [account.id for account in accounts] == [b["account_id"]]
-    desk.broker.accounts.pop(B_KEY)
-    _, fresh = _resolver(desk, _cipher(1), desk.user_a)
+    registry = ProviderRegistry(store, {}, resolver)
+    accounts = asyncio.run(registry.list_accounts())
+    assert {account.id for account in accounts} == {
+        a["account_id"],
+        b["account_id"],
+    }
+    asyncio.run(registry.get_holdings(b["account_id"]))
     with pytest.raises(ProviderError):
-        asyncio.run(ProviderRegistry(store, {}, fresh).list_accounts())
+        asyncio.run(registry.get_holdings(a["account_id"]))
+    refreshed = desk.as_user(desk.user_a).post("/api/refresh").json()["refresh"]
+    assert refreshed["status"] == "partial"
+
+
+def _enable_trading(desk: Desk, user_id: str) -> None:
+    with desk.database.for_user(user_id).sessions.begin() as session:
+        session.execute(text("UPDATE account_routes SET trade_enabled = 1"))
+
+
+def test_submission_holds_the_connection_until_the_broker_answers(tmp_path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    desk = Desk(tmp_path)
+    a = desk.link(desk.user_a, A_KEY, A_SECRET).json()["connection"]
+    desk.link(desk.user_b, B_KEY, B_SECRET)
+    store = desk.store(desk.user_a)
+    _enable_trading(desk, desk.user_a)
+    route = store.account_route(a["account_id"])
+    assert route is not None
+    entered, release = Event(), Event()
+
+    def dispatch():
+        entered.set()
+        assert release.wait(5)
+        return 200, {"id": "order-1"}
+
+    client = desk.as_user(desk.user_a)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        inflight = pool.submit(store.dispatch_submission, route, dispatch)
+        assert entered.wait(5)
+        replaced = client.put(
+            f"/api/connections/{a['connection_id']}/credentials",
+            json={"api_key": A2_KEY, "secret_key": A2_SECRET, "version": 1},
+        )
+        disconnected = client.post(f"/api/connections/{a['connection_id']}/disconnect")
+        b_routes = desk.store(desk.user_b).account_routes()
+        release.set()
+        assert inflight.result() == (200, {"id": "order-1"})
+    assert replaced.status_code == 409
+    assert disconnected.status_code == 409
+    assert b_routes and b_routes[0].active
+
+
+def test_submission_with_replaced_keys_never_reaches_the_broker(tmp_path) -> None:
+    from portfolio_mcp.execution import ExecutionPreflightError
+
+    desk = Desk(tmp_path)
+    a = desk.link(desk.user_a, A_KEY, A_SECRET).json()["connection"]
+    store = desk.store(desk.user_a)
+    _enable_trading(desk, desk.user_a)
+    stale = store.account_route(a["account_id"])
+    assert stale is not None
+    replaced = desk.as_user(desk.user_a).put(
+        f"/api/connections/{a['connection_id']}/credentials",
+        json={"api_key": A2_KEY, "secret_key": A2_SECRET, "version": 1},
+    )
+    assert replaced.status_code == 200
+    sent: list[str] = []
+    with pytest.raises(ExecutionPreflightError):
+        store.dispatch_submission(stale, lambda: (sent.append("POST"), (200, {}))[1])
+    assert sent == []
+
+
+def test_submission_transport_failure_stays_an_unknown_outcome(tmp_path) -> None:
+    from portfolio_mcp.execution import ExecutionPreflightError
+
+    desk = Desk(tmp_path)
+    a = desk.link(desk.user_a, A_KEY, A_SECRET).json()["connection"]
+    store = desk.store(desk.user_a)
+    _enable_trading(desk, desk.user_a)
+    route = store.account_route(a["account_id"])
+    assert route is not None
+
+    def timeout():
+        raise TimeoutError("broker timed out")
+
+    with pytest.raises(Exception) as raised:
+        store.dispatch_submission(route, timeout)
+    assert not isinstance(raised.value, ExecutionPreflightError)

@@ -518,6 +518,9 @@ def create_app(
                     cancel_dispatch=lambda dispatch: connections.dispatch_cancellation(
                         route, dispatch
                     ),
+                    submit_dispatch=lambda dispatch: connections.dispatch_submission(
+                        route, dispatch
+                    ),
                 )
             raise TradingValidationError(
                 "execution_unsupported", "This account cannot submit orders"

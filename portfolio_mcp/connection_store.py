@@ -82,6 +82,19 @@ class ConnectionStore:
     def dispatch_cancellation(
         self, route: AccountRoute, dispatch: Callable[[], tuple[int, object]]
     ) -> tuple[int, object]:
+        return self._dispatch_owned(route, dispatch, "cancellation")
+
+    def dispatch_submission(
+        self, route: AccountRoute, dispatch: Callable[[], tuple[int, object]]
+    ) -> tuple[int, object]:
+        return self._dispatch_owned(route, dispatch, "submission")
+
+    def _dispatch_owned(
+        self,
+        route: AccountRoute,
+        dispatch: Callable[[], tuple[int, object]],
+        action: str,
+    ) -> tuple[int, object]:
         try:
             with self._claim_connection(route.connection_id):
                 current = self.account_route(route.account_id)
@@ -96,7 +109,7 @@ class ConnectionStore:
                     or current.environment != PAPER
                 ):
                     raise ExecutionPreflightError(
-                        "Account route changed before cancellation"
+                        f"Account route changed before {action}"
                     )
                 return dispatch()
         except ConnectionBusyError:

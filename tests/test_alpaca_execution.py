@@ -65,6 +65,7 @@ def provider(transport):
         "upstream-1",
         transport,
         dispatch_guard=lambda _: None,
+        submit_dispatch=lambda dispatch: dispatch(),
         cancel_dispatch=lambda dispatch: dispatch(),
     )
 
@@ -352,6 +353,7 @@ def test_quote_deadline_and_guard_rechecked_after_account_request():
         "upstream-1",
         transport,
         dispatch_guard=lambda _: None,
+        submit_dispatch=lambda dispatch: dispatch(),
         clock=lambda: clock[0],
     )
     with pytest.raises(ExecutionPreflightError):
@@ -370,6 +372,7 @@ def test_quote_deadline_and_guard_rechecked_after_account_request():
         "upstream-1",
         transport,
         dispatch_guard=blocked,
+        submit_dispatch=lambda dispatch: dispatch(),
         clock=lambda: now,
     )
     with pytest.raises(ExecutionPreflightError):
@@ -394,6 +397,7 @@ def test_guard_delay_cannot_expire_quote_before_post():
         "upstream-1",
         transport,
         dispatch_guard=delayed_guard,
+        submit_dispatch=lambda dispatch: dispatch(),
         clock=lambda: clock[0],
     )
     with pytest.raises(ExecutionPreflightError):
