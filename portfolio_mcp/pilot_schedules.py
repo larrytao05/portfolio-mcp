@@ -8,9 +8,9 @@ from typing import cast
 from sqlalchemy import or_, select, update
 from sqlalchemy.engine import CursorResult
 
-from portfolio_mcp.database import Database
 from portfolio_mcp.mandates import MANDATE_ENVIRONMENTS, MandateError, MandateService
 from portfolio_mcp.schema import PilotScheduleRecord
+from portfolio_mcp.tenancy import ScopedDatabase
 
 PILOT_SYMBOL = "SPY"
 PILOT_QUANTITY = Decimal(1)
@@ -58,12 +58,12 @@ def pilot_order_permitted(
 
 
 class PilotScheduleStore:
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: ScopedDatabase) -> None:
         self._db = database
 
     def get(self, strategy_id: str) -> PilotSchedule | None:
         with self._db.sessions() as session:
-            record = session.get(PilotScheduleRecord, strategy_id)
+            record = session.get(PilotScheduleRecord, (self._db.user_id, strategy_id))
             return _pilot(record) if record is not None else None
 
     def list(self) -> list[PilotSchedule]:
@@ -103,7 +103,11 @@ class PilotScheduleStore:
         if trading_date < today:
             raise MandateError("validation_error", "trading_date is in the past")
         with self._db.sessions.begin() as session:
-            record = session.get(PilotScheduleRecord, strategy_id, with_for_update=True)
+            record = session.get(
+                PilotScheduleRecord,
+                (self._db.user_id, strategy_id),
+                with_for_update=True,
+            )
             if record is None:
                 record = PilotScheduleRecord(strategy_id=strategy_id)
                 session.add(record)

@@ -6,7 +6,6 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import or_, select, update
 from sqlalchemy.engine import CursorResult
 
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import OrderState
 from portfolio_mcp.portfolio_risk import PortfolioSnapshot, RiskLimits
 from portfolio_mcp.schema import (
@@ -18,6 +17,7 @@ from portfolio_mcp.schema import (
     RiskLimitsRecord,
 )
 from portfolio_mcp.schema_dialect import upsert_insert
+from portfolio_mcp.tenancy import ScopedDatabase
 
 MARKET_TIME_ZONE = ZoneInfo("America/New_York")
 _OPEN_STATES = (
@@ -62,7 +62,7 @@ def parse_bound(
     return parsed
 
 
-def risk_limits(db: Database) -> tuple[RiskLimits, int, datetime | None]:
+def risk_limits(db: ScopedDatabase) -> tuple[RiskLimits, int, datetime | None]:
     with db.sessions() as session:
         record = session.get(RiskLimitsRecord, 1)
         if record is None:
@@ -79,7 +79,7 @@ def risk_limits(db: Database) -> tuple[RiskLimits, int, datetime | None]:
 
 
 def replace_risk_limits(
-    db: Database,
+    db: ScopedDatabase,
     *,
     max_position_weight: str | None,
     max_daily_loss_pct: str | None,
@@ -125,7 +125,7 @@ def replace_risk_limits(
             )
 
 
-def risk_limits_dict(db: Database) -> dict[str, object]:
+def risk_limits_dict(db: ScopedDatabase) -> dict[str, object]:
     limits, version, updated_at = risk_limits(db)
 
     def text(value: Decimal | None) -> str | None:
@@ -141,7 +141,10 @@ def risk_limits_dict(db: Database) -> dict[str, object]:
 
 
 def account_snapshot(
-    db: Database, account_id: str, now: datetime, exclude_draft_id: str | None = None
+    db: ScopedDatabase,
+    account_id: str,
+    now: datetime,
+    exclude_draft_id: str | None = None,
 ) -> PortfolioSnapshot | None:
     """Saved equity, holdings and orders not yet in them; None when unknown or stale."""
     today = now.astimezone(MARKET_TIME_ZONE).date()
@@ -225,7 +228,7 @@ def account_snapshot(
     )
 
 
-def own_order_ids(db: Database, account_id: str) -> set[str]:
+def own_order_ids(db: ScopedDatabase, account_id: str) -> set[str]:
     """Broker and client order ids of every order this app placed on the account."""
     with db.sessions() as session:
         rows = session.execute(

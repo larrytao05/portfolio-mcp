@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
@@ -24,7 +24,6 @@ from portfolio_mcp.backtest.rules import RULES_STRATEGY
 from portfolio_mcp.backtest.runs import load_history
 from portfolio_mcp.backtest.strategies import STRATEGIES
 from portfolio_mcp.bot_tokens import CRON_ROUTE
-from portfolio_mcp.database import Database
 from portfolio_mcp.desk_alerts import (
     CALENDAR_UNAVAILABLE,
     JOB_NOT_FINISHED,
@@ -59,7 +58,12 @@ from portfolio_mcp.strategy_revisions import (
     params_json,
     resolve_revision,
 )
+from portfolio_mcp.tenancy import ScopedDatabase
 from portfolio_mcp.trading_service import TradingValidationError
+
+if TYPE_CHECKING:
+    from portfolio_mcp.api.services import UserServices
+
 
 PREMARKET = time(8, 30)
 RECONCILE_AFTER_CLOSE = timedelta(minutes=30)
@@ -168,7 +172,8 @@ def _same_revision(
     session: Session, record: StrategyScheduleRecord, factory: str, strategy: Strategy
 ) -> bool:
     pinned = session.get(
-        StrategyRevisionRecord, (record.strategy_id, record.strategy_revision)
+        StrategyRevisionRecord,
+        (record.user_id, record.strategy_id, record.strategy_revision),
     )
     return (
         pinned is not None
@@ -180,7 +185,7 @@ def _same_revision(
 class DeskJobStore:
     def __init__(
         self,
-        database: Database,
+        database: ScopedDatabase,
         strategies: Mapping[str, Callable[..., Strategy]] = STRATEGIES,
     ) -> None:
         self._db = database
@@ -201,7 +206,8 @@ class DeskJobStore:
         """The schedule with the factory and params of the revision it names."""
         with self._db.sessions() as session:
             pinned = session.get(
-                StrategyRevisionRecord, (schedule.strategy_id, schedule.revision)
+                StrategyRevisionRecord,
+                (self._db.user_id, schedule.strategy_id, schedule.revision),
             )
         if pinned is None:
             raise DeskJobError("validation_error", "strategy_revision does not exist")
@@ -246,7 +252,9 @@ class DeskJobStore:
                     self._db.now(),
                 )
             encoded = json.dumps(dict(schedule.params), sort_keys=True)
-            record = session.get(StrategyScheduleRecord, schedule.strategy_id)
+            record = session.get(
+                StrategyScheduleRecord, (self._db.user_id, schedule.strategy_id)
+            )
             if record is None:
                 record = StrategyScheduleRecord(strategy_id=schedule.strategy_id)
                 session.add(record)
@@ -346,7 +354,7 @@ class DeskJobStore:
 class DeskScheduler:
     def __init__(
         self,
-        database: Database,
+        database: ScopedDatabase,
         store: DeskJobStore,
         calendar: MarketCalendar,
         clock: Callable[[], datetime],
@@ -761,13 +769,19 @@ class StrategyScheduleRequest(BaseModel):
 
 
 def register_desk_job_routes(
-    app: FastAPI, store: DeskJobStore, scheduler: DeskScheduler, alerts: DeskAlerts
+    app: FastAPI,
+    services: Callable[[], "UserServices"],
+    owner_services: Callable[[], "UserServices | None"],
 ) -> None:
     # The scheduler calls GET with the cron secret; the owner may trigger POST.
     # The cron secret is not the owner: GET reports job names and statuses only.
     @app.get(CRON_ROUTE)
     async def cron_tick() -> Detail:
-        result = await scheduler.tick()
+        # Until each user has their own schedule, the scheduler runs only the owner.
+        owner = owner_services()
+        if owner is None:
+            return {"status": "owner_unbound", "ran": []}
+        result = await owner.scheduler.tick()
         ran = [
             {"job": run["job"], "key": run["key"], "status": run["status"]}
             for run in result["ran"]  # type: ignore[union-attr]
@@ -776,35 +790,40 @@ def register_desk_job_routes(
 
     @app.post(CRON_ROUTE)
     async def tick() -> Detail:
-        return await scheduler.tick()
+        user = services()
+        if not user.db.is_legacy_owner:
+            raise HTTPException(status_code=403, detail="Scheduled jobs are owner-only")
+        return await user.scheduler.tick()
 
     @app.get("/api/jobs/runs")
     async def job_runs(trading_date: date | None = None) -> Detail:
-        day = trading_date or store.latest_trading_date()
+        day = trading_date or services().desk_jobs.latest_trading_date()
         return {
             "trading_date": day.isoformat() if day is not None else None,
-            "runs": store.runs(day) if day is not None else [],
+            "runs": services().desk_jobs.runs(day) if day is not None else [],
         }
 
     @app.get("/api/jobs/alerts")
     async def job_alerts(trading_date: date | None = None) -> Detail:
-        day = trading_date or store.latest_trading_date()
+        day = trading_date or services().desk_jobs.latest_trading_date()
         return {
             "trading_date": day.isoformat() if day is not None else None,
-            "channel": alerts.channel,
-            "alerts": alerts.list(day) if day is not None else [],
+            "channel": services().alerts.channel,
+            "alerts": services().alerts.list(day) if day is not None else [],
         }
 
     @app.get("/api/strategy-schedules")
     async def list_schedules() -> Detail:
-        return {"schedules": [item.to_dict() for item in store.schedules()]}
+        return {
+            "schedules": [item.to_dict() for item in services().desk_jobs.schedules()]
+        }
 
     @app.put("/api/strategy-schedules/{strategy_id}")
     async def save_schedule(
         strategy_id: str, request: StrategyScheduleRequest
     ) -> Detail:
         try:
-            schedule = store.save_schedule(
+            schedule = services().desk_jobs.save_schedule(
                 StrategySchedule(
                     strategy_id,
                     request.strategy,

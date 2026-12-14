@@ -4,7 +4,6 @@ import pytest
 from sqlalchemy import event
 
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.overview import OverviewService
 from portfolio_mcp.portfolio_store import latest_refresh as load_latest_refresh
@@ -14,14 +13,15 @@ from portfolio_mcp.portfolio_store import (
     save_refresh,
 )
 from portfolio_mcp.refresh import PortfolioRefreshService
+from tests.tenant_support import owner_database
 
 
 @pytest.mark.asyncio
 async def test_overview_keeps_one_read_snapshot_during_a_committed_refresh(tmp_path):
     now = datetime(2026, 10, 2, 12, tzinfo=UTC)
     url = f"sqlite:///{tmp_path / 'snapshot.db'}"
-    reader = Database(url, clock=lambda: now)
-    writer = Database(url, clock=lambda: now + timedelta(minutes=1))
+    reader = owner_database(url, clock=lambda: now)
+    writer = owner_database(url, clock=lambda: now + timedelta(minutes=1))
     engine = reader.engine
     if engine.dialect.name == "sqlite":
         with engine.connect() as connection:
@@ -80,7 +80,7 @@ async def test_removed_account_coverage_at_same_provider_survives_repeat_and_ret
     from dataclasses import replace
 
     now = datetime(2026, 10, 2, 12, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'coverage.db'}", lambda: now)
+    database = owner_database(f"sqlite:///{tmp_path / 'coverage.db'}", lambda: now)
     provider = FixturePortfolioProvider()
     snapshots = [
         await provider.get_holdings(account.id)
@@ -126,8 +126,8 @@ async def test_provider_health_keeps_one_read_snapshot_during_committed_failure(
     now = datetime(2026, 10, 2, 12, tzinfo=UTC)
     later = now + timedelta(minutes=1)
     url = f"sqlite:///{tmp_path / 'health-snapshot.db'}"
-    reader = Database(url, lambda: now)
-    writer = Database(url, lambda: later)
+    reader = owner_database(url, lambda: now)
+    writer = owner_database(url, lambda: later)
     if reader.engine.dialect.name == "sqlite":
         with reader.engine.connect() as connection:
             connection.exec_driver_sql("PRAGMA journal_mode=WAL")
@@ -169,7 +169,7 @@ async def test_refresh_coverage_deduplicates_failures_and_retains_removed_provid
     from dataclasses import replace
 
     now = datetime(2026, 10, 2, 12, tzinfo=UTC)
-    database = Database(
+    database = owner_database(
         f"sqlite:///{tmp_path / 'deduplicated-coverage.db'}", lambda: now
     )
     provider = FixturePortfolioProvider()
@@ -228,7 +228,7 @@ async def test_unlinked_same_name_account_is_excluded_without_losing_saved_histo
     from portfolio_mcp.portfolio_store import account_detail, daily_values
 
     now = datetime(2026, 10, 2, 12, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'legacy.db'}", lambda: now)
+    database = owner_database(f"sqlite:///{tmp_path / 'legacy.db'}", lambda: now)
     provider = FixturePortfolioProvider()
     source = await provider.get_holdings("schwab-taxable-demo")
     legacy = replace(
@@ -259,7 +259,7 @@ async def test_unlinked_same_name_account_is_excluded_without_losing_saved_histo
 @pytest.mark.asyncio
 async def test_disconnected_saved_accounts_explain_why_totals_are_empty(tmp_path):
     now = datetime(2026, 10, 2, 12, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'disconnected.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'disconnected.db'}")
     provider = FixturePortfolioProvider()
     snapshot = await provider.get_holdings("schwab-taxable-demo")
     save_refresh(database, [snapshot], now, now, now.date())

@@ -4,11 +4,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import FixtureExecutionProvider
 from portfolio_mcp.fixtures import FixtureMarketDataProvider, FixturePortfolioProvider
 from portfolio_mcp.mcp_authorization import McpAuthorizationService
 from portfolio_mcp.refresh import PortfolioRefreshService
+from portfolio_mcp.tenancy import ScopedDatabase
 from portfolio_mcp.trading_safety import TradingGuard, TradingSettingsService
 from portfolio_mcp.trading_service import (
     OrderDraftService,
@@ -16,10 +16,11 @@ from portfolio_mcp.trading_service import (
     fixture_submission_validator,
 )
 from portfolio_mcp.trading_settings_store import replace_trading_settings
+from tests.tenant_support import owner_database
 
 
 class McpTradingContext(NamedTuple):
-    database: Database
+    database: ScopedDatabase
     provider: FixturePortfolioProvider
     market_data: FixtureMarketDataProvider
     drafts: OrderDraftService
@@ -31,7 +32,7 @@ class McpTradingContext(NamedTuple):
 
 async def setup_mcp_services(tmp_path: Path, now: datetime) -> McpTradingContext:
     db_url = f"sqlite:///{tmp_path / 'test.db'}"
-    repo = Database(db_url, clock=lambda: now)
+    repo = owner_database(db_url, clock=lambda: now)
     provider = FixturePortfolioProvider()
     await PortfolioRefreshService(provider, repo, clock=lambda: now).refresh()
     routes = ConnectionStore(repo)

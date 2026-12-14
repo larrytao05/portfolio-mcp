@@ -1,5 +1,6 @@
 import json
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -19,8 +20,8 @@ from pydantic import (
 from sqlalchemy import select
 
 from portfolio_mcp.bot_tokens import ROLES, BotRole, BotToken
-from portfolio_mcp.database import Database
 from portfolio_mcp.schema import ResearchThesisRecord
+from portfolio_mcp.tenancy import ScopedDatabase
 
 Regime = Literal["risk_on", "neutral", "defensive"]
 MAX_BODY_BYTES = 256_000
@@ -171,7 +172,7 @@ def _to_dict(record: ResearchThesisRecord) -> dict[str, object]:
 
 
 class MemoStore:
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: ScopedDatabase) -> None:
         self._db = database
 
     def parse(self, memo_role: str, payload: object) -> _DatedMemo:
@@ -312,7 +313,7 @@ def _error(status_code: int, code: str, message: str, **extra: object) -> JSONRe
     )
 
 
-def register_memo_routes(app: FastAPI, store: MemoStore) -> None:
+def register_memo_routes(app: FastAPI, store: Callable[[], MemoStore]) -> None:
     @app.post("/api/memos/{memo_role}", status_code=201)
     async def write_memo(memo_role: str, request: Request):
         if memo_role not in ROLES:
@@ -334,7 +335,7 @@ def register_memo_routes(app: FastAPI, store: MemoStore) -> None:
         except (ValueError, RecursionError):
             return _error(422, "invalid_memo", "The memo is not valid JSON")
         try:
-            memos = store.write(token, memo_role, payload)
+            memos = store().write(token, memo_role, payload)
         except MemoError as error:
             return _error(422, "invalid_memo", str(error), fields=error.errors)
         return {"memos": memos}
@@ -346,13 +347,13 @@ def register_memo_routes(app: FastAPI, store: MemoStore) -> None:
         limit: int = Query(default=100, ge=1, le=500),
         before_id: int | None = Query(default=None, ge=1),
     ) -> dict[str, object]:
-        memos = store.list(memo_role, symbol, limit, before_id)
+        memos = store().list(memo_role, symbol, limit, before_id)
         next_before_id = memos[-1]["id"] if len(memos) == limit else None
         return {"memos": memos, "next_before_id": next_before_id}
 
     @app.get("/api/memos/{memo_id}")
     async def get_memo(memo_id: int) -> dict[str, object]:
-        memo = store.get(memo_id)
+        memo = store().get(memo_id)
         if memo is None:
             raise HTTPException(status_code=404, detail="Memo not found")
         return {"memo": memo}

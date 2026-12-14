@@ -10,7 +10,6 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session
 
-from portfolio_mcp.database import Database
 from portfolio_mcp.models import (
     Account,
     AccountCapabilities,
@@ -47,9 +46,10 @@ from portfolio_mcp.schema import (
     RefreshRunRecord,
 )
 from portfolio_mcp.schema_dialect import begin_read_snapshot
+from portfolio_mcp.tenancy import ScopedDatabase
 
 
-def stored_account(db: Database, account_id: str) -> StoredAccount | None:
+def stored_account(db: ScopedDatabase, account_id: str) -> StoredAccount | None:
     with db.sessions() as session:
         record = session.get(AccountRecord, account_id)
         if record is None:
@@ -57,7 +57,7 @@ def stored_account(db: Database, account_id: str) -> StoredAccount | None:
         return _stored_account(record)
 
 
-def account_exists(db: Database, account_id: str) -> bool:
+def account_exists(db: ScopedDatabase, account_id: str) -> bool:
     with db.sessions() as session:
         return (
             session.scalar(
@@ -67,7 +67,7 @@ def account_exists(db: Database, account_id: str) -> bool:
         )
 
 
-def list_accounts(db: Database) -> list[StoredAccount]:
+def list_accounts(db: ScopedDatabase) -> list[StoredAccount]:
     with db.sessions() as session:
         return _list_accounts(session)
 
@@ -77,7 +77,7 @@ def _list_accounts(session: Session) -> list[StoredAccount]:
     return [_stored_account(record) for record in records]
 
 
-def list_positions(db: Database, account_id: str) -> list[StoredPosition] | None:
+def list_positions(db: ScopedDatabase, account_id: str) -> list[StoredPosition] | None:
     with db.sessions() as session:
         account = session.get(AccountRecord, account_id)
         if account is None:
@@ -90,7 +90,7 @@ def list_positions(db: Database, account_id: str) -> list[StoredPosition] | None
         return [_stored_position(record, account) for record in records]
 
 
-def account_detail(db: Database, account_id: str) -> AccountDetail | None:
+def account_detail(db: ScopedDatabase, account_id: str) -> AccountDetail | None:
     with db.sessions() as session:
         account = session.get(AccountRecord, account_id)
         if account is None:
@@ -117,7 +117,9 @@ def account_detail(db: Database, account_id: str) -> AccountDetail | None:
         )
 
 
-def account_capability(db: Database, account_id: str) -> AccountCapabilities | None:
+def account_capability(
+    db: ScopedDatabase, account_id: str
+) -> AccountCapabilities | None:
     with db.sessions() as session:
         account = session.get(AccountRecord, account_id)
         if account is None:
@@ -132,7 +134,7 @@ def account_capability(db: Database, account_id: str) -> AccountCapabilities | N
         )
 
 
-def current_capabilities(db: Database) -> list[AccountCapabilities]:
+def current_capabilities(db: ScopedDatabase) -> list[AccountCapabilities]:
     with db.sessions() as session:
         records = session.execute(
             select(AccountRecord, AccountCapabilityRecord)
@@ -154,7 +156,7 @@ def current_capabilities(db: Database) -> list[AccountCapabilities]:
         ]
 
 
-def provider_health(db: Database) -> list[ProviderHealth]:
+def provider_health(db: ScopedDatabase) -> list[ProviderHealth]:
     with db.sessions() as session:
         begin_read_snapshot(session)
         accounts = list(
@@ -195,7 +197,7 @@ def provider_health(db: Database) -> list[ProviderHealth]:
 
 
 def save_refresh(
-    db: Database,
+    db: ScopedDatabase,
     snapshots: list[HoldingsSnapshot],
     started_at: datetime,
     completed_at: datetime,
@@ -253,7 +255,7 @@ def save_refresh(
 
 
 def save_failed_refresh(
-    db: Database,
+    db: ScopedDatabase,
     started_at: datetime,
     completed_at: datetime,
     error_code: str,
@@ -279,7 +281,7 @@ def save_failed_refresh(
         return _refresh_result(run, outcomes)
 
 
-def daily_values(db: Database, account_id: str) -> list[DailyAccountValue] | None:
+def daily_values(db: ScopedDatabase, account_id: str) -> list[DailyAccountValue] | None:
     with db.sessions() as session:
         if session.get(AccountRecord, account_id) is None:
             return None
@@ -300,7 +302,7 @@ def daily_values(db: Database, account_id: str) -> list[DailyAccountValue] | Non
         ]
 
 
-def all_positions(db: Database) -> list[StoredPosition]:
+def all_positions(db: ScopedDatabase) -> list[StoredPosition]:
     with db.sessions() as session:
         return _all_positions(session)
 
@@ -316,7 +318,7 @@ def _all_positions(session: Session) -> list[StoredPosition]:
     ]
 
 
-def all_daily_values(db: Database) -> list[DailyAccountValue]:
+def all_daily_values(db: ScopedDatabase) -> list[DailyAccountValue]:
     with db.sessions() as session:
         return _all_daily_values(session)
 
@@ -340,7 +342,7 @@ def _all_daily_values(session: Session) -> list[DailyAccountValue]:
     ]
 
 
-def latest_refresh(db: Database) -> RefreshResult | None:
+def latest_refresh(db: ScopedDatabase) -> RefreshResult | None:
     with db.sessions() as session:
         return _latest_refresh(session)
 
@@ -355,7 +357,7 @@ def _latest_refresh(session: Session) -> RefreshResult | None:
 
 
 def list_activities(
-    db: Database,
+    db: ScopedDatabase,
     *,
     account_id: str | None = None,
     provider: str | None = None,
@@ -397,7 +399,7 @@ def list_activities(
 
 
 def _capability(
-    db: Database, record: AccountCapabilityRecord, account: AccountRecord
+    db: ScopedDatabase, record: AccountCapabilityRecord, account: AccountRecord
 ) -> AccountCapabilities:
     return AccountCapabilities(
         account_id=record.account_id,
@@ -796,7 +798,9 @@ def _save_transactions(
         record.currency = transaction.currency
 
 
-def read_portfolio_view(db: Database, *, included_only: bool = False) -> PortfolioView:
+def read_portfolio_view(
+    db: ScopedDatabase, *, included_only: bool = False
+) -> PortfolioView:
     with db.sessions() as session:
         begin_read_snapshot(session)
         accounts = _list_accounts(session)

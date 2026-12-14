@@ -59,6 +59,12 @@ class UserStore:
             )
             return _user(record) if record is not None else None
 
+    def enabled_ids(self) -> list[str]:
+        with self._db.sessions() as session:
+            return list(
+                session.scalars(select(UserRecord.id).where(UserRecord.enabled))
+            )
+
     def legacy_owner(self) -> User | None:
         with self._db.sessions() as session:
             record = session.scalar(
@@ -138,8 +144,17 @@ class UserStore:
             return record.id
 
 
+USERS_REVISION = "20261214_0029"
+
+
 def main(argv: list[str] | None = None) -> int:
     from portfolio_mcp.bootstrap import create_database_url
+    from portfolio_mcp.database import (
+        auto_upgrade_allowed,
+        reaches_revision,
+        resolve_database_url,
+        upgrade_database,
+    )
 
     parser = argparse.ArgumentParser(prog="python -m portfolio_mcp.users")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -152,7 +167,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     commands.add_parser("show-owner")
     args = parser.parse_args(argv)
-    store = UserStore(Database(create_database_url()))
+    url = resolve_database_url(create_database_url())
+    if auto_upgrade_allowed(url) and not reaches_revision(url, USERS_REVISION):
+        upgrade_database(url, USERS_REVISION)
+    store = UserStore(Database(url, auto_upgrade=False, require_head=False))
     if args.command == "bind-owner":
         issuer = (args.issuer or "").strip().rstrip("/")
         subject = (args.subject or "").strip()

@@ -4,7 +4,6 @@ from datetime import date, datetime, time
 import pytest
 from fastapi.testclient import TestClient
 
-from portfolio_mcp.api.app import create_app
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.market_calendar import (
     MARKET_TIME_ZONE,
@@ -12,6 +11,7 @@ from portfolio_mcp.market_calendar import (
     WeekdayMarketCalendar,
 )
 from portfolio_mcp.provider import ProviderResponseError
+from tests.tenant_support import create_app
 from tests.test_verification_skill import load_helper
 
 desk = load_helper("verify_desk_jobs")

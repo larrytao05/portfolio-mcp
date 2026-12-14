@@ -6,7 +6,6 @@ from sqlalchemy import (
     select,
 )
 
-from portfolio_mcp.database import Database
 from portfolio_mcp.models import (
     is_schwab_account_eligible,
     is_schwab_account_masked,
@@ -15,6 +14,7 @@ from portfolio_mcp.schema import (
     AccountRecord,
     SchwabAccountMappingRecord,
 )
+from portfolio_mcp.tenancy import ScopedDatabase
 
 
 @dataclass(frozen=True)
@@ -45,7 +45,7 @@ class SchwabAccountMappingConflictError(ValueError):
 
 
 def save_schwab_account_mapping(
-    db: Database,
+    db: ScopedDatabase,
     account_id: str,
     schwab_account_hash: str,
     masked_account_number: str,
@@ -111,7 +111,7 @@ def save_schwab_account_mapping(
 
 
 def get_schwab_account_mapping(
-    db: Database, account_id: str
+    db: ScopedDatabase, account_id: str
 ) -> StoredSchwabAccountMapping | None:
     with db.sessions() as session:
         record = session.scalar(
@@ -123,7 +123,7 @@ def get_schwab_account_mapping(
 
 
 def get_schwab_account_mapping_by_hash(
-    db: Database, schwab_account_hash: str
+    db: ScopedDatabase, schwab_account_hash: str
 ) -> StoredSchwabAccountMapping | None:
     with db.sessions() as session:
         record = session.scalar(
@@ -135,7 +135,9 @@ def get_schwab_account_mapping_by_hash(
         return _stored_schwab_mapping(record) if record is not None else None
 
 
-def list_schwab_account_mappings(db: Database) -> list[StoredSchwabAccountMapping]:
+def list_schwab_account_mappings(
+    db: ScopedDatabase,
+) -> list[StoredSchwabAccountMapping]:
     with db.sessions() as session:
         records = session.scalars(
             select(SchwabAccountMappingRecord).order_by(
@@ -145,7 +147,7 @@ def list_schwab_account_mappings(db: Database) -> list[StoredSchwabAccountMappin
         return [_stored_schwab_mapping(r) for r in records]
 
 
-def delete_schwab_account_mapping(db: Database, account_id: str) -> bool:
+def delete_schwab_account_mapping(db: ScopedDatabase, account_id: str) -> bool:
     with db.sessions() as session:
         record = session.scalar(
             select(SchwabAccountMappingRecord).where(

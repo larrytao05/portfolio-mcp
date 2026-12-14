@@ -18,7 +18,6 @@ from portfolio_mcp.authorization_records import (
     _stored_cancellation_request,
     compute_cancellation_fingerprint,
 )
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import FillSummary, OrderState, require_transition
 from portfolio_mcp.order_history import (
     OrderEventActor,
@@ -49,6 +48,7 @@ from portfolio_mcp.stored_orders import (
     _stored_order,
     _validate_fill,
 )
+from portfolio_mcp.tenancy import ScopedDatabase
 
 CancellationKind = Literal["canceled", "refused", "unknown"]
 
@@ -124,7 +124,7 @@ def _resolve_cancellation_state(
 
 
 def create_cancellation_request(
-    db: Database,
+    db: ScopedDatabase,
     *,
     order: "StoredOrder",
     now: datetime,
@@ -209,7 +209,7 @@ def create_cancellation_request(
 
 
 def invalidate_cancellation_requests_for_order(
-    db: Database, order_id: str, reason: str = "order_state_changed"
+    db: ScopedDatabase, order_id: str, reason: str = "order_state_changed"
 ) -> None:
     now = require_aware_utc(db.clock())
     with db.sessions.begin() as session:
@@ -219,7 +219,7 @@ def invalidate_cancellation_requests_for_order(
 
 
 def authorize_cancellation_request(
-    db: Database,
+    db: ScopedDatabase,
     request_id: str,
     *,
     expected_fingerprint: str,
@@ -351,7 +351,7 @@ def authorize_cancellation_request(
 
 
 def get_cancellation_request(
-    db: Database, request_id: str
+    db: ScopedDatabase, request_id: str
 ) -> StoredCancellationRequest | None:
     with db.sessions.begin() as session:
         record = session.get(CancellationRequestRecord, request_id)
@@ -371,7 +371,7 @@ def get_cancellation_request(
 
 
 def active_cancellation_request_for_order(
-    db: Database, order_id: str
+    db: ScopedDatabase, order_id: str
 ) -> StoredCancellationRequest | None:
     with db.sessions.begin() as session:
         now = require_aware_utc(db.clock())
@@ -390,7 +390,7 @@ def active_cancellation_request_for_order(
 
 
 def update_cancellation_request_status(
-    db: Database, request_id: str, status: str
+    db: ScopedDatabase, request_id: str, status: str
 ) -> None:
     with db.sessions.begin() as session:
         if status == "expired":
@@ -413,7 +413,7 @@ def update_cancellation_request_status(
 
 
 def begin_order_cancellation(
-    db: Database,
+    db: ScopedDatabase,
     order_id: str,
     *,
     expected_version: int,
@@ -634,7 +634,7 @@ def begin_order_cancellation(
 
 
 def finish_order_cancellation(
-    db: Database,
+    db: ScopedDatabase,
     order_id: str,
     *,
     attempt_id: UUID,

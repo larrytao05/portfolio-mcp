@@ -3,6 +3,7 @@ import os
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
@@ -13,6 +14,9 @@ from sqlalchemy.orm import sessionmaker
 
 from alembic import command
 from portfolio_mcp.submission_locks import SubmissionLocks
+
+if TYPE_CHECKING:
+    from portfolio_mcp.tenancy import ScopedDatabase
 
 _MIGRATION_LOCK_ID = 7_216_340_915
 
@@ -62,11 +66,11 @@ def check_schema(engine: Engine, database_url: str) -> None:
         )
 
 
-def upgrade_database(database_url: str) -> None:
+def upgrade_database(database_url: str, revision: str = "head") -> None:
     database_url = resolve_database_url(database_url)
     config = _alembic_config(database_url)
     if make_url(database_url).get_backend_name() != "postgresql":
-        command.upgrade(config, "head")
+        command.upgrade(config, revision)
         return
     engine = create_engine(database_url)
     try:
@@ -76,9 +80,24 @@ def upgrade_database(database_url: str) -> None:
             )
             connection.commit()
             config.attributes["connection"] = connection
-            command.upgrade(config, "head")
+            command.upgrade(config, revision)
     finally:
         engine.dispose()
+
+
+def reaches_revision(database_url: str, revision: str) -> bool:
+    script = ScriptDirectory.from_config(_alembic_config(database_url))
+    engine = _create_engine(database_url)
+    try:
+        with engine.connect() as connection:
+            heads = MigrationContext.configure(connection).get_current_heads()
+    finally:
+        engine.dispose()
+    return any(
+        step.revision == revision
+        for head in heads
+        for step in script.iterate_revisions(head, "base")
+    )
 
 
 class Database:
@@ -88,6 +107,7 @@ class Database:
         clock: Callable[[], datetime] | None = None,
         *,
         auto_upgrade: bool | None = None,
+        require_head: bool = True,
     ) -> None:
         database_url = resolve_database_url(database_url)
         if auto_upgrade is None:
@@ -95,7 +115,7 @@ class Database:
         if auto_upgrade:
             upgrade_database(database_url)
         self.engine = _create_engine(database_url)
-        if not auto_upgrade:
+        if not auto_upgrade and require_head:
             try:
                 check_schema(self.engine, database_url)
             except Exception:
@@ -103,7 +123,21 @@ class Database:
                 raise
         self.submission_locks = SubmissionLocks.for_engine(self.engine)
         self.sessions = sessionmaker(self.engine, expire_on_commit=False)
+        self.unscoped_sessions = sessionmaker(
+            self.engine, expire_on_commit=False, info={"tenant_unscoped": True}
+        )
         self.clock = clock or (lambda: datetime.now(UTC))
+
+    def for_user(self, user_id: str) -> "ScopedDatabase":
+        from portfolio_mcp.schema import UserRecord
+        from portfolio_mcp.tenancy import ScopedDatabase, TenantScopeError
+
+        with self.sessions() as session:
+            user = session.get(UserRecord, user_id)
+            if user is None or not user.enabled:
+                raise TenantScopeError("Unknown or disabled user")
+            legacy_owner = user.is_legacy_owner
+        return ScopedDatabase(self, user_id, is_legacy_owner=legacy_owner)
 
     def now(self) -> datetime:
         value = self.clock()
@@ -117,13 +151,16 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(prog="python -m portfolio_mcp.database")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("upgrade", help="Migrate the configured database to head")
+    upgrade = commands.add_parser(
+        "upgrade", help="Migrate the configured database to head"
+    )
+    upgrade.add_argument("--to", default="head", help="Target revision")
     commands.add_parser("check", help="Exit 1 unless the schema is at head")
     args = parser.parse_args(argv)
     database_url = resolve_database_url(create_database_url())
     if args.command == "upgrade":
-        upgrade_database(database_url)
-        print("database schema is at head")
+        upgrade_database(database_url, args.to)
+        print(f"database schema is at {args.to}")
         return 0
     engine = _create_engine(database_url)
     try:

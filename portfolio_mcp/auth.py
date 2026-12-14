@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from portfolio_mcp.bot_tokens import CRON_ROUTE, BotTokenStore, bot_may_call
+from portfolio_mcp.bot_tokens import CRON_ROUTE, BotTokenAuthenticator, bot_may_call
 from portfolio_mcp.owner_login import OPEN_PATHS, OwnerLogin, cross_site
 from portfolio_mcp.users import UserStore
 
@@ -267,7 +267,7 @@ def install_auth(
     app: FastAPI,
     *,
     users: UserStore,
-    bot_tokens: BotTokenStore,
+    bot_tokens: BotTokenAuthenticator,
     owner_login: OwnerLogin | None = None,
     owner_token: str | None = None,
     cron_secret: str | None = None,
@@ -315,6 +315,10 @@ def install_auth(
             if token is not None or audit:
                 bot_tokens.record_call(token, method, path, route, outcome, 401)
             return _error(401, "invalid_token", "The token is invalid or revoked")
+        owner = users.get(token.user_id) if token.user_id else None
+        if owner is None or not owner.enabled:
+            bot_tokens.record_call(token, method, path, route, "disabled_user", 403)
+            return _error(403, "not_invited", "This account is not enabled")
         if not bot_may_call(token.role, method, route, path_params):
             bot_tokens.record_call(token, method, path, route, "denied", 403)
             return _error(
@@ -322,7 +326,7 @@ def install_auth(
             )
         request.state.bot_token = token
         principal = Principal(
-            "bot", user_id=owner_id(), token_id=token.id, role=token.role
+            "bot", user_id=token.user_id, token_id=token.id, role=token.role
         )
         status_code = 500
         try:

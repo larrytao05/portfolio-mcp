@@ -8,11 +8,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import CursorResult
 
-from portfolio_mcp.database import Database
 from portfolio_mcp.schema import (
     TradingSettingsRecord,
 )
 from portfolio_mcp.schema_dialect import upsert_insert
+from portfolio_mcp.tenancy import ScopedDatabase
 
 
 @dataclass(frozen=True)
@@ -26,7 +26,7 @@ class StoredTradingSettings:
     pilot_only: bool = False
 
 
-def trading_settings(db: Database) -> StoredTradingSettings:
+def trading_settings(db: ScopedDatabase) -> StoredTradingSettings:
     with db.sessions() as session:
         record = session.get(TradingSettingsRecord, 1)
         if record is None:
@@ -35,7 +35,7 @@ def trading_settings(db: Database) -> StoredTradingSettings:
 
 
 def replace_trading_settings(
-    db: Database,
+    db: ScopedDatabase,
     *,
     live_trading_enabled: bool,
     kill_switch_active: bool,

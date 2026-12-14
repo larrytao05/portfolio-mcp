@@ -10,7 +10,6 @@ from sqlalchemy import (
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import FillSummary, OrderState, require_transition
 from portfolio_mcp.order_history import (
     OrderEventActor,
@@ -39,10 +38,11 @@ from portfolio_mcp.stored_orders import (
     _stored_order,
     _validate_fill,
 )
+from portfolio_mcp.tenancy import ScopedDatabase
 
 
 def save_order_draft(
-    db: Database,
+    db: ScopedDatabase,
     draft: "OrderDraft",
     actor: OrderEventActor = OrderEventActor.DASHBOARD,
 ) -> None:
@@ -91,7 +91,7 @@ def save_order_draft(
 
 
 def begin_order_submission(
-    db: Database,
+    db: ScopedDatabase,
     draft: "OrderDraft",
     now: datetime,
     actor: OrderEventActor = OrderEventActor.DASHBOARD,
@@ -241,7 +241,7 @@ def begin_order_submission(
 
 
 def mark_provider_submission_started(
-    db: Database, order_id: str, *, expected_version: int, started_at: datetime
+    db: ScopedDatabase, order_id: str, *, expected_version: int, started_at: datetime
 ) -> "StoredOrder":
     started_at = require_aware_utc(started_at)
     with db.sessions.begin() as session:
@@ -264,7 +264,9 @@ def mark_provider_submission_started(
         return _stored_order(record, session.get(OrderDraftRecord, record.draft_id))
 
 
-def record_draft_expiry(db: Database, draft_id: str, *, observed_at: datetime) -> bool:
+def record_draft_expiry(
+    db: ScopedDatabase, draft_id: str, *, observed_at: datetime
+) -> bool:
     observed_at = require_aware_utc(observed_at)
     with db.sessions.begin() as session:
         draft = session.get(OrderDraftRecord, draft_id)
@@ -293,7 +295,7 @@ def record_draft_expiry(db: Database, draft_id: str, *, observed_at: datetime) -
 
 
 def record_authorization_failure(
-    db: Database,
+    db: ScopedDatabase,
     *,
     attempt_id: UUID,
     draft_id: str | None,
@@ -331,7 +333,7 @@ def record_authorization_failure(
         return True
 
 
-def recover_stranded_submissions(db: Database, now: datetime) -> int:
+def recover_stranded_submissions(db: ScopedDatabase, now: datetime) -> int:
     now = require_aware_utc(now)
     with db.sessions() as session:
         candidates = list(
@@ -399,7 +401,7 @@ def recover_stranded_submissions(db: Database, now: datetime) -> int:
 
 
 def finish_order_submission(
-    db: Database,
+    db: ScopedDatabase,
     order_id: str,
     state: OrderState,
     now: datetime,

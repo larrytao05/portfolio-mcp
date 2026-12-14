@@ -33,6 +33,7 @@ from portfolio_mcp.users import (
     OwnerBindingError,
     UserStore,
 )
+from tests.tenant_support import owner_database
 
 ISSUER = "https://clerk.example.test"
 DASHBOARD = "https://desk.example.test"
@@ -143,16 +144,22 @@ def test_verifier_accepts_a_valid_session() -> None:
         {"azp": None},
         {"sid": None},
         {"sub": ""},
-        {"exp": int(time.time()) - 120},
-        {"nbf": int(time.time()) + 120},
-        {"iat": int(time.time()) + 120},
+        {"exp": -120},
+        {"nbf": 120},
+        {"iat": 120},
         {"sts": "pending"},
         {"act": {"sub": "user_admin"}},
     ],
 )
 def test_verifier_rejects_bad_claims(changes) -> None:
+    # Time claims are offsets from when the test runs, not when it was collected.
+    now = int(time.time())
+    claims = {
+        key: now + value if key in ("exp", "nbf", "iat") else value
+        for key, value in changes.items()
+    }
     with pytest.raises(ClerkSessionError):
-        verifier().verify(token(**changes))
+        verifier().verify(token(**claims))
 
 
 def test_verifier_rejects_wrong_keys_and_algorithms() -> None:
@@ -297,7 +304,7 @@ def test_legacy_login_and_bots_keep_working_beside_clerk(tmp_path) -> None:
     client.cookies.clear()
 
     _, secret = BotTokenStore(
-        Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+        Database(f"sqlite:///{tmp_path / 'portfolio.db'}").for_user(owner.id)
     ).create("scout", "research")
     assert client.get("/api/overview", headers=bearer(secret)).status_code == 200
     assert client.get("/api/overview", headers=bearer(token())).status_code == 200
@@ -307,7 +314,7 @@ def test_unknown_jwts_are_not_audited_as_bot_tokens(tmp_path) -> None:
     client = TestClient(make_app(tmp_path))
     response = client.get("/api/overview", headers=bearer(token()))
     assert response.status_code == 401
-    store = BotTokenStore(Database(f"sqlite:///{tmp_path / 'portfolio.db'}"))
+    store = BotTokenStore(owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}"))
     assert store.calls(10, None) == []
 
 
@@ -441,7 +448,7 @@ def test_scheduler_browser_and_bot_principals_stay_separate(tmp_path) -> None:
 
     client = TestClient(app, base_url="https://testserver")
     owner = users(tmp_path).bind_owner(ISSUER, OWNER_SUBJECT)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}").for_user(owner.id)
     _, bot = BotTokenStore(database).create("scout", "research")
 
     assert client.get("/api/jobs/tick", headers=bearer(cron)).status_code != 401

@@ -6,7 +6,6 @@ from sqlalchemy import (
     select,
 )
 
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import OrderState
 from portfolio_mcp.order_history import (
     OrderAuditFilters,
@@ -36,6 +35,7 @@ from portfolio_mcp.stored_orders import (
     _order_draft,
     _stored_order,
 )
+from portfolio_mcp.tenancy import ScopedDatabase
 
 
 def _validate_page_limit(limit: int) -> None:
@@ -79,13 +79,13 @@ def _stored_order_event(record: OrderEventRecord) -> StoredOrderEvent:
     )
 
 
-def order_draft(db: Database, draft_id: str) -> "OrderDraft | None":
+def order_draft(db: ScopedDatabase, draft_id: str) -> "OrderDraft | None":
     with db.sessions() as session:
         record = session.get(OrderDraftRecord, draft_id)
         return _order_draft(record) if record is not None else None
 
 
-def order(db: Database, order_id: str) -> "StoredOrder | None":
+def order(db: ScopedDatabase, order_id: str) -> "StoredOrder | None":
     with db.sessions() as session:
         record = session.get(OrderRecord, order_id)
         if record is None:
@@ -93,7 +93,7 @@ def order(db: Database, order_id: str) -> "StoredOrder | None":
         return _stored_order(record, session.get(OrderDraftRecord, record.draft_id))
 
 
-def order_for_draft(db: Database, draft_id: str) -> "StoredOrder | None":
+def order_for_draft(db: ScopedDatabase, draft_id: str) -> "StoredOrder | None":
     with db.sessions() as session:
         record = session.scalar(
             select(OrderRecord).where(OrderRecord.draft_id == draft_id)
@@ -104,7 +104,7 @@ def order_for_draft(db: Database, draft_id: str) -> "StoredOrder | None":
 
 
 def list_orders(
-    db: Database,
+    db: ScopedDatabase,
     *,
     limit: int = 50,
     after: OrderCursor | None = None,
@@ -125,7 +125,7 @@ def list_orders(
         start_date=start_date,
         end_date=end_date,
     )
-    filter_digest = order_list_filter_digest(filters, limit)
+    filter_digest = order_list_filter_digest(filters, limit, db.user_id)
     if after is not None:
         require_aware_utc(after.created_at)
     if after is not None and after.filter_digest != filter_digest:
@@ -188,7 +188,7 @@ def list_orders(
 
 
 def list_order_events(
-    db: Database,
+    db: ScopedDatabase,
     *,
     limit: int = 50,
     after: OrderEventCursor | None = None,
@@ -213,7 +213,7 @@ def list_order_events(
         start_date=start_date,
         end_date=end_date,
     )
-    filter_digest = order_audit_filter_digest(filters, limit)
+    filter_digest = order_audit_filter_digest(filters, limit, db.user_id)
     if after is not None:
         require_aware_utc(after.occurred_at)
     if order_id is not None and draft_id is not None:
@@ -303,11 +303,11 @@ def list_order_events(
         return OrderEventPage(items, cursor)
 
 
-def order_exists(db: Database, order_id: str) -> bool:
+def order_exists(db: ScopedDatabase, order_id: str) -> bool:
     with db.sessions() as session:
         return session.get(OrderRecord, order_id) is not None
 
 
-def order_draft_exists(db: Database, draft_id: str) -> bool:
+def order_draft_exists(db: ScopedDatabase, draft_id: str) -> bool:
     with db.sessions() as session:
         return session.get(OrderDraftRecord, draft_id) is not None

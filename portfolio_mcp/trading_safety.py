@@ -6,7 +6,6 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.mandates import MANDATE_ENVIRONMENTS, MandateService
 from portfolio_mcp.models import AccountCapabilities
 from portfolio_mcp.pilot_schedules import (
@@ -18,6 +17,7 @@ from portfolio_mcp.portfolio_risk import RISK_STATE_UNAVAILABLE, buy_violation
 from portfolio_mcp.portfolio_store import account_capability
 from portfolio_mcp.portfolio_store import list_positions as load_positions
 from portfolio_mcp.risk_state import MARKET_TIME_ZONE, account_snapshot, risk_limits
+from portfolio_mcp.tenancy import ScopedDatabase
 from portfolio_mcp.trading_settings_store import (
     StoredTradingSettings,
     replace_trading_settings,
@@ -48,7 +48,7 @@ class TradingSettingsError(ValueError):
 class TradingSettingsService:
     def __init__(
         self,
-        database: Database,
+        database: ScopedDatabase,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._database = database
@@ -193,7 +193,7 @@ class GuardDecision:
 class TradingGuard:
     def __init__(
         self,
-        database: Database,
+        database: ScopedDatabase,
         settings_service: TradingSettingsService,
     ) -> None:
         self._database = database

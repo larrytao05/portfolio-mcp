@@ -4,13 +4,13 @@ import pytest
 
 from portfolio_mcp.config import SchwabSettings
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.direct_schwab_orders import DirectSchwabOrders
 from portfolio_mcp.models import Account
 from portfolio_mcp.portfolio_store import save_refresh
 from portfolio_mcp.schwab_mapping_store import save_schwab_account_mapping
 from portfolio_mcp.schwab_orders import SchwabOrderLeg, SchwabOrderResult
 from portfolio_mcp.schwab_transport import SchwabOAuthTransport
+from tests.tenant_support import owner_database
 
 
 @pytest.mark.asyncio
@@ -54,7 +54,7 @@ async def test_direct_orders_use_explicit_binding_and_preserve_leg_ownership(
 
     from portfolio_mcp.fixtures import FixturePortfolioProvider
 
-    database = Database(f"sqlite:///{tmp_path / 'direct.sqlite'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'direct.sqlite'}")
     fixture = FixturePortfolioProvider()
     snapshot = await fixture.get_holdings("schwab-taxable-demo")
     snapshot = replace(
@@ -91,12 +91,12 @@ def test_direct_schwab_api_refreshes_oauth_and_uses_verified_account_route(
 
     from fastapi.testclient import TestClient
 
-    from portfolio_mcp.api import create_app
     from portfolio_mcp.fixtures import FixturePortfolioProvider
     from portfolio_mcp.snaptrade import SnapTradeProvider
+    from tests.tenant_support import create_app
 
     url = f"sqlite:///{tmp_path / 'portfolio.sqlite'}"
-    database = Database(url)
+    database = owner_database(url)
     repository = ConnectionStore(database)
     repository.save_connection(
         "snaptrade:auth-1", "snaptrade", "live", "server_env:snaptrade", True

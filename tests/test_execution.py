@@ -10,9 +10,7 @@ from typing import Any, cast
 import pytest
 from fastapi.testclient import TestClient
 
-from portfolio_mcp.api import create_app
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import (
     CapabilityState,
     ExecutionCapability,
@@ -37,8 +35,8 @@ from portfolio_mcp.order_submission_store import (
     recover_stranded_submissions,
 )
 from portfolio_mcp.portfolio_store import save_refresh
-from portfolio_mcp.server import create_server
 from portfolio_mcp.submission_locks import SubmissionLockError
+from portfolio_mcp.tenancy import ScopedDatabase
 from portfolio_mcp.trading_safety import (
     TradeIntent,
     TradingGuard,
@@ -51,12 +49,13 @@ from portfolio_mcp.trading_service import (
     allow_fixture_submission,
     fixture_submission_validator,
 )
+from tests.tenant_support import create_app, create_server, owner_database
 
 
 def _start_mcp_and_report_order_state(
     database_url: str, draft_id: str, now: datetime, connection: Connection
 ) -> None:
-    database = Database(database_url, lambda: now)
+    database = owner_database(database_url, lambda: now)
     create_server(
         FixturePortfolioProvider(),
         database_url=database_url,
@@ -75,7 +74,7 @@ def _submit_and_wait_for_termination(
     now: datetime,
     started: Any,
 ) -> None:
-    database = Database(database_url, lambda: now)
+    database = owner_database(database_url, lambda: now)
 
     class BlockingProvider(FixtureExecutionProvider):
         async def submit_order(self, command: ExecutionCommand) -> ExecutionResult:
@@ -133,7 +132,7 @@ async def test_trading_guard_applies_conservative_limits_and_capabilities(
 ) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
     portfolio = FixturePortfolioProvider()
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}", lambda: now)
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}", lambda: now)
     snapshots = [
         await portfolio.get_holdings(account.id)
         for account in await portfolio.list_accounts()
@@ -208,7 +207,7 @@ async def test_trading_guard_fails_closed_for_each_safety_precondition(
 ) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
     portfolio = FixturePortfolioProvider()
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}", lambda: now)
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}", lambda: now)
     snapshots = [
         await portfolio.get_holdings(account.id)
         for account in await portfolio.list_accounts()
@@ -331,7 +330,7 @@ class IndeterminateExecutionProvider:
 
 
 async def create_limit_draft(
-    database: Database,
+    database: ScopedDatabase,
     now: datetime,
     account_id: str = "schwab-taxable-demo",
 ):
@@ -353,7 +352,7 @@ async def create_limit_draft(
 
 
 async def enabled_trading_guard(
-    database: Database, portfolio: FixturePortfolioProvider
+    database: ScopedDatabase, portfolio: FixturePortfolioProvider
 ) -> TradingGuard:
     refreshed_at = datetime.now(UTC)
     accounts = await portfolio.list_accounts()
@@ -396,7 +395,7 @@ async def enabled_trading_guard(
 
 
 async def enabled_order_draft_service(
-    database: Database,
+    database: ScopedDatabase,
     portfolio: FixturePortfolioProvider,
     market_data: FixtureMarketDataProvider,
     clock: Callable[[], datetime],
@@ -459,7 +458,7 @@ async def test_fixture_capabilities_deny_unknown_accounts_by_default() -> None:
 async def test_drafts_require_whole_share_quantities(tmp_path) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
     service = OrderDraftService(
-        Database(f"sqlite:///{tmp_path / 'portfolio.db'}"),
+        owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}"),
         FixtureMarketDataProvider(),
         lambda: now,
     )
@@ -486,7 +485,7 @@ async def test_drafts_accept_canonical_etf_asset_class(tmp_path) -> None:
                 quote, instrument=replace(quote.instrument, asset_class="etf")
             )
 
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     portfolio = FixturePortfolioProvider()
     service = await enabled_order_draft_service(
         database,
@@ -519,7 +518,7 @@ async def test_drafts_reject_future_market_quotes(tmp_path) -> None:
             quote = await super().get_quote(instrument_id)
             return replace(quote, observed_at=now + timedelta(seconds=1))
 
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     portfolio = FixturePortfolioProvider()
     service = await enabled_order_draft_service(
         database, portfolio, FutureQuoteProvider(), lambda: now
@@ -565,7 +564,7 @@ async def test_fixture_submission_validator_rechecks_current_sell_holdings(
 ) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
     portfolio = FixturePortfolioProvider()
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     service = await enabled_order_draft_service(
         database, portfolio, FixtureMarketDataProvider(), lambda: now
     )
@@ -592,7 +591,7 @@ async def test_fixture_submission_validator_rejects_unavailable_state(tmp_path) 
             raise RuntimeError("unavailable")
 
     draft = await create_limit_draft(
-        Database(f"sqlite:///{tmp_path / 'portfolio.db'}"),
+        owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}"),
         datetime(2026, 9, 12, 20, 0, tzinfo=UTC),
     )
 
@@ -611,7 +610,7 @@ async def test_fixture_submission_validator_rejects_missing_account(tmp_path) ->
 
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
     draft = await create_limit_draft(
-        Database(f"sqlite:///{tmp_path / 'portfolio.db'}"), now
+        owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}"), now
     )
 
     with pytest.raises(TradingValidationError, match="Account not found"):
@@ -631,7 +630,7 @@ async def test_fixture_submission_validator_rejects_stale_account_state(
 
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
     draft = await create_limit_draft(
-        Database(f"sqlite:///{tmp_path / 'portfolio.db'}"), now
+        owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}"), now
     )
 
     with pytest.raises(TradingValidationError, match="account state is stale"):
@@ -643,7 +642,7 @@ async def test_market_quote_can_stale_after_intent_and_reject_without_provider_c
     tmp_path,
 ) -> None:
     observed_at = FixtureMarketDataProvider.observed_at
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     portfolio = FixturePortfolioProvider()
     draft_service = await enabled_order_draft_service(
         database,
@@ -709,7 +708,7 @@ def test_state_machine_rejects_terminal_and_regressive_transitions() -> None:
 @pytest.mark.asyncio
 async def test_repository_enforces_persisted_state_transitions(tmp_path) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     draft = await create_limit_draft(database, now)
     order, _ = begin_order_submission(database, draft, now)
     unknown = finish_order_submission(
@@ -735,7 +734,7 @@ async def test_submission_persists_intent_once_and_never_retries_unknown(
     tmp_path,
 ) -> None:
     now = datetime(2026, 9, 12, 20, 0, 30, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     portfolio = FixturePortfolioProvider()
     draft_service = await enabled_order_draft_service(
         database,
@@ -771,7 +770,7 @@ async def test_submission_runs_the_final_policy_check_before_persisting_intent(
     tmp_path,
 ) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     portfolio = FixturePortfolioProvider()
     draft_service = await enabled_order_draft_service(
         database,
@@ -813,7 +812,7 @@ async def test_unsupported_execution_capability_blocks_before_intent(
     tmp_path, capability: ExecutionCapability
 ) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     draft = await create_limit_draft(database, now)
     provider = FixtureExecutionProvider(capabilities={draft.account_id: capability})
     service = OrderSubmissionService(
@@ -831,7 +830,7 @@ async def test_unsupported_execution_capability_blocks_before_intent(
 @pytest.mark.asyncio
 async def test_capability_read_failure_blocks_before_intent(tmp_path) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     draft = await create_limit_draft(database, now)
     provider = IndeterminateExecutionProvider(
         ExecutionResult(OrderState.ACCEPTED, "fixture-order"),
@@ -862,7 +861,7 @@ async def test_malformed_capability_blocks_before_intent(
     tmp_path, capability: object
 ) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     draft = await create_limit_draft(database, now)
     provider = IndeterminateExecutionProvider(
         ExecutionResult(OrderState.ACCEPTED, "fixture-order"), capability
@@ -881,7 +880,7 @@ async def test_malformed_capability_blocks_before_intent(
 @pytest.mark.asyncio
 async def test_mismatched_capability_account_blocks_before_intent(tmp_path) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     draft = await create_limit_draft(database, now)
     provider = IndeterminateExecutionProvider(
         ExecutionResult(OrderState.ACCEPTED, "fixture-order"),
@@ -960,7 +959,7 @@ async def test_malformed_or_missing_identity_response_becomes_unknown(
     tmp_path, result: object
 ) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     draft = await create_limit_draft(database, now)
     provider = IndeterminateExecutionProvider(result)
     service = OrderSubmissionService(
@@ -978,7 +977,7 @@ async def test_cancellation_persists_unknown_then_propagates_cancellation(
     tmp_path,
 ) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     draft = await create_limit_draft(database, now)
     provider = IndeterminateExecutionProvider(asyncio.CancelledError())
     service = OrderSubmissionService(
@@ -999,7 +998,7 @@ async def test_definite_immediate_fill_results_are_preserved(
     tmp_path, scenario: str
 ) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     draft = await create_limit_draft(database, now)
     service = OrderSubmissionService(
         database,
@@ -1029,7 +1028,9 @@ async def test_submission_result_event_uses_provider_observation_time(
 ) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
     clock = [now]
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}", lambda: clock[0])
+    database = owner_database(
+        f"sqlite:///{tmp_path / 'portfolio.db'}", lambda: clock[0]
+    )
     draft = await create_limit_draft(database, now)
 
     class DelayedProvider(IndeterminateExecutionProvider):
@@ -1072,7 +1073,7 @@ async def test_startup_recovers_stranded_submitting_order_without_resubmission(
     tmp_path,
 ) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     draft = await create_limit_draft(database, now)
     pending, created = begin_order_submission(database, draft, now)
     assert created
@@ -1097,7 +1098,7 @@ async def test_startup_recovers_stranded_submitting_order_without_resubmission(
 async def test_api_order_list_recovers_submission_after_app_startup(tmp_path) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
     database_url = f"sqlite:///{tmp_path / 'portfolio.db'}"
-    database = Database(database_url, lambda: now)
+    database = owner_database(database_url, lambda: now)
     draft = await create_limit_draft(database, now)
     provider = FixtureExecutionProvider()
     app = create_app(
@@ -1122,7 +1123,7 @@ async def test_api_order_list_recovers_submission_after_app_startup(tmp_path) ->
 async def test_mcp_startup_does_not_recover_live_submission(tmp_path) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
     database_url = f"sqlite:///{tmp_path / 'portfolio.db'}"
-    database = Database(database_url, lambda: now)
+    database = owner_database(database_url, lambda: now)
     draft = await create_limit_draft(database, now)
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -1179,7 +1180,7 @@ async def test_mcp_startup_does_not_recover_live_submission(tmp_path) -> None:
 async def test_dead_submission_process_is_recovered_without_retry(tmp_path) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
     database_url = f"sqlite:///{tmp_path / 'portfolio.db'}"
-    database = Database(database_url, lambda: now)
+    database = owner_database(database_url, lambda: now)
     draft = await create_limit_draft(database, now)
     context = multiprocessing.get_context("spawn")
     started = context.Event()
@@ -1219,7 +1220,7 @@ async def test_concurrent_confirmations_create_one_order_and_authorization(
     tmp_path,
 ) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     draft = await create_limit_draft(database, now)
     started = asyncio.Event()
     release = asyncio.Event()
@@ -1263,7 +1264,7 @@ async def test_submission_lock_failure_fails_closed_without_auth_failure_audit(
     tmp_path, monkeypatch
 ) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     draft = await create_limit_draft(database, now)
     provider = FixtureExecutionProvider()
     service = OrderSubmissionService(
@@ -1293,7 +1294,7 @@ async def test_market_confirmation_enforces_quote_freshness_boundary(
     tmp_path, seconds: int, allowed: bool
 ) -> None:
     observed_at = FixtureMarketDataProvider.observed_at
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     portfolio = FixturePortfolioProvider()
     draft_service = await enabled_order_draft_service(
         database,
@@ -1437,7 +1438,7 @@ def test_kill_switch_blocks_submission_after_a_draft_is_reviewed(tmp_path) -> No
 
 @pytest.mark.asyncio
 async def test_guard_blocks_missing_hidden_and_disconnected_routes(tmp_path) -> None:
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     repository = ConnectionStore(database)
     guard = await enabled_trading_guard(database, FixturePortfolioProvider())
     intent = TradeIntent(

@@ -1,19 +1,21 @@
+from collections.abc import Callable
 from datetime import date
+from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
-from portfolio_mcp.database import Database
-from portfolio_mcp.mandate_runs import MandateRunner
-from portfolio_mcp.mandates import MandateError, MandateService, MandateTerms
-from portfolio_mcp.pilot_schedules import PilotScheduleStore
+from portfolio_mcp.mandates import MandateError, MandateTerms
 from portfolio_mcp.risk_state import (
     MARKET_TIME_ZONE,
     RiskLimitsError,
     replace_risk_limits,
     risk_limits_dict,
 )
+
+if TYPE_CHECKING:
+    from portfolio_mcp.api.services import UserServices
 
 
 class _Strict(BaseModel):
@@ -66,27 +68,28 @@ class PilotScheduleRequest(_Strict):
 
 
 def register_mandate_routes(
-    app: FastAPI, database: Database, mandates: MandateService, runner: MandateRunner
+    app: FastAPI, services: Callable[[], "UserServices"]
 ) -> None:
     """Owner-only routes: none is in the bot-token allowlist."""
-    pilots = PilotScheduleStore(database)
 
     @app.get("/api/risk/limits")
     async def get_risk_limits() -> dict[str, object]:
-        return {"limits": risk_limits_dict(database)}
+        return {"limits": risk_limits_dict(services().db)}
 
     @app.put("/api/risk/limits")
     async def update_risk_limits(request: UpdateRiskLimitsRequest) -> dict[str, object]:
-        replace_risk_limits(database, **request.model_dump())
-        return {"limits": risk_limits_dict(database)}
+        replace_risk_limits(services().db, **request.model_dump())
+        return {"limits": risk_limits_dict(services().db)}
 
     @app.get("/api/mandates")
     async def list_mandates() -> dict[str, object]:
-        return {"mandates": [mandate.to_dict() for mandate in mandates.list()]}
+        return {
+            "mandates": [mandate.to_dict() for mandate in services().mandates.list()]
+        }
 
     @app.post("/api/mandates")
     async def create_mandate(request: CreateMandateRequest) -> dict[str, object]:
-        mandate = mandates.create(
+        mandate = services().mandates.create(
             request.strategy_id,
             request.account_id,
             request.terms(),
@@ -96,7 +99,7 @@ def register_mandate_routes(
 
     @app.get("/api/mandates/{mandate_id}")
     async def get_mandate(mandate_id: str) -> dict[str, object]:
-        mandate = mandates.get(mandate_id)
+        mandate = services().mandates.get(mandate_id)
         if mandate is None:
             raise HTTPException(status_code=404, detail="Mandate not found")
         return {"mandate": mandate.to_dict()}
@@ -105,7 +108,7 @@ def register_mandate_routes(
     async def update_mandate(
         mandate_id: str, request: UpdateMandateRequest
     ) -> dict[str, object]:
-        mandate = mandates.update(
+        mandate = services().mandates.update(
             mandate_id, request.terms(), request.version, request.strategy_revision
         )
         return {"mandate": mandate.to_dict()}
@@ -115,24 +118,29 @@ def register_mandate_routes(
         mandate_id: str, request: MandateRunRequest
     ) -> dict[str, object]:
         return {
-            "run": await runner.run(mandate_id, request.run_id, request.target_weights)
+            "run": await services().runner.run(
+                mandate_id, request.run_id, request.target_weights
+            )
         }
 
     @app.get("/api/pilot-schedules")
     async def list_pilot_schedules() -> dict[str, object]:
-        return {"pilot_schedules": [pilot.to_dict() for pilot in pilots.list()]}
+        return {
+            "pilot_schedules": [pilot.to_dict() for pilot in services().pilots.list()]
+        }
 
     @app.put("/api/pilot-schedules/{strategy_id}")
     async def approve_pilot_schedule(
         strategy_id: str, request: PilotScheduleRequest
     ) -> dict[str, object]:
-        pilot = pilots.approve(
-            mandates,
+        user = services()
+        pilot = user.pilots.approve(
+            user.mandates,
             strategy_id,
             request.strategy_revision,
             request.mandate_id,
             request.trading_date,
-            database.now().astimezone(MARKET_TIME_ZONE).date(),
+            services().db.now().astimezone(MARKET_TIME_ZONE).date(),
         )
         return {"pilot_schedule": pilot.to_dict()}
 

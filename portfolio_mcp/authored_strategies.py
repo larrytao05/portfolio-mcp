@@ -16,9 +16,9 @@ from portfolio_mcp.backtest.rules import (
     describe,
     parse_rules,
 )
-from portfolio_mcp.database import Database
 from portfolio_mcp.schema import StrategyRevisionRecord
 from portfolio_mcp.strategy_revisions import STRATEGY_ID, params_json
+from portfolio_mcp.tenancy import ScopedDatabase
 
 MAX_DESCRIPTION = 2000
 
@@ -56,7 +56,7 @@ def _authored(record: StrategyRevisionRecord) -> AuthoredRevision:
 
 
 def list_authored(
-    database: Database, strategy_id: str | None = None
+    database: ScopedDatabase, strategy_id: str | None = None
 ) -> dict[str, list[AuthoredRevision]]:
     """Authored strategies by id, each with its revisions newest first.
 
@@ -80,7 +80,7 @@ def list_authored(
 
 
 def get_authored(
-    database: Database, strategy_id: str, revision: int | None = None
+    database: ScopedDatabase, strategy_id: str, revision: int | None = None
 ) -> AuthoredRevision | None:
     """One saved revision of an authored strategy; the latest when none is named."""
     revisions = list_authored(database, strategy_id).get(strategy_id, [])
@@ -90,7 +90,7 @@ def get_authored(
 
 
 def save_authored(
-    database: Database,
+    database: ScopedDatabase,
     strategy_id: str,
     description: str,
     rules: object,

@@ -5,7 +5,6 @@ import pytest
 from sqlalchemy import select
 
 from portfolio_mcp.config import ExecutionSettings, SchwabSettings
-from portfolio_mcp.database import Database
 from portfolio_mcp.models import is_schwab_account_eligible
 from portfolio_mcp.provider import (
     ProviderAuthenticationError,
@@ -27,6 +26,8 @@ from portfolio_mcp.schwab_readiness import (
     SchwabReadinessState,
 )
 from portfolio_mcp.schwab_transport import SchwabOAuthTransport
+from portfolio_mcp.tenancy import ScopedDatabase
+from tests.tenant_support import bind_backfill_owner, owner_database
 
 
 class FakeHttpClient:
@@ -69,12 +70,12 @@ class RoutingFakeHttpClient:
         raise RuntimeError(f"No route for {method} {url}")
 
 
-def _make_repo(tmp_path: Path) -> Database:
+def _make_repo(tmp_path: Path) -> ScopedDatabase:
     db_file = tmp_path / "test.db"
-    return Database(f"sqlite:///{db_file}")
+    return owner_database(f"sqlite:///{db_file}")
 
 
-def _seed_accounts(repo: Database) -> None:
+def _seed_accounts(repo: ScopedDatabase) -> None:
     now = datetime.now(UTC)
     with repo.sessions() as s:
         s.add(
@@ -492,6 +493,7 @@ async def test_legacy_schwab_mapping_requires_owner_reverification(
 @pytest.mark.sqlite_only
 def test_migration_0015_invalidates_existing_schwab_account_masks(
     tmp_path: Path,
+    monkeypatch,
 ) -> None:
     import sqlite3
 
@@ -534,6 +536,7 @@ def test_migration_0015_invalidates_existing_schwab_account_masks(
                 ),
             ],
         )
+    bind_backfill_owner(config, monkeypatch)
     command.upgrade(config, "head")
     with sqlite3.connect(database_path) as connection:
         rows = connection.execute(
@@ -549,14 +552,15 @@ def test_migration_0015_invalidates_existing_schwab_account_masks(
     with sqlite3.connect(database_path) as connection:
         connection.execute(
             "INSERT INTO accounts "
-            "(id, provider, label, account_type, currency, refreshed_at, is_stale) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "(id, provider, label, account_type, currency, refreshed_at, is_stale, "
+            "user_id) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT id FROM users))",
             ("schwab-new-3", "schwab", "New", "Brokerage", "USD", now, 0),
         )
         connection.execute(
             "INSERT INTO schwab_account_mappings "
             "(id, account_id, schwab_account_hash, masked_account_number, "
-            "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            "created_at, updated_at, user_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, (SELECT id FROM users))",
             ("mapping-3", "schwab-new-3", "opaque-hash-3", "*9999", now, now),
         )
 

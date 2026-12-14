@@ -27,6 +27,7 @@ from portfolio_mcp.price_store import (  # noqa: E402
     sync_universe,
     upsert_daily_bars,
 )
+from portfolio_mcp.tenancy import fixture_owner  # noqa: E402
 
 FIXTURE = ROOT / "tests/fixtures/daily_bars_2023_2024.csv"
 START, END = date(2023, 1, 1), date(2024, 12, 31)
@@ -64,7 +65,7 @@ def main() -> int:
             failures.append(name)
 
     try:
-        database = Database(f"sqlite:///{scratch / 'backtest.sqlite'}")
+        database = fixture_owner(Database(f"sqlite:///{scratch / 'backtest.sqlite'}"))
         sync_universe(database)
         frozen = read_bars_csv(FIXTURE)
         for symbol in sorted({bar.symbol for bar in frozen}):

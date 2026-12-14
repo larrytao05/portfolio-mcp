@@ -1,12 +1,15 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from portfolio_mcp.api import create_app
+from portfolio_mcp.auth import require_user
 from portfolio_mcp.execution import FixtureExecutionProvider
 from portfolio_mcp.fixtures import FixturePortfolioProvider
+from tests.tenant_support import create_app, user_database
 
 
 def _client(
@@ -274,8 +277,8 @@ def test_malformed_audit_details_returns_safe_500(tmp_path) -> None:
         INSERT INTO order_events (
             event_id, draft_id, order_id, account_id, event_type, actor,
             previous_state, next_state, code, details_schema_version,
-            details_json, deduplication_key, occurred_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            details_json, deduplication_key, occurred_at, user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             str(uuid.uuid4()),
@@ -291,6 +294,7 @@ def test_malformed_audit_details_returns_safe_500(tmp_path) -> None:
             '{"illegal_leak": "secret"}',
             str(uuid.uuid4()),
             "2026-09-12 20:00:01",
+            cursor.execute("SELECT user_id FROM orders").fetchone()[0],
         ),
     )
     conn.commit()
@@ -302,3 +306,24 @@ def test_malformed_audit_details_returns_safe_500(tmp_path) -> None:
 
     invalid_limit = client.get("/api/order-audit", params={"limit": 0})
     assert invalid_limit.status_code == 422
+
+
+def test_order_refresh_is_scoped_to_the_signed_in_user(tmp_path) -> None:
+    execution = FixtureExecutionProvider("accepted")
+    client = _client(tmp_path, execution)
+    order = _submit_order(client)
+    refreshed = client.post(
+        f"/api/orders/{order['id']}/refresh", json={"mode": "manual"}
+    )
+    assert refreshed.status_code == 200
+    assert refreshed.json()["refresh"]["status"] == "attempted"
+    reads = list(execution.invocations)
+
+    other = user_database(f"sqlite:///{tmp_path / 'orders.db'}", "user-b")
+    app = cast(FastAPI, client.app)
+    app.dependency_overrides[require_user] = lambda: other.user_id
+    foreign = client.post(f"/api/orders/{order['id']}/refresh", json={"mode": "manual"})
+    assert foreign.status_code == 404
+    assert foreign.json() == {"detail": "Order not found"}
+    assert client.get("/api/orders").json()["orders"] == []
+    assert execution.invocations == reads

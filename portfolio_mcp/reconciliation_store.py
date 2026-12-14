@@ -11,7 +11,6 @@ from sqlalchemy import (
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import FillSummary, OrderState, require_transition
 from portfolio_mcp.order_history import (
     OrderEventActor,
@@ -39,6 +38,7 @@ from portfolio_mcp.stored_orders import (
     _stored_order,
     _validate_fill,
 )
+from portfolio_mcp.tenancy import ScopedDatabase
 
 
 @dataclass(frozen=True)
@@ -64,7 +64,7 @@ class ReconciliationClaim:
 
 
 def order_refresh_plans(
-    db: Database,
+    db: ScopedDatabase,
     groups: tuple[tuple[str, str], ...],
     *,
     now: datetime,
@@ -90,7 +90,7 @@ def order_refresh_plans(
 
 
 def next_order_reconciliation_at(
-    db: Database,
+    db: ScopedDatabase,
     provider: str,
     account_id: str,
     *,
@@ -105,7 +105,7 @@ def next_order_reconciliation_at(
 
 
 def claim_planned_order_reconciliation(
-    db: Database,
+    db: ScopedDatabase,
     order_id: str,
     *,
     attempt_at: datetime,
@@ -150,7 +150,11 @@ def claim_planned_order_reconciliation(
 
 
 def claim_order_reconciliation(
-    db: Database, order_id: str, *, attempt_at: datetime, minimum_interval: timedelta
+    db: ScopedDatabase,
+    order_id: str,
+    *,
+    attempt_at: datetime,
+    minimum_interval: timedelta,
 ) -> "ReconciliationClaim | None":
     attempt_at = require_aware_utc(attempt_at)
     if minimum_interval < timedelta(0):
@@ -173,12 +177,14 @@ def _claim_order_reconciliation(
     epoch_us = _epoch_microseconds(attempt_at)
     earliest_next_us = _epoch_microseconds(attempt_at - minimum_interval)
     statement = upsert_insert(session, ReconciliationGateRecord).values(
+        user_id=record.user_id,
         provider=record.provider,
         account_id=record.account_id,
         last_attempt_at_us=epoch_us,
     )
     statement = statement.on_conflict_do_update(
         index_elements=[
+            ReconciliationGateRecord.user_id,
             ReconciliationGateRecord.provider,
             ReconciliationGateRecord.account_id,
         ],
@@ -266,7 +272,7 @@ def _reconciliation_gate_next_at(
 
 
 def finish_order_reconciliation(
-    db: Database,
+    db: ScopedDatabase,
     order_id: str,
     *,
     attempt_id: UUID,

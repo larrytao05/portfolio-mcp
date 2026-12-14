@@ -1,11 +1,11 @@
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from portfolio_mcp.database import Database
 from portfolio_mcp.models import Account
 from portfolio_mcp.schwab_mapping_store import get_schwab_account_mapping
 from portfolio_mcp.schwab_orders import SchwabOrderReader
 from portfolio_mcp.schwab_transport import SchwabOAuthTransport
+from portfolio_mcp.tenancy import ScopedDatabase
 from portfolio_mcp.ticker import BrokerOrder, BrokerOrderHistory
 
 CLOSED = {"REJECTED", "CANCELED", "REPLACED", "FILLED", "EXPIRED"}
@@ -29,7 +29,7 @@ OPEN = {
 
 
 class DirectSchwabOrders:
-    def __init__(self, database: Database, transport: SchwabOAuthTransport):
+    def __init__(self, database: ScopedDatabase, transport: SchwabOAuthTransport):
         self._database = database
         self._transport = transport
 

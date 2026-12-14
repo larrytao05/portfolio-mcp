@@ -4,7 +4,6 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Callable, Iterable, Sequence
 
-from portfolio_mcp.database import Database
 from portfolio_mcp.models import Position
 from portfolio_mcp.portfolio_records import (
     DailyAccountValue,
@@ -15,6 +14,7 @@ from portfolio_mcp.portfolio_records import (
 from portfolio_mcp.portfolio_store import (
     read_portfolio_view,
 )
+from portfolio_mcp.tenancy import ScopedDatabase
 
 
 def _sum_decimals(values: Iterable[Decimal | None]) -> Decimal:
@@ -226,7 +226,7 @@ class PortfolioOverview:
 
 
 class OverviewService:
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: ScopedDatabase) -> None:
         self._database = database
 
     def get_overview(self) -> PortfolioOverview:

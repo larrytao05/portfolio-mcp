@@ -4,16 +4,16 @@ from datetime import UTC, datetime
 import pytest
 
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.order_submission_store import (
     begin_order_submission,
     save_order_draft,
 )
+from tests.tenant_support import owner_database
 
 
 def test_reservation_is_atomic_and_survives_restart(tmp_path):
     url = f"sqlite:///{tmp_path / 'orders.sqlite'}"
-    database = Database(url)
+    database = owner_database(url)
     repository = ConnectionStore(database)
     now = datetime(2026, 1, 1, tzinfo=UTC)
     repository.save_connection("c", "fixture", "fixture", "fixture", True)
@@ -23,7 +23,7 @@ def test_reservation_is_atomic_and_survives_restart(tmp_path):
             pool.map(lambda _: repository.reserve_cancellation("a", "o", now), range(2))
         )
     assert sorted(created for _, created in outcomes) == [False, True]
-    restored = ConnectionStore(Database(url))
+    restored = ConnectionStore(owner_database(url))
     assert restored.cancellation_state("a", "o") == "UNKNOWN"
     assert restored.has_unresolved_cancellations("a")
     assert not restored.has_unresolved_cancellations("b")
@@ -46,7 +46,7 @@ def test_cancellation_and_submission_cannot_both_reserve(tmp_path):
     from portfolio_mcp.stored_orders import OrderDraft
 
     url = f"sqlite:///{tmp_path / 'orders.sqlite'}"
-    database = Database(url)
+    database = owner_database(url)
     repository = ConnectionStore(database)
     repository.save_connection("c", "alpaca", "live", "server_env:alpaca", True)
     repository.save_account_route("a", "c", "upstream", trade_enabled=True)
@@ -112,7 +112,7 @@ def test_event_insert_failure_rolls_back_reservation_and_result(tmp_path):
     from sqlalchemy import text
     from sqlalchemy.exc import SQLAlchemyError
 
-    database = Database(f"sqlite:///{tmp_path / 'atomic.sqlite'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'atomic.sqlite'}")
     routes = ConnectionStore(database)
     routes.save_connection("fixture", "fixture", "fixture", "fixture", True)
     routes.save_account_route("a", "fixture", "a", trade_enabled=True)
@@ -152,7 +152,7 @@ def test_imported_cancellation_events_are_append_only(tmp_path):
     from sqlalchemy import text
     from sqlalchemy.exc import SQLAlchemyError
 
-    database = Database(f"sqlite:///{tmp_path / 'audit.sqlite'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'audit.sqlite'}")
     routes = ConnectionStore(database)
     routes.save_connection("fixture", "fixture", "fixture", "fixture", True)
     routes.save_account_route("a", "fixture", "a")
@@ -180,7 +180,7 @@ def test_dispatch_refuses_concurrent_disconnect_without_holding_database_write_l
     from portfolio_mcp.connection_store import ConnectionBusyError
     from portfolio_mcp.trading_safety import TradingSettingsService
 
-    database = Database(f"sqlite:///{tmp_path / 'dispatch.sqlite'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'dispatch.sqlite'}")
     routes = ConnectionStore(database)
     routes.save_connection("live", "alpaca", "live", "server_env:alpaca", True)
     routes.save_account_route("account", "live", "upstream", trade_enabled=True)
@@ -215,10 +215,10 @@ def test_dispatch_refuses_concurrent_disconnect_without_holding_database_write_l
 
 def _disconnect_in_process(database_url, result_queue):
     from portfolio_mcp.connection_store import ConnectionBusyError, ConnectionStore
-    from portfolio_mcp.database import Database
+    from tests.tenant_support import owner_database
 
     try:
-        ConnectionStore(Database(database_url)).disconnect_connection("live")
+        ConnectionStore(owner_database(database_url)).disconnect_connection("live")
     except ConnectionBusyError:
         result_queue.put("busy")
     else:
@@ -231,7 +231,7 @@ def test_connection_dispatch_lock_is_shared_between_processes(tmp_path):
     from threading import Event, Thread
 
     database_url = f"sqlite:///{tmp_path / 'cross-process.sqlite'}"
-    routes = ConnectionStore(Database(database_url))
+    routes = ConnectionStore(owner_database(database_url))
     routes.save_connection("live", "alpaca", "live", "server_env:alpaca", True)
     routes.save_account_route("account", "live", "upstream", trade_enabled=True)
     route = routes.account_route("account")

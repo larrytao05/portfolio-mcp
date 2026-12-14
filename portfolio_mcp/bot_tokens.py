@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import re
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -13,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from portfolio_mcp.database import Database
 from portfolio_mcp.schema import BotTokenCallRecord, BotTokenRecord
+from portfolio_mcp.tenancy import ScopedDatabase, local_owner
 
 BotRole = Literal["macro", "research", "post_trade_review"]
 ROLES: tuple[str, ...] = ("macro", "research", "post_trade_review")
@@ -69,6 +71,7 @@ class BotToken:
     role: str
     created_at: datetime
     revoked_at: datetime | None
+    user_id: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -98,12 +101,56 @@ def _hash(token: str) -> str:
 
 def _stored(record: BotTokenRecord) -> BotToken:
     return BotToken(
-        record.id, record.name, record.role, record.created_at, record.revoked_at
+        record.id,
+        record.name,
+        record.role,
+        record.created_at,
+        record.revoked_at,
+        record.user_id,
     )
 
 
-class BotTokenStore:
+class BotTokenAuthenticator:
+    """Finds a token by hash across every user; the token names its owner."""
+
     def __init__(self, database: Database) -> None:
+        self._db = database
+
+    def find(self, token: str) -> BotToken | None:
+        with self._db.unscoped_sessions() as session:
+            record = session.scalar(
+                select(BotTokenRecord).where(BotTokenRecord.token_hash == _hash(token))
+            )
+            return _stored(record) if record is not None else None
+
+    def record_call(
+        self,
+        token: BotToken | None,
+        method: str,
+        path: str,
+        route: str | None,
+        outcome: str,
+        status_code: int,
+    ) -> None:
+        with self._db.unscoped_sessions.begin() as session:
+            session.add(
+                BotTokenCallRecord(
+                    token_id=token.id if token else None,
+                    token_name=token.name if token else None,
+                    role=token.role if token else None,
+                    method=method[:16],
+                    path=path[:512],
+                    route=route,
+                    outcome=outcome,
+                    status_code=status_code,
+                    occurred_at=self._db.now(),
+                    user_id=token.user_id if token else None,
+                )
+            )
+
+
+class BotTokenStore:
+    def __init__(self, database: ScopedDatabase) -> None:
         self._db = database
 
     def create(self, name: str, role: str) -> tuple[BotToken, str]:
@@ -151,37 +198,6 @@ class BotTokenStore:
             record = session.get(BotTokenRecord, token_id)
             return _stored(record) if record is not None else None
 
-    def find(self, token: str) -> BotToken | None:
-        with self._db.sessions() as session:
-            record = session.scalar(
-                select(BotTokenRecord).where(BotTokenRecord.token_hash == _hash(token))
-            )
-            return _stored(record) if record is not None else None
-
-    def record_call(
-        self,
-        token: BotToken | None,
-        method: str,
-        path: str,
-        route: str | None,
-        outcome: str,
-        status_code: int,
-    ) -> None:
-        with self._db.sessions.begin() as session:
-            session.add(
-                BotTokenCallRecord(
-                    token_id=token.id if token else None,
-                    token_name=token.name if token else None,
-                    role=token.role if token else None,
-                    method=method[:16],
-                    path=path[:512],
-                    route=route,
-                    outcome=outcome,
-                    status_code=status_code,
-                    occurred_at=self._db.now(),
-                )
-            )
-
     def calls(
         self, limit: int = 100, before_id: int | None = None
     ) -> list[dict[str, object]]:
@@ -216,22 +232,22 @@ class CreateBotTokenRequest(BaseModel):
     role: BotRole
 
 
-def register_bot_token_routes(app: FastAPI, store: BotTokenStore) -> None:
+def register_bot_token_routes(app: FastAPI, store: Callable[[], BotTokenStore]) -> None:
     @app.get("/api/bot-tokens")
     async def list_bot_tokens() -> dict[str, object]:
-        return {"bot_tokens": [token.to_dict() for token in store.all()]}
+        return {"bot_tokens": [token.to_dict() for token in store().all()]}
 
     @app.post("/api/bot-tokens", status_code=201)
     async def create_bot_token(body: CreateBotTokenRequest) -> dict[str, object]:
         try:
-            created, token = store.create(body.name, body.role)
+            created, token = store().create(body.name, body.role)
         except BotTokenError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         return {"bot_token": created.to_dict(), "token": token}
 
     @app.post("/api/bot-tokens/{token_id}/revoke")
     async def revoke_bot_token(token_id: str) -> dict[str, object]:
-        revoked = store.revoke(token_id)
+        revoked = store().revoke(token_id)
         if revoked is None:
             raise HTTPException(status_code=404, detail="Bot token not found")
         return {"bot_token": revoked.to_dict()}
@@ -241,7 +257,7 @@ def register_bot_token_routes(app: FastAPI, store: BotTokenStore) -> None:
         limit: int = Query(default=100, ge=1, le=500),
         before_id: int | None = Query(default=None, ge=1),
     ) -> dict[str, object]:
-        calls = store.calls(limit, before_id)
+        calls = store().calls(limit, before_id)
         next_before_id = calls[-1]["id"] if len(calls) == limit else None
         return {"calls": calls, "next_before_id": next_before_id}
 
@@ -257,7 +273,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("list")
     commands.add_parser("revoke").add_argument("token_id")
     args = parser.parse_args(argv)
-    store = BotTokenStore(Database(create_database_url()))
+    store = BotTokenStore(local_owner(Database(create_database_url())))
     if args.command == "create":
         try:
             created, token = store.create(args.name, args.role)

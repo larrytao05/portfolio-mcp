@@ -2,9 +2,9 @@ from datetime import date
 
 from fastapi.testclient import TestClient
 
-from portfolio_mcp.api import create_app
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.snaptrade import SnapTradeProvider
+from tests.tenant_support import create_app
 
 
 class FakeSnapTrade(SnapTradeProvider):
