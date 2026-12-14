@@ -17,6 +17,55 @@ import {
 
 const SESSION_KEY = ["clerk-session"];
 
+type AccessState = {
+  title: string;
+  message: string;
+  nextStep?: string;
+  retry: boolean;
+  retryLabel?: string;
+};
+
+const ACCESS_STATES: Record<string, AccessState> = {
+  not_invited: {
+    title: "Not invited",
+    message: "This account has not been invited to the dashboard.",
+    nextStep:
+      "Ask the dashboard owner for an invite, or sign out and use an invited account.",
+    retry: false,
+  },
+  awaiting_access: {
+    title: "Waiting for access",
+    message: "You're signed in, but this account doesn't have access yet.",
+    nextStep:
+      "Ask the dashboard owner to approve this account, then check again. You can close this page; nothing is set up until access is granted.",
+    retry: true,
+    retryLabel: "Check again",
+  },
+  account_disabled: {
+    title: "Account disabled",
+    message: "This account has been disabled.",
+    nextStep:
+      "Ask the dashboard owner to re-enable it, or sign out and use another account.",
+    retry: false,
+  },
+  admission_not_configured: {
+    title: "Sign-in is closed",
+    message: "Sign-in to this dashboard is closed while it is being set up.",
+    nextStep: "Nothing is wrong with your account. Try again later.",
+    retry: true,
+  },
+  owner_binding_missing: {
+    title: "Sign-in is closed",
+    message: "Sign-in is not configured for this dashboard yet.",
+    retry: true,
+  },
+  auth_not_configured: {
+    title: "Sign-in is closed",
+    message: "Sign-in is not configured for this dashboard yet.",
+    retry: true,
+  },
+};
+
 function sessionQueryClient() {
   return new QueryClient({
     defaultOptions: {
@@ -119,19 +168,17 @@ function AdmittedSession({ children }: { children: ReactNode }) {
   if (session.isError) {
     const error = session.error;
     const code = error instanceof ApiError ? error.code : undefined;
-    const message =
-      code === "not_invited"
-        ? "This account has not been invited to the dashboard."
-        : code === "owner_binding_missing" || code === "auth_not_configured"
-          ? "Sign-in is not configured for this dashboard yet."
-          : `The dashboard is unavailable: ${error.message}`;
+    const state = code === undefined ? undefined : ACCESS_STATES[code];
     return (
       <main className="owner-gate">
-        <h1>Portfolio Dashboard</h1>
-        <p role="alert">{message}</p>
-        {code === "not_invited" ? null : (
+        <h1>{state?.title ?? "Portfolio Dashboard"}</h1>
+        <p role="alert">
+          {state?.message ?? `The dashboard is unavailable: ${error.message}`}
+        </p>
+        {state?.nextStep ? <p className="muted">{state.nextStep}</p> : null}
+        {state?.retry === false ? null : (
           <button type="button" onClick={() => void session.refetch()}>
-            Try again
+            {state?.retryLabel ?? "Try again"}
           </button>
         )}
         {signOutButton}
