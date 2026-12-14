@@ -112,6 +112,27 @@ def test_unknown_admission_mode_closes_sign_in(desk) -> None:
     assert response.json()["error"]["code"] == "admission_not_configured"
 
 
+def test_unknown_admission_mode_closes_the_legacy_owner_token(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("PORTFOLIO_ADMISSION_MODE", "everyone")
+    url = f"sqlite:///{tmp_path / 'portfolio.db'}"
+    UserStore(Database(url)).bind_owner(ISSUER, OWNER)
+    app = create_app(FixturePortfolioProvider(), database_url=url, owner_token="t")
+    client = TestClient(app, base_url="https://testserver")
+    response = client.get("/api/accounts", headers={"Authorization": "Bearer t"})
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "admission_not_configured"
+
+
+def test_a_stale_owner_binding_is_refused_after_the_owner_changes(desk) -> None:
+    client, users = desk("owner_only")
+    users.bind_owner(ISSUER, "user_former_owner")
+    response = client.get("/api/accounts", headers=bearer("user_former_owner"))
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "not_invited"
+
+
 def test_bots_stop_when_their_owner_is_disabled(desk) -> None:
     client, users = desk("owner_only")
     owner = users.bind_owner(ISSUER, OWNER)

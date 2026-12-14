@@ -267,6 +267,9 @@ def install_auth(
         return owner.id if owner is not None and owner.enabled else None
 
     async def proceed(request: Request, call_next, principal: Principal | None):  # type: ignore[no-untyped-def]
+        if principal is not None and principal.kind != "scheduler":
+            if not policy.configured:
+                return _error(503, "admission_not_configured", "Sign-in is closed")
         request.state.principal = principal
         return await call_next(request)
 
@@ -291,6 +294,12 @@ def install_auth(
             )
         if user is not None and not user.enabled:
             return _error(403, "account_disabled", "This account is disabled")
+        if (
+            user is not None
+            and user.is_legacy_owner
+            and claims.subject != clerk.settings.owner_subject
+        ):
+            return _error(403, "not_invited", "This account has not been invited")
         if not policy.admits(user):
             return _error(403, "awaiting_access", "Awaiting access")
         assert user is not None
