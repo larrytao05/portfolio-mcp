@@ -176,6 +176,8 @@ class DeskDispatcher:
         if not isinstance(day, MarketDay):
             return {"status": "market_closed", "ran": []}
         synced = await self._shared_sync(day, now, may_start)
+        if not self._users.still_eligible(user_id):
+            raise PausedError
         return await self._run_user(
             user_id, day, now, may_start, synced not in NOT_READY
         )
