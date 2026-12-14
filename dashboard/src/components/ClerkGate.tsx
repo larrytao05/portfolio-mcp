@@ -160,10 +160,14 @@ function AdmittedSession({ children }: { children: ReactNode }) {
     </div>
   );
   if (rejected !== null) {
+    const ended = ACCESS_STATES[rejected];
     return (
       <main className="owner-gate">
-        <h1>Portfolio Dashboard</h1>
-        <p role="alert">{rejectionMessage(rejected)}</p>
+        <h1>{ended?.title ?? "Portfolio Dashboard"}</h1>
+        <p role="alert">
+          {ended?.message ?? "Your session ended. Sign in again to continue."}
+        </p>
+        {ended?.nextStep ? <p className="muted">{ended.nextStep}</p> : null}
         {actions()}
       </main>
     );
@@ -212,10 +216,4 @@ function AdmittedSession({ children }: { children: ReactNode }) {
   return (
     <AccountSlot.Provider value={<UserButton />}>{children}</AccountSlot.Provider>
   );
-}
-
-function rejectionMessage(code: string) {
-  if (code === "not_invited") return "This account has not been invited to the dashboard.";
-  if (code === "owner_binding_missing") return "Sign-in is not configured for this dashboard yet.";
-  return "Your session ended. Sign in again to continue.";
 }

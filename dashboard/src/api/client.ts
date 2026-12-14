@@ -298,6 +298,8 @@ type SessionTokenGetter = () => Promise<string | null>;
 const SESSION_ENDING_CODES = new Set([
   "invalid_session",
   "not_invited",
+  "awaiting_access",
+  "account_disabled",
   "owner_binding_missing",
 ]);
 

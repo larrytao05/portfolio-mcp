@@ -137,6 +137,7 @@ test("disabled, uninvited and rejected sessions end the Clerk session", async ()
   setSessionTokenGetter(() => Promise.resolve("a"));
   for (const [status, code] of [
     [403, "not_invited"],
+    [403, "account_disabled"],
     [401, "invalid_session"],
     [503, "owner_binding_missing"],
     [500, "internal_error"],
@@ -145,7 +146,12 @@ test("disabled, uninvited and rejected sessions end the Clerk session", async ()
     await expect(getJson("/api/overview")).rejects.toMatchObject({ status, code });
   }
   seen.stop();
-  expect(seen.codes).toEqual(["not_invited", "invalid_session", "owner_binding_missing"]);
+  expect(seen.codes).toEqual([
+    "not_invited",
+    "account_disabled",
+    "invalid_session",
+    "owner_binding_missing",
+  ]);
 });
 
 test("an absent token ends the session", async () => {

@@ -263,3 +263,19 @@ test("sign-out and a new user discard pending work from the previous session", a
   expect(seenClient).not.toBe(alphaClient);
   expect(save).toHaveBeenCalledTimes(1);
 });
+
+test("a mid-session rejection names the access state and its next step", async () => {
+  const { SESSION_REJECTED_EVENT } = await import("../api/client");
+  clerk.auth = signedIn("user_a", "sess_1");
+  render(<ClerkGate>Private portfolio</ClerkGate>);
+  expect(await screen.findByText("Private portfolio")).toBeTruthy();
+  act(() => {
+    window.dispatchEvent(
+      new CustomEvent(SESSION_REJECTED_EVENT, { detail: "account_disabled" }),
+    );
+  });
+  expect(screen.getByRole("heading", { name: "Account disabled" })).toBeTruthy();
+  expect(screen.getByText(/re-enable it/)).toBeTruthy();
+  expect(screen.queryByText("Private portfolio")).toBeNull();
+  expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+});
