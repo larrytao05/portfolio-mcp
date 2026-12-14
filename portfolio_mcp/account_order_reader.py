@@ -3,7 +3,7 @@ from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import select
 
-from portfolio_mcp.alpaca_connections import PaperConnectionResolver
+from portfolio_mcp.alpaca_connections import PaperProviders
 from portfolio_mcp.alpaca_orders import AlpacaOrder
 from portfolio_mcp.connection_store import ConnectionStore
 from portfolio_mcp.execution import (
@@ -40,7 +40,7 @@ class AccountOrderReader:
     def __init__(
         self,
         database: ScopedDatabase,
-        paper: PaperConnectionResolver,
+        paper: PaperProviders,
         fallback: OrderReadProvider | None,
     ):
         self._database = database

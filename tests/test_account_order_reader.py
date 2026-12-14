@@ -16,6 +16,14 @@ from tests.tenant_support import owner_database
 from tests.test_order_reconciliation import create_unknown_order
 
 
+class OneSource:
+    def __init__(self, source: AlpacaPortfolioProvider) -> None:
+        self.source = source
+
+    def provider(self, route) -> AlpacaPortfolioProvider:
+        return self.source
+
+
 class FakeAlpacaHttp:
     def __init__(self, response):
         self.response = response
@@ -67,7 +75,7 @@ async def test_unknown_alpaca_order_reconciles_by_exact_client_id_and_is_throttl
     source = AlpacaPortfolioProvider(
         AlpacaMarketDataSettings("synthetic", "synthetic"), http_client=http
     )
-    reader = AccountOrderReader(database, source, None)
+    reader = AccountOrderReader(database, OneSource(source), None)
     service = OrderReconciliationService(database, reader, lambda: now)
     refreshed = await service.refresh(order.id)
     assert refreshed.order.state == OrderState.ACCEPTED
@@ -106,7 +114,7 @@ async def test_alpaca_reader_rejects_wrong_upstream_or_client_identity(tmp_path)
         AlpacaMarketDataSettings("synthetic", "synthetic"), http_client=http
     )
     service = OrderReconciliationService(
-        database, AccountOrderReader(database, source, None), lambda: now
+        database, AccountOrderReader(database, OneSource(source), None), lambda: now
     )
     result = await service.reconcile_unknown(order.id)
     assert result.state == OrderState.UNKNOWN
@@ -114,9 +122,9 @@ async def test_alpaca_reader_rejects_wrong_upstream_or_client_identity(tmp_path)
     assert len(http.calls) == 2
     http.account = "wrong-upstream"
     with pytest.raises(ProviderAuthorizationError):
-        await AccountOrderReader(database, source, None).find_by_client_order_id(
-            order.account_id, order.client_order_id
-        )
+        await AccountOrderReader(
+            database, OneSource(source), None
+        ).find_by_client_order_id(order.account_id, order.client_order_id)
     assert len(http.calls) == 3
 
 
@@ -146,7 +154,7 @@ async def test_alpaca_reader_lists_open_orders_for_the_symbol(tmp_path):
     source = AlpacaPortfolioProvider(
         AlpacaMarketDataSettings("synthetic", "synthetic"), http_client=http
     )
-    reader = AccountOrderReader(database, source, None)
+    reader = AccountOrderReader(database, OneSource(source), None)
     (found,) = await reader.open_orders(order.account_id, order.symbol)
     assert (found.broker_order_id, found.side) == ("outside", "buy")
     assert (found.quantity, found.limit_price) == (Decimal("3"), None)

@@ -5,9 +5,22 @@ from fastapi.testclient import TestClient
 
 from portfolio_mcp.alpaca_execution import AlpacaExecutionProvider
 from portfolio_mcp.alpaca_market_data import AlpacaMarketDataProvider
+from portfolio_mcp.alpaca_paper_link import validate_paper_credentials
 from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
+from portfolio_mcp.auth import require_user
 from portfolio_mcp.config import AlpacaMarketDataSettings
+from portfolio_mcp.credential_crypto import PaperCredentials
+from portfolio_mcp.database import Database
+from portfolio_mcp.fixtures import FixturePortfolioProvider
+from portfolio_mcp.users import UserStore
 from tests.tenant_support import create_app
+from tests.test_alpaca_paper_connections import (
+    A_KEY,
+    A_SECRET,
+    B_KEY,
+    B_SECRET,
+    _cipher,
+)
 
 NOW = datetime(2026, 11, 10, 16, tzinfo=UTC)
 
@@ -86,30 +99,88 @@ class FakeWrite:
         return 404, None
 
 
+class UpstreamWrite(FakeWrite):
+    def __init__(self, upstream: str) -> None:
+        super().__init__()
+        self.upstream = upstream
+
+    def request(self, method, path, body=None):
+        status, result = super().request(method, path, body)
+        if path == "/v2/account" and isinstance(result, dict):
+            return status, {**result, "id": self.upstream}
+        return status, result
+
+
+class KeyedHttp(FakeHttp):
+    """Answers each paper account read for the account its API key belongs to."""
+
+    def __init__(self, upstreams: dict[str, str]) -> None:
+        super().__init__()
+        self.upstreams = upstreams
+
+    def request(self, url, headers):
+        status, body = super().request(url, headers)
+        if not url.endswith("/v2/account") or not isinstance(body, dict):
+            return status, body
+        upstream = self.upstreams.get(headers.get("APCA-API-KEY-ID", ""))
+        if upstream is None:
+            return 401, {}
+        return status, {**body, "id": upstream}
+
+
+def paper_app(url, http, writes, clock=lambda: NOW, **options):
+    """The app with each user's paper keys routed to fake brokers only."""
+
+    async def validate(credentials: PaperCredentials):
+        return await validate_paper_credentials(credentials, http)
+
+    def factory(credentials: PaperCredentials) -> AlpacaPortfolioProvider:
+        write = writes[credentials.api_key] if isinstance(writes, dict) else writes
+
+        class FakeAlpaca(AlpacaPortfolioProvider):
+            def execution_provider(self, account_id, upstream_account_id, **kwargs):
+                return AlpacaExecutionProvider(
+                    account_id, upstream_account_id, write, **kwargs
+                )
+
+        return FakeAlpaca(
+            AlpacaMarketDataSettings(credentials.api_key, credentials.secret_key),
+            http_client=http,
+            clock=clock,
+        )
+
+    return create_app(
+        FixturePortfolioProvider(),
+        market_data_provider=AlpacaMarketDataProvider(
+            AlpacaMarketDataSettings("synthetic", "synthetic"),
+            http_client=http,
+            clock=clock,
+        ),
+        database_url=url,
+        clock=clock,
+        credential_cipher=_cipher(1),
+        paper_validator=validate,
+        paper_provider_factory=factory,
+        **options,
+    )
+
+
+def link(client, key=A_KEY, secret=A_SECRET) -> dict:
+    response = client.post(
+        "/api/connections/alpaca/paper", json={"api_key": key, "secret_key": secret}
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["connection"]
+
+
 def test_alpaca_order_and_cancel_use_shared_guards(tmp_path):
-    settings = AlpacaMarketDataSettings("synthetic", "synthetic")
     http = FakeHttp()
     write = FakeWrite()
 
-    class FakeAlpaca(AlpacaPortfolioProvider):
-        def execution_provider(self, account_id, upstream_account_id, **kwargs):
-            return AlpacaExecutionProvider(
-                account_id, upstream_account_id, write, **kwargs
-            )
-
-    source = FakeAlpaca(settings, http_client=http, clock=lambda: NOW)
-    market = AlpacaMarketDataProvider(settings, http_client=http, clock=lambda: NOW)
-    app = create_app(
-        source,
-        configured_providers={"alpaca": source},
-        market_data_provider=market,
-        database_url=f"sqlite:///{tmp_path / 'portfolio.sqlite'}",
-        clock=lambda: NOW,
-    )
+    app = paper_app(f"sqlite:///{tmp_path / 'portfolio.sqlite'}", http, write)
     with TestClient(app) as client:
-        assert client.post("/api/connections/alpaca").status_code == 200
+        account = link(client)["account_id"]
         assert client.post("/api/refresh").status_code == 200
-        account = "alpaca:upstream"
         assert (
             client.put(
                 f"/api/accounts/{account}/connection-settings",
@@ -203,7 +274,6 @@ def test_alpaca_order_and_cancel_use_shared_guards(tmp_path):
 
 
 def test_unknown_submission_survives_restart_without_retry(tmp_path):
-    settings = AlpacaMarketDataSettings("synthetic", "synthetic")
     http = FakeHttp()
 
     class TimeoutWrite(FakeWrite):
@@ -215,29 +285,14 @@ def test_unknown_submission_survives_restart_without_retry(tmp_path):
 
     write = TimeoutWrite()
 
-    class FakeAlpaca(AlpacaPortfolioProvider):
-        def execution_provider(self, account_id, upstream_account_id, **kwargs):
-            return AlpacaExecutionProvider(
-                account_id, upstream_account_id, write, **kwargs
-            )
-
-    source = FakeAlpaca(settings, http_client=http, clock=lambda: NOW)
-    market = AlpacaMarketDataProvider(settings, http_client=http, clock=lambda: NOW)
     url = f"sqlite:///{tmp_path / 'portfolio.sqlite'}"
 
     def app():
-        return create_app(
-            source,
-            configured_providers={"alpaca": source},
-            market_data_provider=market,
-            database_url=url,
-            clock=lambda: NOW,
-        )
+        return paper_app(url, http, write)
 
     with TestClient(app()) as client:
-        assert client.post("/api/connections/alpaca").status_code == 200
+        account = link(client)["account_id"]
         assert client.post("/api/refresh").status_code == 200
-        account = "alpaca:upstream"
         assert (
             client.put(
                 f"/api/accounts/{account}/connection-settings",
@@ -304,7 +359,6 @@ def test_unknown_submission_survives_restart_without_retry(tmp_path):
 def test_dispatch_expiry_is_rejected_without_account_lockout(tmp_path):
     from datetime import timedelta
 
-    settings = AlpacaMarketDataSettings("synthetic", "synthetic")
     http = FakeHttp()
     clock = [NOW]
 
@@ -322,27 +376,15 @@ def test_dispatch_expiry_is_rejected_without_account_lockout(tmp_path):
 
     write = SlowAccountWrite()
 
-    class FakeAlpaca(AlpacaPortfolioProvider):
-        def execution_provider(self, account_id, upstream_account_id, **kwargs):
-            return AlpacaExecutionProvider(
-                account_id, upstream_account_id, write, **kwargs
-            )
-
-    source = FakeAlpaca(settings, http_client=http, clock=lambda: clock[0])
-    market = AlpacaMarketDataProvider(
-        settings, http_client=http, clock=lambda: clock[0]
-    )
-    app = create_app(
-        source,
-        configured_providers={"alpaca": source},
-        market_data_provider=market,
-        database_url=f"sqlite:///{tmp_path / 'portfolio.sqlite'}",
+    app = paper_app(
+        f"sqlite:///{tmp_path / 'portfolio.sqlite'}",
+        http,
+        write,
         clock=lambda: clock[0],
     )
     with TestClient(app) as client:
-        assert client.post("/api/connections/alpaca").status_code == 200
+        account = link(client)["account_id"]
         assert client.post("/api/refresh").status_code == 200
-        account = "alpaca:upstream"
         assert (
             client.put(
                 f"/api/accounts/{account}/connection-settings",
@@ -409,31 +451,24 @@ async def test_cancel_dispatch_and_disconnect_complete_with_concurrent_api_calls
 
     write = BlockingWrite()
 
-    class FakeAlpaca(AlpacaPortfolioProvider):
-        def execution_provider(self, account_id, upstream_account_id, **kwargs):
-            return AlpacaExecutionProvider(
-                account_id, upstream_account_id, write, **kwargs
-            )
-
-    settings = AlpacaMarketDataSettings("synthetic", "synthetic")
-    source = FakeAlpaca(settings, http_client=FakeHttp(), clock=lambda: NOW)
-    app = create_app(
-        source,
-        configured_providers={"alpaca": source},
-        market_data_provider=AlpacaMarketDataProvider(
-            settings, http_client=FakeHttp(), clock=lambda: NOW
-        ),
-        database_url=f"sqlite:///{tmp_path / 'api.sqlite'}",
-        clock=lambda: NOW,
-    )
+    app = paper_app(f"sqlite:///{tmp_path / 'api.sqlite'}", FakeHttp(), write)
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://fixture"
     ) as client:
-        assert (await client.post("/api/connections/alpaca")).status_code == 200
+        linked = await client.post(
+            "/api/connections/alpaca/paper",
+            json={"api_key": A_KEY, "secret_key": A_SECRET},
+        )
+        assert linked.status_code == 201, linked.text
+        account = linked.json()["connection"]["account_id"]
+        disconnect_path = (
+            f"/api/connections/{linked.json()['connection']['connection_id']}"
+            "/disconnect"
+        )
         assert (await client.post("/api/refresh")).status_code == 200
         assert (
             await client.put(
-                "/api/accounts/alpaca:upstream/connection-settings",
+                f"/api/accounts/{account}/connection-settings",
                 json={"trade_enabled": True, "version": 0},
             )
         ).status_code == 200
@@ -442,7 +477,7 @@ async def test_cancel_dispatch_and_disconnect_complete_with_concurrent_api_calls
         ] is True
         cancel = asyncio.create_task(
             client.post(
-                "/api/accounts/alpaca:upstream/broker-orders/broker-id/cancel",
+                f"/api/accounts/{account}/broker-orders/broker-id/cancel",
                 json={"confirmed": True},
             )
         )
@@ -451,7 +486,7 @@ async def test_cancel_dispatch_and_disconnect_complete_with_concurrent_api_calls
         timer.start()
         try:
             started = time.monotonic()
-            disconnect = await client.post("/api/connections/alpaca/disconnect")
+            disconnect = await client.post(disconnect_path)
             assert time.monotonic() - started < 1
             assert disconnect.status_code == 409
             settings_response = await asyncio.wait_for(
@@ -470,12 +505,91 @@ async def test_cancel_dispatch_and_disconnect_complete_with_concurrent_api_calls
             assert settings_response.status_code == 200
             release.set()
             response = await asyncio.wait_for(cancel, timeout=5)
-            assert (
-                await client.post("/api/connections/alpaca/disconnect")
-            ).status_code == 200
+            assert (await client.post(disconnect_path)).status_code == 200
         finally:
             release.set()
             timer.cancel()
         assert response.status_code == 200
         assert response.json()["state"] == "CANCEL_PENDING"
         assert [method for method, _, _ in write.requests].count("DELETE") == 1
+
+
+def test_each_user_trades_their_own_paper_account_until_emergency_stop(tmp_path):
+    stop = {"active": False}
+    http = KeyedHttp({A_KEY: "upstream", B_KEY: "upstream-b"})
+    writes = {A_KEY: UpstreamWrite("upstream"), B_KEY: UpstreamWrite("upstream-b")}
+    url = f"sqlite:///{tmp_path / 'portfolio.sqlite'}"
+    app = paper_app(
+        url,
+        http,
+        writes,
+        fixture_identity=True,
+        emergency_stop=lambda: stop["active"],
+    )
+    users = UserStore(Database(url))
+    a = users.provision_fixture_user()
+    b = users.provision_fixture_user("user-b", legacy_owner=False)
+    client = TestClient(app)
+
+    def posts(key: str) -> int:
+        return [method for method, _, _ in writes[key].requests].count("POST")
+
+    def confirm(draft: dict) -> dict:
+        response = client.post(
+            f"/api/order-drafts/{draft['id']}/confirm",
+            json={"expected_fingerprint": draft["fingerprint"], "confirmed": True},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["order"]
+
+    pending = {}
+    for user, key, secret in ((a, A_KEY, A_SECRET), (b, B_KEY, B_SECRET)):
+        app.dependency_overrides[require_user] = lambda user=user: user
+        account = link(client, key, secret)["account_id"]
+        assert client.post("/api/refresh").status_code == 200
+        enabled = client.put(
+            f"/api/accounts/{account}/connection-settings",
+            json={"trade_enabled": True, "version": 0},
+        )
+        assert enabled.status_code == 200, enabled.text
+        saved = client.put(
+            "/api/trading/settings",
+            json={
+                "live_trading_enabled": True,
+                "kill_switch_active": False,
+                "max_order_shares": "5",
+                "max_order_notional_usd": "1000",
+                "version": 0,
+                "pilot_only": False,
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        body = {
+            "account_id": account,
+            "instrument_id": "us-equity:VTI",
+            "side": "buy",
+            "order_type": "market",
+            "quantity": "1",
+            "limit_price": None,
+        }
+        draft = client.post("/api/order-drafts", json=body).json()["draft"]
+        order = confirm(draft)
+        assert order["state"] == "ACCEPTED", order
+        assert [o["id"] for o in client.get("/api/orders").json()["orders"]] == [
+            order["id"]
+        ]
+        assert posts(key) == 1
+        pending[user] = client.post("/api/order-drafts", json=body).json()["draft"]
+    assert posts(A_KEY) == posts(B_KEY) == 1
+
+    stop["active"] = True
+    for user in (a, b):
+        app.dependency_overrides[require_user] = lambda user=user: user
+        draft = pending[user]
+        stopped = client.post(
+            f"/api/order-drafts/{draft['id']}/confirm",
+            json={"expected_fingerprint": draft["fingerprint"], "confirmed": True},
+        )
+        assert stopped.status_code == 422
+        assert stopped.json()["error"]["code"] == "emergency_stop_active"
+    assert posts(A_KEY) == posts(B_KEY) == 1
