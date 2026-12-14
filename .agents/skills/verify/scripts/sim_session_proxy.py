@@ -22,15 +22,15 @@ delays: list[dict] = []
 lock = threading.Lock()
 
 
-def take_delay(user: str, path: str) -> float:
+def take_delay(user: str, path: str) -> dict:
     with lock:
         for rule in delays:
             if rule["user"] == user and path.startswith(rule["path_prefix"]):
                 rule["count"] -= 1
                 if rule["count"] <= 0:
                     delays.remove(rule)
-                return float(rule["seconds"])
-    return 0.0
+                return rule
+    return {}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -78,9 +78,22 @@ class Handler(BaseHTTPRequestHandler):
         connection.request(self.command, self.path, body or None, headers)
         response = connection.getresponse()
         data = response.read()
-        delay = take_delay(user, path)
-        if delay:
-            time.sleep(delay)
+        rule = take_delay(user, path)
+        delay = float(rule.get("seconds", 0))
+        time.sleep(delay)
+        if "error" in rule:
+            status = int(rule.get("status", 401))
+            self.record(
+                user=user,
+                session=session,
+                method=self.command,
+                path=self.path,
+                status=status,
+                delayed=delay,
+                injected=rule["error"],
+            )
+            error = {"code": rule["error"], "message": "Injected"}
+            return self.reply(status, {"error": error})
         self.record(
             user=user,
             session=session,
