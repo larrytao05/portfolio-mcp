@@ -107,6 +107,9 @@ def test_settings_default_to_legacy_and_validate_dual_mode() -> None:
     for change in (
         {"PORTFOLIO_AUTH_MODE": "open"},
         {"CLERK_ISSUER": "http://clerk.example.test"},
+        {"CLERK_ISSUER": "https://[clerk.example.test"},
+        {"CLERK_AUTHORIZED_PARTIES": "https://[desk.example.test"},
+        {"CLERK_AUTHORIZED_PARTIES": "https://desk.example.test:99999"},
         {"CLERK_AUTHORIZED_PARTIES": ""},
         {"CLERK_AUTHORIZED_PARTIES": f"{DASHBOARD}/app"},
         {"PORTFOLIO_OWNER_CLERK_SUBJECT": ""},
