@@ -36,7 +36,9 @@ secrets in the shared secret store; never substitute live keys.
 
 `--paper` pins the sole portfolio provider to Alpaca paper at
 `https://paper-api.alpaca.markets`, disables the live opt-in, and sends the keys
-only to FastAPI, not Vite. It connects and refreshes the paper account, verifies
+only to FastAPI, not Vite, with a throwaway `CREDENTIAL_ENCRYPTION_KEY`. It links
+the paper account through `POST /api/connections/alpaca/paper` (keys stored
+encrypted in the scratch database), refreshes it, verifies
 trading capability, enables that account's trading permission, and initializes
 the new database's safeguards for one share and $500 per order. The existing
 `live_trading_enabled` guard (shown as **Enable live trading**) controls order
@@ -140,7 +142,7 @@ The helper checks the saved checkout/run paths and process creation stamps, sign
 
 - `scripts/verify_dashboard.py`: executable `start [--history | --paper]`, `doctor RUN_DIR`, and `cleanup RUN_DIR` commands above. Requires Python 3.12+, Node, locked project dependencies, and `lsof` on macOS/Linux.
 - `scripts/check_mandates.py RUN_DIR`: risk limits and mandates on a fixture run. See [Risk limits and mandates](features/mandates.md).
-- `scripts/postgres_suite.py`: runs `uv run pytest` against a throwaway Postgres container; required for persistence or migration changes. `scripts/hosted_login_check.py URL`: read-only proof that a hosted deployment refuses callers without the owner session. See [Hosting](features/hosting.md).
+- `scripts/postgres_suite.py`: runs `uv run pytest` against a throwaway Postgres container; required for persistence or migration changes. `scripts/hosted_login_check.py URL`: read-only proof that a hosted deployment refuses callers without a Clerk session. See [Hosting](features/hosting.md).
 - `scripts/check_bot_tokens.py`: executable `RUN_DIR` check for [bot tokens](features/bot-tokens.md) against a running fixture run. Creates and revokes its own tokens in the isolated database only.
 - `scripts/check_memos.py`: executable `RUN_DIR` check for [analyst memos](features/memos.md) against a running fixture run. Creates and revokes its own tokens and leaves four memo rows in the isolated database only.
 - `scripts/seed_desk.py RUN_DIR`: run with `uv run python`. Setup for [Strategies](features/strategies.md) on a fixture run: one mandate and three persisted backtest runs from the frozen bar fixture, plus a bot-token 403 check on the owner-only desk routes. Refuses `--paper` runs.

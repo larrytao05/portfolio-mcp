@@ -25,7 +25,8 @@ before trying requests from the interactive docs.
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /connections`, `POST /connections/{provider_route}` | Inspect account routes or connect a configured provider. |
+| `GET /connections`, `POST /connections/{provider_route}` | Inspect your own account routes or connect a configured non-Alpaca provider. |
+| `POST /connections/alpaca/paper`, `PUT /connections/{connection_id}/credentials` | Browser only. Link your Alpaca paper account with `api_key` and `secret_key`, or replace its keys with the current `credential_version` as `version`. Keys are checked read-only against Alpaca paper, stored encrypted and never returned; trading starts off. 422 rejected keys, 409 already linked or changed, 429 rate limited, 503 Alpaca or encryption unavailable. |
 | `POST /connections/snaptrade/portal` | Request a SnapTrade connection or reconnect URL. |
 | `POST /connections/{connection_id}/reactivate`, `POST /connections/{connection_id}/disconnect` | Change the local connection state. |
 | `PUT /accounts/{account_id}/connection-settings` | Change either inclusion or trading permission, one at a time, with the current version. |
@@ -78,10 +79,10 @@ token management, and any route not listed in `ROUTE_SCOPES` in
 [bot_tokens.py](../../portfolio_mcp/bot_tokens.py), so new endpoints (such as
 mandates) are closed to bots until listed.
 
-When `PORTFOLIO_OWNER_TOKEN` is set, every request except `GET /health` needs
-either that token or a bot token. When it is unset, requests without a bearer
-token are treated as the owner, as before; set it on any instance that is
-reachable beyond loopback.
+When Clerk sign-in is configured, every request except `GET /api/auth/session`
+needs a Clerk session token or a bot token, and each acts only on its own
+user's data. Without Clerk (local runs only), requests without a bearer token
+act as the bound local owner; never expose such an instance beyond loopback.
 
 Order actions can affect a live account when its route and owner safeguards
 allow it. See [Trading safety](Trading-Safety.md) before using these endpoints.

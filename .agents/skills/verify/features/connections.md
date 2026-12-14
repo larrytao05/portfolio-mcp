@@ -17,7 +17,11 @@ in this workflow.
    return, with trading permission still disabled. For SnapTrade, reconnecting at
    the provider and **Verify and restore connection** are separate required steps;
    fixture-only browser runs cannot prove the external portal journey.
-5. Open another page and click **Connections** again; verify the page returns.
+5. A fixture run has no `CREDENTIAL_ENCRYPTION_KEY`, so **Alpaca paper trading**
+   says linking is not configured and shows no key form. A `--paper` run shows the
+   linked account with a **Paper** badge; key text never appears in the page, URL,
+   storage or network responses.
+6. Open another page and click **Connections** again; verify the page returns.
    Inspect desktop/mobile wrapping and browser errors. Record screenshots.
 
 Version conflicts, remote authorization revocation, malformed/cross-account

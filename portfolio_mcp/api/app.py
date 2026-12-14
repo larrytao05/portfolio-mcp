@@ -130,7 +130,6 @@ from portfolio_mcp.order_reconciliation import (
 )
 from portfolio_mcp.order_submission_store import recover_stranded_submissions
 from portfolio_mcp.overview import OverviewService
-from portfolio_mcp.owner_login import OwnerLogin, install_owner_login
 from portfolio_mcp.pilot_schedules import PilotScheduleStore
 from portfolio_mcp.portfolio_store import (
     account_capability,
@@ -373,8 +372,6 @@ def create_app(
     schwab_readiness_service: SchwabReadinessService | None = None,
     execution_settings: ExecutionSettings | None = None,
     schwab_settings: SchwabSettings | None = None,
-    owner_login: OwnerLogin | None = None,
-    owner_token: str | None = None,
     market_calendar: MarketCalendar | None = None,
     daily_bar_provider: DailyBarProvider | None = None,
     cron_secret: str | None = None,
@@ -799,8 +796,6 @@ def create_app(
         app,
         users=users,
         bot_tokens=BotTokenAuthenticator(database),
-        owner_login=owner_login,
-        owner_token=owner_token,
         cron_secret=cron_secret,
         clerk=clerk,
         admission=policy,
@@ -813,7 +808,6 @@ def create_app(
         contact_directory,
     )
     register_memo_routes(app, lambda: svc().memos)
-    install_owner_login(app, owner_login, clerk_enabled=clerk is not None)
     register_mandate_routes(app, svc)
     register_desk_job_routes(app, svc, dispatcher.tick)
     register_desk_view_routes(app, svc, strategies)
