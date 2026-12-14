@@ -273,16 +273,20 @@ def _backfill_owner() -> str | None:
             "`python -m portfolio_mcp.database upgrade --to 20261214_0029`, then "
             "`python -m portfolio_mcp.users bind-owner`"
         )
-    owner_id, issuer, subject, enabled, _verified_at = owners[0]
+    owner_id, issuer, subject, enabled, verified_at = owners[0]
     if not enabled:
         raise OwnershipMigrationError("The bound owner must be enabled")
+    if verified_at is None:
+        raise OwnershipMigrationError(
+            "The bound owner must sign in once on the current release to verify "
+            "the binding before existing desk data is assigned to it"
+        )
     expected_issuer = (os.environ.get("CLERK_ISSUER") or "").strip().rstrip("/")
     expected_subject = (os.environ.get("PORTFOLIO_OWNER_CLERK_SUBJECT") or "").strip()
-    if (expected_issuer and expected_issuer != issuer) or (
-        expected_subject and expected_subject != subject
-    ):
+    if (expected_issuer, expected_subject) != (issuer, subject):
         raise OwnershipMigrationError(
-            "The bound owner does not match the configured owner identity"
+            "The bound owner does not match the configured owner identity: set "
+            "CLERK_ISSUER and PORTFOLIO_OWNER_CLERK_SUBJECT to the owner's identity"
         )
     if (os.environ.get(BACKFILL_ENV) or "").strip() != owner_id:
         raise OwnershipMigrationError(
@@ -292,25 +296,89 @@ def _backfill_owner() -> str | None:
     return str(owner_id)
 
 
-def _backfill(owner_id: str) -> None:
+# Each check counts rows that would break once every row shares one owner.
+_INCONSISTENT_EVENTS = (
+    (
+        "order_events whose account differs from their draft's",
+        "SELECT count(*) FROM order_events e JOIN order_drafts d ON d.id = e.draft_id "
+        "WHERE e.account_id IS NOT NULL AND e.account_id <> d.account_id",
+    ),
+    (
+        "order_events whose order belongs to another draft or account",
+        "SELECT count(*) FROM order_events e JOIN orders o ON o.id = e.order_id "
+        "WHERE (e.draft_id IS NOT NULL AND o.draft_id <> e.draft_id) "
+        "OR (e.account_id IS NOT NULL AND o.account_id <> e.account_id)",
+    ),
+)
+
+
+def _lock_for_maintenance() -> None:
+    if is_postgresql():
+        tables = ", ".join(("users", *OWNED, *NULLABLE_OWNED, *INHERITED))
+        op.execute(f"LOCK TABLE {tables} IN ACCESS EXCLUSIVE MODE")
+        return
+    # Takes SQLite's write lock for the whole migration transaction.
+    op.execute("UPDATE alembic_version SET version_num = version_num")
+
+
+def _row_counts() -> dict[str, int]:
+    return {table: _count(table) for table in (*OWNED, *NULLABLE_OWNED, *INHERITED)}
+
+
+def _refuse_inconsistent_parents() -> None:
     bind = op.get_bind()
-    for table in OWNED:
-        bind.execute(
-            sa.text(f"UPDATE {table} SET user_id = :owner"), {"owner": owner_id}
-        )
-    bind.execute(
-        sa.text(
-            "UPDATE bot_token_calls SET user_id = :owner "
-            "WHERE token_id IN (SELECT id FROM bot_tokens)"
-        ),
-        {"owner": owner_id},
+    inspector = sa.inspect(bind)
+    for table in (*OWNED, *NULLABLE_OWNED, *INHERITED):
+        for fk in inspector.get_foreign_keys(table):
+            columns = fk["constrained_columns"]
+            parent = fk["referred_table"]
+            present = " AND ".join(f"c.{column} IS NOT NULL" for column in columns)
+            match = " AND ".join(
+                f"p.{referred} = c.{column}"
+                for column, referred in zip(columns, fk["referred_columns"])
+            )
+            orphans = bind.execute(
+                sa.text(
+                    f"SELECT count(*) FROM {table} c WHERE {present} AND NOT EXISTS "
+                    f"(SELECT 1 FROM {parent} p WHERE {match})"
+                )
+            ).scalar_one()
+            if orphans:
+                raise OwnershipMigrationError(
+                    f"{orphans} {table} row(s) reference missing {parent} rows "
+                    f"through {', '.join(columns)}; repair them before migrating"
+                )
+    for label, query in _INCONSISTENT_EVENTS:
+        if bind.execute(sa.text(query)).scalar_one():
+            raise OwnershipMigrationError(
+                f"Found {label}; repair them before migrating"
+            )
+
+
+def _add_owner_column(table: str, owner_id: str | None) -> None:
+    # A column default assigns existing rows in DDL, so append-only rows are
+    # never updated and their guards stay armed while ownership is added.
+    default = None
+    if owner_id is not None:
+        default = sa.text("'" + owner_id.replace("'", "''") + "'")
+    op.add_column(
+        table,
+        sa.Column("user_id", sa.String(36), nullable=True, server_default=default),
     )
+
+
+def _verify_backfill(owner_id: str, counts: dict[str, int]) -> None:
+    bind = op.get_bind()
+    for table, before in counts.items():
+        if _count(table) != before:
+            raise OwnershipMigrationError(f"{table} row count changed while migrating")
     for table in OWNED:
-        missing = bind.execute(
-            sa.text(f"SELECT count(*) FROM {table} WHERE user_id IS NULL")
-        ).scalar()
-        if missing:
-            raise OwnershipMigrationError(f"{table} has rows without an owner")
+        stray = bind.execute(
+            sa.text(f"SELECT count(*) FROM {table} WHERE user_id <> :owner"),
+            {"owner": owner_id},
+        ).scalar_one()
+        if stray:
+            raise OwnershipMigrationError(f"{table} has rows outside the owner")
 
 
 def _drop_guards() -> None:
@@ -320,22 +388,32 @@ def _drop_guards() -> None:
         drop_guard(name, table)
 
 
-def _owner_column(table: str, nullable: bool) -> None:
-    op.add_column(table, sa.Column("user_id", sa.String(36), nullable=True))
-
-
 def upgrade() -> None:
+    _lock_for_maintenance()
     owner_id = _backfill_owner()
-    _drop_guards()
-    for table in (*OWNED, *NULLABLE_OWNED):
-        op.add_column(table, sa.Column("user_id", sa.String(36), nullable=True))
+    counts = _row_counts()
     if owner_id is not None:
-        _backfill(owner_id)
+        _refuse_inconsistent_parents()
+    for table in OWNED:
+        _add_owner_column(table, owner_id)
+    op.add_column("bot_token_calls", sa.Column("user_id", sa.String(36), nullable=True))
+    if owner_id is not None:
+        # Audit calls are not append-only; unattributable ones stay unowned.
+        op.get_bind().execute(
+            sa.text(
+                "UPDATE bot_token_calls SET user_id = :owner "
+                "WHERE token_id IN (SELECT id FROM bot_tokens)"
+            ),
+            {"owner": owner_id},
+        )
+    _drop_guards()
     if is_postgresql():
         _constrain_postgresql()
     else:
         _constrain_sqlite()
     _create_owned_guards()
+    if owner_id is not None:
+        _verify_backfill(owner_id, counts)
 
 
 def _refs_for(table: str) -> list[tuple[tuple[str, ...], str, str]]:
@@ -357,7 +435,7 @@ def _constrain_postgresql() -> None:
             op.drop_constraint(name, table, type_="foreignkey")
     for table in (*OWNED, *NULLABLE_OWNED):
         if table in OWNED:
-            op.alter_column(table, "user_id", nullable=False)
+            op.alter_column(table, "user_id", nullable=False, server_default=None)
         op.create_foreign_key(f"fk_{table}_user", table, "users", ["user_id"], ["id"])
         op.create_index(f"ix_{table}_user_id", table, ["user_id"])
     for table in OWNER_KEYS:
@@ -412,6 +490,7 @@ def _constrain_sqlite() -> None:
                 "user_id",
                 existing_type=sa.String(36),
                 nullable=table in NULLABLE_OWNED,
+                server_default=None,
             )
             batch_op.create_foreign_key(
                 f"fk_{table}_user", "users", ["user_id"], ["id"]
@@ -588,6 +667,7 @@ def _rows_beyond_owner() -> int:
 
 
 def refuse_downgrade() -> None:
+    _lock_for_maintenance()
     if _rows_beyond_owner():
         raise OwnershipMigrationError(
             "Refusing to merge other users' desk data into one shared desk"

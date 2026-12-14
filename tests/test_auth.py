@@ -147,16 +147,22 @@ def test_verifier_accepts_a_valid_session() -> None:
         {"azp": None},
         {"sid": None},
         {"sub": ""},
-        {"exp": int(time.time()) - 120},
-        {"nbf": int(time.time()) + 120},
-        {"iat": int(time.time()) + 120},
+        {"exp": -120},
+        {"nbf": 120},
+        {"iat": 120},
         {"sts": "pending"},
         {"act": {"sub": "user_admin"}},
     ],
 )
 def test_verifier_rejects_bad_claims(changes) -> None:
+    # Time claims are offsets from when the test runs, not when it was collected.
+    now = int(time.time())
+    claims = {
+        key: now + value if key in ("exp", "nbf", "iat") else value
+        for key, value in changes.items()
+    }
     with pytest.raises(ClerkSessionError):
-        verifier().verify(token(**changes))
+        verifier().verify(token(**claims))
 
 
 def test_verifier_rejects_wrong_keys_and_algorithms() -> None:

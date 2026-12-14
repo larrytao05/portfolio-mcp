@@ -70,6 +70,8 @@ def bind_backfill_owner(config: Config, monkeypatch: pytest.MonkeyPatch) -> str:
             {"id": owner_id, "issuer": FIXTURE_ISSUER, "now": now},
         )
     engine.dispose()
+    monkeypatch.setenv("CLERK_ISSUER", FIXTURE_ISSUER)
+    monkeypatch.setenv("PORTFOLIO_OWNER_CLERK_SUBJECT", "fixture-owner")
     monkeypatch.setenv("PORTFOLIO_OWNERSHIP_BACKFILL_USER_ID", owner_id)
     return owner_id
 

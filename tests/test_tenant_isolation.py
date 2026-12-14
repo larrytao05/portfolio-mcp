@@ -1,21 +1,42 @@
 """Two signed-in users on one desk: neither can see or act on the other's data."""
 
 import inspect
+import os
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import cast
 
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from portfolio_mcp.auth import SESSION_PATH, require_user
 from portfolio_mcp.database import Database
 from portfolio_mcp.execution import FixtureExecutionProvider
 from portfolio_mcp.fixtures import FixturePortfolioProvider
-from portfolio_mcp.schema import StrategyRevisionRecord, UserRecord
+from portfolio_mcp.mcp_authorization import (
+    McpAuthorizationError,
+    McpAuthorizationService,
+)
+from portfolio_mcp.portfolio_store import save_failed_refresh
+from portfolio_mcp.schema import (
+    AccountRecord,
+    DeskJobRunRecord,
+    PilotScheduleRecord,
+    RefreshRunRecord,
+    StrategyMandateRecord,
+    StrategyRevisionRecord,
+    UserRecord,
+)
+from portfolio_mcp.schwab_mapping_store import (
+    AccountNotFoundError,
+    get_schwab_account_mapping_by_hash,
+    save_schwab_account_mapping,
+)
 from portfolio_mcp.strategy_revisions import latest_revision
 from portfolio_mcp.tenancy import ScopedDatabase, unclassified_tables
 from tests.tenant_support import create_app, owner_database, user_database
@@ -289,3 +310,246 @@ def test_every_private_route_resolves_the_signed_in_user(tmp_path) -> None:
 @pytest.mark.parametrize("path", [SESSION_PATH])
 def test_open_paths_are_the_only_anonymous_routes(path) -> None:
     assert (("GET", path) in SHARED_ROUTES) or (("POST", path) in SHARED_ROUTES)
+
+
+def _seed_desk(user: ScopedDatabase, account_id: str) -> str:
+    mandate_id = str(uuid.uuid4())
+    with user.sessions.begin() as session:
+        session.add(
+            AccountRecord(
+                id=account_id,
+                provider="schwab",
+                label=f"Desk {account_id}",
+                account_type="Brokerage",
+                currency="USD",
+                refreshed_at=NOW,
+                is_stale=False,
+            )
+        )
+        session.add(
+            StrategyRevisionRecord(
+                strategy_id="momentum",
+                revision=1,
+                strategy="trend",
+                params_json="{}",
+                created_at=NOW,
+            )
+        )
+        session.add(
+            StrategyMandateRecord(
+                id=mandate_id,
+                strategy_id="momentum",
+                strategy_revision=1,
+                account_id=account_id,
+                environment="paper",
+                allowed_symbols_json='["VTI"]',
+                max_position_weight=Decimal("0.5"),
+                max_daily_notional_usd=Decimal("1000"),
+                max_daily_orders=1,
+                max_daily_loss_pct=Decimal("2"),
+                max_drawdown_pct=Decimal("10"),
+                market_hours_only=True,
+                enabled=True,
+                created_at=NOW,
+                updated_at=NOW,
+                version=1,
+            )
+        )
+        session.add(
+            PilotScheduleRecord(
+                strategy_id="momentum",
+                strategy_revision=1,
+                mandate_id=mandate_id,
+                trading_date=NOW.date(),
+                approved_at=NOW,
+            )
+        )
+        session.add(
+            DeskJobRunRecord(
+                trading_date=NOW.date(),
+                job="close",
+                key="momentum",
+                scheduled_for=NOW,
+                started_at=NOW,
+                status="running",
+                detail_json="{}",
+            )
+        )
+    return mandate_id
+
+
+def _matrix(tmp_path):  # type: ignore[no-untyped-def]
+    client, url, _, _ = _desk(tmp_path)
+    owner, other = owner_database(url), user_database(url, "user-b")
+    empty = user_database(url, "user-c")
+    mandates = {
+        "a": _seed_desk(owner, "a-schwab"),
+        "b": _seed_desk(other, "b-schwab"),
+    }
+    return client, url, (owner, other, empty), mandates
+
+
+def _ids(client: TestClient, path: str, key: str) -> list[object]:
+    response = client.get(path, params={"trading_date": NOW.date().isoformat()})
+    assert response.status_code == 200, path
+    return [item.get("id", item.get("strategy_id")) for item in response.json()[key]]
+
+
+def test_the_database_under_test_is_the_one_ci_asked_for(tmp_path) -> None:
+    expected = (
+        "postgresql" if os.environ.get("PORTFOLIO_TEST_POSTGRES_URL") else "sqlite"
+    )
+    db = owner_database(f"sqlite:///{tmp_path / 'desk.db'}")
+    assert db.engine.dialect.name == expected
+
+
+def test_desk_resources_belong_to_each_user_and_an_empty_user_sees_none(
+    tmp_path,
+) -> None:
+    client, _, (owner, other, empty), mandates = _matrix(tmp_path)
+    resources = (
+        ("/api/mandates", "mandates"),
+        ("/api/pilot-schedules", "pilot_schedules"),
+        ("/api/jobs/runs", "runs"),
+        ("/api/jobs/alerts", "alerts"),
+        ("/api/backtest-runs", "runs"),
+        ("/api/memos", "memos"),
+        ("/api/bot-tokens", "bot_tokens"),
+        ("/api/bot-token-calls", "calls"),
+        ("/api/schwab/mapping", "mappings"),
+        ("/api/accounts", "accounts"),
+    )
+    _act_as(client, empty)
+    for path, key in resources:
+        assert _ids(client, path, key) == [], path
+
+    _act_as(client, other)
+    assert _ids(client, "/api/mandates", "mandates") == [mandates["b"]]
+    assert _ids(client, "/api/pilot-schedules", "pilot_schedules") == ["momentum"]
+    assert len(_ids(client, "/api/jobs/runs", "runs")) == 1
+    assert client.get(f"/api/mandates/{mandates['a']}").status_code == 404
+    assert client.get(f"/api/mandates/{mandates['b']}").status_code == 200
+
+    _act_as(client, owner)
+    assert mandates["a"] in _ids(client, "/api/mandates", "mandates")
+    assert mandates["b"] not in _ids(client, "/api/mandates", "mandates")
+
+
+def test_a_non_owner_manual_tick_runs_nothing(tmp_path) -> None:
+    client, url, (_, other, _), _ = _matrix(tmp_path)
+    runs = Database(url).unscoped_sessions
+
+    def count() -> int:
+        with runs() as session:
+            return len(session.scalars(select(DeskJobRunRecord)).all())
+
+    before = count()
+    _act_as(client, other)
+    assert client.post("/api/jobs/tick").status_code == 403
+    assert count() == before
+
+
+def test_bot_tokens_are_managed_per_user(tmp_path) -> None:
+    client, _, (owner, other, _), _ = _matrix(tmp_path)
+    _act_as(client, owner)
+    mine = client.post("/api/bot-tokens", json={"name": "scout", "role": "macro"})
+    _act_as(client, other)
+    theirs = client.post("/api/bot-tokens", json={"name": "scout", "role": "macro"})
+    assert (mine.status_code, theirs.status_code) == (201, 201)
+    mine_id = mine.json()["bot_token"]["id"]
+    theirs_id = theirs.json()["bot_token"]["id"]
+
+    assert _ids(client, "/api/bot-tokens", "bot_tokens") == [theirs_id]
+    assert client.post(f"/api/bot-tokens/{mine_id}/revoke").status_code == 404
+
+    bot = TestClient(client.app)
+    bearer = {"Authorization": f"Bearer {theirs.json()['token']}"}
+    assert bot.get("/api/overview", headers=bearer).status_code == 200
+    assert len(_ids(client, "/api/bot-token-calls", "calls")) == 1
+
+    _act_as(client, owner)
+    assert _ids(client, "/api/bot-tokens", "bot_tokens") == [mine_id]
+    assert _ids(client, "/api/bot-token-calls", "calls") == []
+
+
+def test_a_failed_refresh_marks_only_its_own_users_accounts_stale(tmp_path) -> None:
+    _, _, (owner, other, _), _ = _matrix(tmp_path)
+
+    def stale(user: ScopedDatabase) -> list[bool]:
+        with user.sessions() as session:
+            return [a.is_stale for a in session.scalars(select(AccountRecord))]
+
+    save_failed_refresh(other, NOW, NOW, "provider_failed", "synthetic")
+    assert stale(other) == [True]
+    assert not any(stale(owner))
+    save_failed_refresh(owner, NOW, NOW, "provider_failed", "synthetic")
+    assert all(stale(owner))
+    with other.sessions() as session:
+        assert len(session.scalars(select(RefreshRunRecord)).all()) == 1
+
+
+def test_users_may_map_the_same_schwab_hash_to_their_own_accounts(tmp_path) -> None:
+    _, _, (owner, other, empty), _ = _matrix(tmp_path)
+    save_schwab_account_mapping(owner, "a-schwab", "same-hash", "*1234")
+    save_schwab_account_mapping(other, "b-schwab", "same-hash", "*1234")
+    mapped = [
+        get_schwab_account_mapping_by_hash(user, "same-hash")
+        for user in (owner, other, empty)
+    ]
+    assert [m.account_id if m else None for m in mapped] == [
+        "a-schwab",
+        "b-schwab",
+        None,
+    ]
+    with pytest.raises(AccountNotFoundError):
+        save_schwab_account_mapping(other, "a-schwab", "other-hash", "*9999")
+
+
+def test_audit_cursors_are_bound_to_their_user(tmp_path) -> None:
+    client, _, (owner, other, _), _ = _matrix(tmp_path)
+    _draft(client)
+    _draft(client)
+    page = client.get("/api/order-audit", params={"limit": 1}).json()
+    assert page["next_cursor"]
+    _act_as(client, other)
+    foreign = client.get(
+        "/api/order-audit", params={"limit": 1, "cursor": page["next_cursor"]}
+    )
+    assert foreign.status_code == 422
+    _act_as(client, owner)
+    own = client.get(
+        "/api/order-audit", params={"limit": 1, "cursor": page["next_cursor"]}
+    )
+    assert own.status_code == 200
+
+
+def test_authorization_codes_belong_to_the_user_who_minted_them(tmp_path) -> None:
+    client, _, (owner, other, _), _ = _matrix(tmp_path)
+    draft = _draft(client)
+    body = {"expected_fingerprint": draft["fingerprint"], "confirmed": True}
+    minted = client.post(
+        f"/api/order-drafts/{draft['id']}/mcp-authorization", json=body
+    )
+    assert minted.status_code == 200
+    code = minted.json()["code"]
+    consume = {
+        "action": "submit",
+        "target_draft_id": str(draft["id"]),
+        "expected_fingerprint": str(draft["fingerprint"]),
+        "account_id": ACCOUNT,
+        "candidate_code": code,
+    }
+
+    _act_as(client, other)
+    stolen = client.post(
+        f"/api/order-drafts/{draft['id']}/mcp-authorization", json=body
+    )
+    assert stolen.status_code == 404
+    with pytest.raises(McpAuthorizationError):
+        McpAuthorizationService(other, clock=lambda: NOW).consume_authorization(
+            **consume
+        )
+    consumed = McpAuthorizationService(owner, clock=lambda: NOW).consume_authorization(
+        **consume
+    )
+    assert consumed.target_draft_id == draft["id"]

@@ -1,6 +1,9 @@
+import os
+
 import pytest
 from alembic.config import Config
 from sqlalchemy import create_engine, text
+from sqlalchemy.pool import NullPool
 
 from alembic import command
 from tests.tenant_support import bind_backfill_owner
@@ -58,22 +61,23 @@ def test_both_prior_migration_heads_upgrade_without_losing_cancellation(
         engine.dispose()
 
 
-@pytest.mark.sqlite_only
 def test_populated_desk_binds_its_owner_at_0029_then_migrates(tmp_path, monkeypatch):
     from portfolio_mcp import database, users
 
-    url = f"sqlite:///{tmp_path / 'desk.sqlite'}"
+    url = database.resolve_database_url(f"sqlite:///{tmp_path / 'desk.sqlite'}")
+    postgres = bool(os.environ.get("PORTFOLIO_TEST_POSTGRES_URL"))
     monkeypatch.setenv("PORTFOLIO_DATABASE_URL", url)
     config = Config("alembic.ini")
-    config.set_main_option("sqlalchemy.url", url)
+    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
     command.upgrade(config, "20261213_0028")
-    engine = create_engine(url)
+    engine = create_engine(url, poolclass=NullPool)
+    assert engine.dialect.name == ("postgresql" if postgres else "sqlite")
     with engine.begin() as connection:
         connection.execute(
             text(
                 "INSERT INTO accounts (id, provider, label, account_type, currency, "
                 "refreshed_at, is_stale) VALUES ('acct', 'fixture', 'Desk', "
-                "'Brokerage', 'USD', '2026-01-01T00:00:00+00:00', 0)"
+                "'Brokerage', 'USD', '2026-01-01T00:00:00+00:00', false)"
             )
         )
     with pytest.raises(Exception, match="bind-owner"):
@@ -94,6 +98,13 @@ def test_populated_desk_binds_its_owner_at_0029_then_migrates(tmp_path, monkeypa
     monkeypatch.setenv("CLERK_ISSUER", " https://clerk.example/ ")
     monkeypatch.setenv("PORTFOLIO_OWNER_CLERK_SUBJECT", " user_1 ")
     monkeypatch.setenv("PORTFOLIO_OWNERSHIP_BACKFILL_USER_ID", f" {owner_id} ")
+    with pytest.raises(Exception, match="sign in once"):
+        command.upgrade(config, "head")
+
+    store = users.UserStore(
+        database.Database(url, auto_upgrade=False, require_head=False)
+    )
+    store.mark_verified(owner_id)
     command.upgrade(config, "head")
     with engine.connect() as connection:
         assert connection.execute(text("SELECT user_id FROM accounts")).scalar() == (
