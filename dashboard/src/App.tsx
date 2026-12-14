@@ -13,6 +13,7 @@ import {
   getOverviewHistory,
   refreshPortfolio,
 } from "./api/client";
+import { AccountControl } from "./components/AccountControl";
 import { ActivitySection } from "./features/activity/ActivitySection";
 import { BotTokensPanel } from "./features/desk/BotTokensPanel";
 import { ConnectionsSection } from "./features/connections/ConnectionsSection";
@@ -129,6 +130,7 @@ export function App() {
           </span>
         </a>
         <Navigation page={page} />
+        <AccountControl />
         <div className="rail-footer">
           <span
             className={`connection-dot ${health.isError ? "connection-error" : health.isPending ? "connection-pending" : ""}`}

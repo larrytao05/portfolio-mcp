@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { ClerkGate } from "./ClerkGate";
+import { AccountControl } from "./AccountControl";
 
 type AuthState = {
   isLoaded: boolean;
@@ -77,9 +78,14 @@ test("waits for Clerk and shows sign-in when signed out", () => {
 
 test("admitted sessions see the dashboard with a session-bound token", async () => {
   clerk.auth = signedIn("user_a", "sess_1");
-  render(<ClerkGate>Private portfolio</ClerkGate>);
+  render(
+    <ClerkGate>
+      <AccountControl />
+      Private portfolio
+    </ClerkGate>,
+  );
   expect(await screen.findByText("Private portfolio")).toBeTruthy();
-  expect(screen.getByText("User menu")).toBeTruthy();
+  expect(screen.getByText("User menu").closest(".rail-account")).toBeTruthy();
   const getter = api.setSessionTokenGetter.mock.lastCall?.[0];
   await expect(getter()).resolves.toBe("token-sess_1");
 });
@@ -158,4 +164,9 @@ test("a rejected session unmounts the dashboard", async () => {
   });
   expect(screen.getByText(/session ended/)).toBeTruthy();
   expect(screen.queryByText("Private portfolio")).toBeNull();
+});
+
+test("the account control renders only inside an admitted session", () => {
+  render(<AccountControl />);
+  expect(screen.queryByText("User menu")).toBeNull();
 });

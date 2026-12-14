@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { SignIn, UserButton, useAuth } from "@clerk/react";
+import { AccountSlot } from "./accountSlot";
 import {
   QueryClient,
   QueryClientProvider,
@@ -144,12 +145,18 @@ function AdmittedSession({ children }: { children: ReactNode }) {
       Sign out
     </button>
   );
+  const actions = (primary?: ReactNode) => (
+    <div className="gate-actions">
+      {primary}
+      {signOutButton}
+    </div>
+  );
   if (rejected) {
     return (
       <main className="owner-gate">
         <h1>Portfolio Dashboard</h1>
         <p role="alert">Your session ended. Sign in again to continue.</p>
-        {signOutButton}
+        {actions()}
       </main>
     );
   }
@@ -171,12 +178,17 @@ function AdmittedSession({ children }: { children: ReactNode }) {
           {state?.message ?? `The dashboard is unavailable: ${error.message}`}
         </p>
         {state?.nextStep ? <p className="muted">{state.nextStep}</p> : null}
-        {state?.retry === false ? null : (
-          <button type="button" onClick={() => void session.refetch()}>
-            {state?.retryLabel ?? "Try again"}
-          </button>
+        {actions(
+          state?.retry === false ? null : (
+            <button
+              type="button"
+              className="gate-primary"
+              onClick={() => void session.refetch()}
+            >
+              {state?.retryLabel ?? "Try again"}
+            </button>
+          ),
         )}
-        {signOutButton}
       </main>
     );
   }
@@ -185,16 +197,11 @@ function AdmittedSession({ children }: { children: ReactNode }) {
       <main className="owner-gate">
         <h1>Portfolio Dashboard</h1>
         <p role="alert">Your session was not accepted.</p>
-        {signOutButton}
+        {actions()}
       </main>
     );
   }
   return (
-    <>
-      <div className="sign-out">
-        <UserButton />
-      </div>
-      {children}
-    </>
+    <AccountSlot.Provider value={<UserButton />}>{children}</AccountSlot.Provider>
   );
 }
