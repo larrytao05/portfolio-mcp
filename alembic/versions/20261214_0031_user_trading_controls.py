@@ -86,7 +86,16 @@ def _desk_owner() -> str:
     return str(owners[0])
 
 
+def _lock_controls() -> None:
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        bind.execute(
+            sa.text("LOCK TABLE trading_settings, risk_limits IN ACCESS EXCLUSIVE MODE")
+        )
+
+
 def upgrade() -> None:
+    _lock_controls()
     owner_id: str | None = None
     for table in TABLES:
         extra = _scalar(f"SELECT count(*) FROM {table} WHERE id <> 1")
@@ -113,6 +122,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    _lock_controls()
     owner_rows = {
         table: _scalar(
             f"SELECT count(*) FROM {table} t JOIN users u ON u.id = t.user_id "
