@@ -10,7 +10,6 @@ from mcp.client.stdio import stdio_client
 from mcp.server.mcpserver.exceptions import ToolError
 
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import OrderState
 from portfolio_mcp.fixtures import FixtureMarketDataProvider, FixturePortfolioProvider
 from portfolio_mcp.order_history import OrderStatusSource
@@ -21,8 +20,8 @@ from portfolio_mcp.provider import (
 )
 from portfolio_mcp.refresh import PortfolioRefreshService
 from portfolio_mcp.schema import OrderDraftRecord, OrderRecord
-from portfolio_mcp.server import create_server
 from portfolio_mcp.trading_settings_store import replace_trading_settings
+from tests.tenant_support import create_server, owner_database
 
 SERVER_PATH = str(Path(__file__).resolve().parents[1] / "main.py")
 EXPECTED_TOOLS = [
@@ -148,7 +147,7 @@ async def test_mcp_tools_return_fixture_data(tmp_path) -> None:
 @pytest.mark.asyncio
 async def test_get_trading_status_tool(tmp_path) -> None:
     now = datetime(2026, 9, 25, 20, 0, tzinfo=UTC)
-    repo = Database(f"sqlite:///{tmp_path / 'test.db'}", clock=lambda: now)
+    repo = owner_database(f"sqlite:///{tmp_path / 'test.db'}", clock=lambda: now)
     server = create_server(
         FixturePortfolioProvider(),
         database_url=f"sqlite:///{tmp_path / 'test.db'}",
@@ -207,7 +206,7 @@ async def test_search_instruments_preserves_safe_provider_error(tmp_path) -> Non
 async def test_create_and_get_order_draft_tools(tmp_path) -> None:
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
     provider = FixturePortfolioProvider()
-    repo = Database(f"sqlite:///{tmp_path / 'test.db'}", clock=lambda: now)
+    repo = owner_database(f"sqlite:///{tmp_path / 'test.db'}", clock=lambda: now)
 
     await PortfolioRefreshService(provider, repo, clock=lambda: now).refresh()
     replace_trading_settings(
@@ -274,7 +273,7 @@ async def test_create_and_get_order_draft_tools(tmp_path) -> None:
 async def test_create_order_draft_guard_rejection(tmp_path) -> None:
     now = datetime(2026, 9, 25, 20, 0, tzinfo=UTC)
     provider = FixturePortfolioProvider()
-    repo = Database(f"sqlite:///{tmp_path / 'test.db'}", clock=lambda: now)
+    repo = owner_database(f"sqlite:///{tmp_path / 'test.db'}", clock=lambda: now)
 
     await PortfolioRefreshService(provider, repo, clock=lambda: now).refresh()
     replace_trading_settings(
@@ -312,7 +311,7 @@ async def test_create_order_draft_guard_rejection(tmp_path) -> None:
 async def test_list_orders_and_get_order_tools(tmp_path) -> None:
     now = datetime(2026, 9, 25, 20, 0, tzinfo=UTC)
     provider = FixturePortfolioProvider()
-    repo = Database(f"sqlite:///{tmp_path / 'test.db'}", clock=lambda: now)
+    repo = owner_database(f"sqlite:///{tmp_path / 'test.db'}", clock=lambda: now)
 
     await PortfolioRefreshService(provider, repo, clock=lambda: now).refresh()
 

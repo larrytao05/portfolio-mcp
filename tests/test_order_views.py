@@ -4,9 +4,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from portfolio_mcp.api import create_app
 from portfolio_mcp.execution import FixtureExecutionProvider
 from portfolio_mcp.fixtures import FixturePortfolioProvider
+from tests.tenant_support import create_app
 
 
 def _client(

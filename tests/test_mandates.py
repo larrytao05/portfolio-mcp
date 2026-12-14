@@ -12,7 +12,6 @@ from hypothesis import strategies as st
 from sqlalchemy import select, update
 
 from portfolio_mcp import bot_tokens
-from portfolio_mcp.api.app import create_app
 from portfolio_mcp.connection_store import ConnectionStore
 from portfolio_mcp.execution import BrokerOrderSnapshot, OrderState
 from portfolio_mcp.mandate_runs import MandateRunner
@@ -38,6 +37,7 @@ from portfolio_mcp.trading_settings_store import (
     trading_settings,
 )
 from tests.mcp_support import McpTradingContext, setup_mcp_services
+from tests.tenant_support import create_app
 from tests.test_server import EXPECTED_TOOLS
 
 NOW = datetime(2026, 9, 11, 15, 0, tzinfo=UTC)

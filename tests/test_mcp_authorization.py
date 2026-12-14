@@ -16,6 +16,7 @@ from portfolio_mcp.order_authorization_store import active_mcp_authorization
 from portfolio_mcp.order_history import OrderEventType
 from portfolio_mcp.order_query_store import list_order_events
 from portfolio_mcp.schema import McpAuthorizationRecord, OrderDraftRecord
+from tests.tenant_support import owner_database
 
 
 def _seed_draft(
@@ -57,7 +58,7 @@ def _seed_draft(
 
 def test_create_mcp_authorization_generates_and_stores_hashed_code(tmp_path) -> None:
     now = datetime(2026, 9, 25, 20, 0, tzinfo=UTC)
-    repo = Database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
+    repo = owner_database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
     _seed_draft(repo, draft_id="draft-1")
     service = McpAuthorizationService(repo, clock=lambda: now, scrypt_n=1024)
 
@@ -98,7 +99,7 @@ def test_create_authorization_supersedes_previous_active_code_for_same_draft(
     tmp_path,
 ) -> None:
     now = datetime(2026, 9, 25, 20, 0, tzinfo=UTC)
-    repo = Database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
+    repo = owner_database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
     _seed_draft(repo, draft_id="draft-1")
     service = McpAuthorizationService(
         repo,
@@ -131,7 +132,7 @@ def test_create_authorization_supersedes_previous_active_code_for_same_draft(
 
 def test_consume_mcp_authorization_success(tmp_path) -> None:
     now = datetime(2026, 9, 25, 20, 0, tzinfo=UTC)
-    repo = Database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
+    repo = owner_database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
     _seed_draft(repo, draft_id="draft-1", fingerprint="fp-abc", account_id="acc-1")
     service = McpAuthorizationService(
         repo,
@@ -172,7 +173,7 @@ def test_consume_mcp_authorization_success(tmp_path) -> None:
 
 def test_consume_mcp_authorization_cannot_be_replayed(tmp_path) -> None:
     now = datetime(2026, 9, 25, 20, 0, tzinfo=UTC)
-    repo = Database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
+    repo = owner_database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
     _seed_draft(repo, draft_id="draft-1", fingerprint="fp-abc", account_id="acc-1")
     service = McpAuthorizationService(
         repo,
@@ -204,7 +205,7 @@ def test_consume_mcp_authorization_cannot_be_replayed(tmp_path) -> None:
 
 def test_consume_fails_with_generic_error_and_increments_attempts(tmp_path) -> None:
     now = datetime(2026, 9, 25, 20, 0, tzinfo=UTC)
-    repo = Database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
+    repo = owner_database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
     _seed_draft(repo, draft_id="draft-1", fingerprint="fp-abc", account_id="acc-1")
     service = McpAuthorizationService(
         repo,
@@ -243,7 +244,7 @@ def test_consume_fails_with_generic_error_and_increments_attempts(tmp_path) -> N
 
 def test_consume_locks_out_after_five_failed_attempts(tmp_path) -> None:
     now = datetime(2026, 9, 25, 20, 0, tzinfo=UTC)
-    repo = Database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
+    repo = owner_database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
     _seed_draft(repo, draft_id="draft-1", fingerprint="fp-abc", account_id="acc-1")
     service = McpAuthorizationService(
         repo,
@@ -284,7 +285,7 @@ def test_consume_locks_out_after_five_failed_attempts(tmp_path) -> None:
 
 def test_consume_fails_on_expired_code(tmp_path) -> None:
     now = datetime(2026, 9, 25, 20, 0, tzinfo=UTC)
-    repo = Database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
+    repo = owner_database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
     _seed_draft(repo, draft_id="draft-1", fingerprint="fp-abc", account_id="acc-1")
     service = McpAuthorizationService(
         repo,
@@ -329,7 +330,7 @@ def test_consume_fails_on_mismatched_target_or_fingerprint_or_account(
     tmp_path,
 ) -> None:
     now = datetime(2026, 9, 25, 20, 0, tzinfo=UTC)
-    repo = Database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
+    repo = owner_database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
     _seed_draft(repo, draft_id="draft-1", fingerprint="fp-abc", account_id="acc-1")
     service = McpAuthorizationService(
         repo,
@@ -390,7 +391,7 @@ def test_consume_fails_on_mismatched_target_or_fingerprint_or_account(
 
 def test_expiry_caps_at_draft_expiry(tmp_path) -> None:
     now = datetime(2026, 9, 25, 20, 0, tzinfo=UTC)
-    repo = Database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
+    repo = owner_database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
     _seed_draft(repo, draft_id="draft-1", expires_at=now + timedelta(minutes=2))
     service = McpAuthorizationService(repo, clock=lambda: now, scrypt_n=1024)
 
@@ -400,7 +401,7 @@ def test_expiry_caps_at_draft_expiry(tmp_path) -> None:
 
 def test_create_authorization_fails_if_draft_not_found_or_expired(tmp_path) -> None:
     now = datetime(2026, 9, 25, 20, 0, tzinfo=UTC)
-    repo = Database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
+    repo = owner_database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
     service = McpAuthorizationService(repo, clock=lambda: now, scrypt_n=1024)
 
     with pytest.raises(McpAuthorizationError) as exc_info:
@@ -421,7 +422,7 @@ def test_concurrent_consumption_allows_at_most_one_winner(tmp_path) -> None:
     from concurrent.futures import ThreadPoolExecutor
 
     now = datetime(2026, 9, 25, 20, 0, tzinfo=UTC)
-    repo = Database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
+    repo = owner_database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
     _seed_draft(
         repo, draft_id="draft-race", fingerprint="fp-race", account_id="acc-race"
     )
@@ -464,7 +465,7 @@ def test_concurrent_consumption_allows_at_most_one_winner(tmp_path) -> None:
 
 def test_created_authorization_repr_does_not_leak_plaintext_code(tmp_path) -> None:
     now = datetime(2026, 9, 25, 20, 0, tzinfo=UTC)
-    repo = Database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
+    repo = owner_database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
     _seed_draft(
         repo, draft_id="draft-repr", fingerprint="fp-repr", account_id="acc-repr"
     )
@@ -490,7 +491,7 @@ def test_concurrent_failed_attempts_lock_out_safely(tmp_path) -> None:
     from concurrent.futures import ThreadPoolExecutor
 
     now = datetime(2026, 9, 25, 20, 0, tzinfo=UTC)
-    repo = Database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
+    repo = owner_database(f"sqlite:///{tmp_path / 'auth.db'}", clock=lambda: now)
     _seed_draft(
         repo, draft_id="draft-fail-race", fingerprint="fp-fail", account_id="acc-fail"
     )

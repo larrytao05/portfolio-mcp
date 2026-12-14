@@ -27,6 +27,7 @@ from portfolio_mcp.schwab_readiness import (
     SchwabReadinessState,
 )
 from portfolio_mcp.schwab_transport import SchwabOAuthTransport
+from tests.tenant_support import owner_database
 
 
 class FakeHttpClient:
@@ -71,7 +72,7 @@ class RoutingFakeHttpClient:
 
 def _make_repo(tmp_path: Path) -> Database:
     db_file = tmp_path / "test.db"
-    return Database(f"sqlite:///{db_file}")
+    return owner_database(f"sqlite:///{db_file}")
 
 
 def _seed_accounts(repo: Database) -> None:

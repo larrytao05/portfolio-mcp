@@ -3,8 +3,6 @@ from decimal import Decimal
 
 from fastapi.testclient import TestClient
 
-from portfolio_mcp.api import create_app
-from portfolio_mcp.database import Database
 from portfolio_mcp.fixtures import FixtureMarketDataProvider, FixturePortfolioProvider
 from portfolio_mcp.models import Account, HoldingsSnapshot, Instrument, Position
 from portfolio_mcp.portfolio_store import daily_values, save_refresh
@@ -14,6 +12,7 @@ from portfolio_mcp.provider import (
     ProviderTLSVerificationError,
     ProviderUnavailableError,
 )
+from tests.tenant_support import create_app, owner_database
 
 
 class FailingFixtureProvider(FixturePortfolioProvider):
@@ -581,7 +580,7 @@ def test_account_detail_uses_persisted_account_metadata_and_holdings(tmp_path) -
 
 def test_account_detail_preserves_empty_and_unavailable_values(tmp_path) -> None:
     database_url = f"sqlite:///{tmp_path / 'portfolio.db'}"
-    database = Database(database_url)
+    database = owner_database(database_url)
     refreshed_at = datetime(2020, 1, 2, tzinfo=UTC)
     empty_account = Account(
         id="empty-account",
@@ -662,7 +661,7 @@ def test_refresh_replaces_the_same_new_york_daily_snapshot(tmp_path) -> None:
     client.post("/api/refresh")
     client.post("/api/refresh")
 
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     values = daily_values(database, "schwab-taxable-demo")
     assert values is not None
     assert len(values) == 1
@@ -685,7 +684,7 @@ def test_refresh_does_not_fabricate_missing_new_york_daily_snapshots(tmp_path) -
     client.post("/api/refresh")
     client.post("/api/refresh")
 
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     values = daily_values(database, "schwab-taxable-demo")
 
     assert values is not None
@@ -697,7 +696,7 @@ def test_refresh_does_not_fabricate_missing_new_york_daily_snapshots(tmp_path) -
 
 def test_database_preserves_high_precision_decimals(tmp_path) -> None:
     database_url = f"sqlite:///{tmp_path / 'portfolio.db'}"
-    database = Database(database_url)
+    database = owner_database(database_url)
     timestamp = datetime(2026, 9, 12, 14, 0, tzinfo=UTC)
     account = Account(
         id="precise-account",
@@ -733,7 +732,7 @@ def test_database_preserves_high_precision_decimals(tmp_path) -> None:
         date(2026, 9, 12),
     )
 
-    reopened_repository = Database(database_url)
+    reopened_repository = owner_database(database_url)
     positions = load_positions(reopened_repository, account.id)
 
     assert positions is not None

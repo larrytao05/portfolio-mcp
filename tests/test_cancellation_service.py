@@ -6,7 +6,6 @@ import pytest
 
 from portfolio_mcp.cancellation_service import CancellationService
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import (
     CapabilityState,
     ExecutionCapability,
@@ -15,6 +14,7 @@ from portfolio_mcp.execution import (
     OrderState,
 )
 from portfolio_mcp.trading_service import TradingValidationError
+from tests.tenant_support import owner_database
 
 
 class Provider:
@@ -37,7 +37,7 @@ class Provider:
 
 
 def setup(tmp_path):
-    repo = ConnectionStore(Database(f"sqlite:///{tmp_path / 'db.sqlite'}"))
+    repo = ConnectionStore(owner_database(f"sqlite:///{tmp_path / 'db.sqlite'}"))
     repo.save_connection("c", "alpaca", "live", "server_env:alpaca", True)
     repo.save_account_route("a", "c", "upstream", trade_enabled=True)
     provider = Provider()
@@ -98,7 +98,7 @@ async def test_concurrent_confirmations_send_at_most_one_cancel(tmp_path):
 async def test_fixture_broker_history_order_can_be_canceled(tmp_path):
     from portfolio_mcp.execution import FixtureExecutionProvider
 
-    repo = ConnectionStore(Database(f"sqlite:///{tmp_path / 'fixture.sqlite'}"))
+    repo = ConnectionStore(owner_database(f"sqlite:///{tmp_path / 'fixture.sqlite'}"))
     repo.save_connection("fixture", "fixture", "fixture", "fixture", True)
     repo.save_account_route(
         "schwab-taxable-demo", "fixture", "schwab-taxable-demo", trade_enabled=True

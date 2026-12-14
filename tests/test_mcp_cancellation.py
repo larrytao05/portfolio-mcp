@@ -21,12 +21,12 @@ from portfolio_mcp.order_history import (
 )
 from portfolio_mcp.order_query_store import list_order_events
 from portfolio_mcp.order_query_store import order as load_order
-from portfolio_mcp.server import create_server
 from portfolio_mcp.trading_service import (
     OrderCancellationRequestService,
     OrderCancellationService,
 )
 from tests.mcp_support import setup_mcp_services
+from tests.tenant_support import create_server
 
 
 async def _setup_services(tmp_path: Path, now: datetime):

@@ -18,7 +18,6 @@ from portfolio_mcp.backtest import (
     trial_count,
 )
 from portfolio_mcp.backtest import __main__ as cli
-from portfolio_mcp.database import Database
 from portfolio_mcp.price_store import (
     DailyBar,
     read_bars_csv,
@@ -26,6 +25,7 @@ from portfolio_mcp.price_store import (
     upsert_daily_bars,
 )
 from portfolio_mcp.schema import BacktestRunRecord, DailyBarRecord
+from tests.tenant_support import owner_database
 
 FIXTURE = Path(__file__).parent / "fixtures" / "daily_bars_2023_2024.csv"
 NOW = datetime(2026, 12, 8, 20, tzinfo=UTC)
@@ -77,7 +77,9 @@ class Peeker:
 
 
 def fixture_database(tmp_path):
-    database = Database(f"sqlite:///{tmp_path / 'backtest.sqlite'}", clock=lambda: NOW)
+    database = owner_database(
+        f"sqlite:///{tmp_path / 'backtest.sqlite'}", clock=lambda: NOW
+    )
     sync_universe(database)
     frozen = read_bars_csv(FIXTURE)
     for symbol in sorted({bar.symbol for bar in frozen}):

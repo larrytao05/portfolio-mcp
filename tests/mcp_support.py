@@ -16,6 +16,7 @@ from portfolio_mcp.trading_service import (
     fixture_submission_validator,
 )
 from portfolio_mcp.trading_settings_store import replace_trading_settings
+from tests.tenant_support import owner_database
 
 
 class McpTradingContext(NamedTuple):
@@ -31,7 +32,7 @@ class McpTradingContext(NamedTuple):
 
 async def setup_mcp_services(tmp_path: Path, now: datetime) -> McpTradingContext:
     db_url = f"sqlite:///{tmp_path / 'test.db'}"
-    repo = Database(db_url, clock=lambda: now)
+    repo = owner_database(db_url, clock=lambda: now)
     provider = FixturePortfolioProvider()
     await PortfolioRefreshService(provider, repo, clock=lambda: now).refresh()
     routes = ConnectionStore(repo)
