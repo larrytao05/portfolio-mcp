@@ -8,11 +8,11 @@ from portfolio_mcp.account_order_reader import AccountOrderReader
 from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
 from portfolio_mcp.config import AlpacaMarketDataSettings
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import ExecutionError, OrderState
 from portfolio_mcp.order_reconciliation import OrderReconciliationService
 from portfolio_mcp.provider import ProviderAuthorizationError
 from portfolio_mcp.schema import AccountRouteRecord, OrderRecord
+from tests.tenant_support import owner_database
 from tests.test_order_reconciliation import create_unknown_order
 
 
@@ -34,7 +34,7 @@ async def test_unknown_alpaca_order_reconciles_by_exact_client_id_and_is_throttl
     tmp_path,
 ):
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'orders.sqlite'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'orders.sqlite'}")
     order = await create_unknown_order(database, now)
     routes = ConnectionStore(database)
     routes.save_connection("live", "alpaca", "paper", "server_env:alpaca", True)
@@ -84,7 +84,7 @@ async def test_unknown_alpaca_order_reconciles_by_exact_client_id_and_is_throttl
 @pytest.mark.asyncio
 async def test_alpaca_reader_rejects_wrong_upstream_or_client_identity(tmp_path):
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'orders.sqlite'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'orders.sqlite'}")
     order = await create_unknown_order(database, now)
     routes = ConnectionStore(database)
     routes.save_connection("live", "alpaca", "paper", "server_env:alpaca", True)
@@ -123,7 +123,7 @@ async def test_alpaca_reader_rejects_wrong_upstream_or_client_identity(tmp_path)
 @pytest.mark.asyncio
 async def test_alpaca_reader_lists_open_orders_for_the_symbol(tmp_path):
     now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'orders.sqlite'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'orders.sqlite'}")
     order = await create_unknown_order(database, now)
     routes = ConnectionStore(database)
     routes.save_connection("live", "alpaca", "paper", "server_env:alpaca", True)

@@ -6,8 +6,8 @@ from fastapi.testclient import TestClient
 from portfolio_mcp.alpaca_execution import AlpacaExecutionProvider
 from portfolio_mcp.alpaca_market_data import AlpacaMarketDataProvider
 from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
-from portfolio_mcp.api import create_app
 from portfolio_mcp.config import AlpacaMarketDataSettings
+from tests.tenant_support import create_app
 
 NOW = datetime(2026, 11, 10, 16, tzinfo=UTC)
 

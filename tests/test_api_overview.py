@@ -5,13 +5,13 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from portfolio_mcp.api import create_app
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.models import Account, HoldingsSnapshot, Position
 from portfolio_mcp.portfolio_store import list_accounts, save_refresh
 from portfolio_mcp.provider import ProviderUnavailableError
+from portfolio_mcp.tenancy import ScopedDatabase
+from tests.tenant_support import create_app, owner_database
 
 
 class NonUsdPortfolioProvider(FixturePortfolioProvider):
@@ -43,7 +43,7 @@ def create_client(
     provider: FixturePortfolioProvider | None = None,
     tmp_path: Path | None = None,
     clock: Callable[[], datetime] | None = None,
-) -> tuple[TestClient, Database]:
+) -> tuple[TestClient, ScopedDatabase]:
     assert tmp_path is not None
     if provider is None:
         provider = FixturePortfolioProvider()
@@ -56,7 +56,7 @@ def create_client(
     )
     client = TestClient(app)
     client.post("/api/connections/fixture")
-    return client, Database(database_url)
+    return client, owner_database(database_url)
 
 
 def bind_saved(database):

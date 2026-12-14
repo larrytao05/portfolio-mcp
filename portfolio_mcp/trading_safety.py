@@ -18,6 +18,7 @@ from portfolio_mcp.portfolio_risk import RISK_STATE_UNAVAILABLE, buy_violation
 from portfolio_mcp.portfolio_store import account_capability
 from portfolio_mcp.portfolio_store import list_positions as load_positions
 from portfolio_mcp.risk_state import MARKET_TIME_ZONE, account_snapshot, risk_limits
+from portfolio_mcp.schema import UserRecord
 from portfolio_mcp.tenancy import ScopedDatabase
 from portfolio_mcp.trading_settings_store import (
     StoredTradingSettings,
@@ -267,6 +268,7 @@ class TradingGuard:
                 for violation in settings_violations(settings, self._emergency_stop())
                 if violation.code != "pilot_only"
             ),
+            *self._user_violations(),
             *self._route_violations(intent),
             *self._capability_violations(intent),
             *self._quantity_violations(intent),
@@ -290,6 +292,13 @@ class TradingGuard:
         violations.extend(self._holdings_violations(intent))
         violations.extend(self._risk_violations(intent, estimated_notional))
         return GuardDecision(tuple(violations), estimated_notional)
+
+    def _user_violations(self) -> list[GuardViolation]:
+        with self._database.sessions() as session:
+            user = session.get(UserRecord, self._database.user_id)
+            if user is not None and user.enabled:
+                return []
+        return [GuardViolation("user_disabled", "This account is disabled.")]
 
     def _pilot_violations(
         self,

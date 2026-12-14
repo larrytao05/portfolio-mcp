@@ -8,12 +8,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from portfolio_mcp.api import create_app
 from portfolio_mcp.bot_tokens import ROLES
-from portfolio_mcp.database import Database
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.memos import MemoStore, SymbolScore
 from portfolio_mcp.schema import ResearchThesisRecord
+from tests.tenant_support import create_app, owner_database
 
 NOW = datetime(2026, 12, 8, 14, 0, tzinfo=UTC)
 THESIS = {
@@ -153,7 +152,7 @@ def desk(tmp_path):
 
 
 def stored_count(url):
-    with Database(url).sessions() as session:
+    with owner_database(url).sessions() as session:
         return session.scalar(select(func.count()).select_from(ResearchThesisRecord))
 
 
@@ -294,7 +293,7 @@ def test_a_revoked_token_cannot_write_a_memo(desk) -> None:
 
 def test_strategy_code_reads_only_typed_values(desk) -> None:
     client, tokens, url = desk
-    store = MemoStore(Database(url))
+    store = MemoStore(owner_database(url))
     assert store.latest_regime() is None
     assert store.latest_scores() == {}
     client.post("/api/memos/macro", json=VALID_MEMOS["macro"], headers=tokens["macro"])
@@ -342,7 +341,7 @@ INSERT = (
     ],
 )
 def test_the_table_itself_refuses_values_outside_the_schema(tmp_path, values) -> None:
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     row = {"symbol": "NULL", "regime": "NULL", "score": "NULL", "flag": "NULL"}
     with pytest.raises(IntegrityError), database.sessions.begin() as session:
         session.execute(text(INSERT.format(**{**row, **values})))

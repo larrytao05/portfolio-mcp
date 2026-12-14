@@ -63,7 +63,7 @@ class PilotScheduleStore:
 
     def get(self, strategy_id: str) -> PilotSchedule | None:
         with self._db.sessions() as session:
-            record = session.get(PilotScheduleRecord, strategy_id)
+            record = session.get(PilotScheduleRecord, (self._db.user_id, strategy_id))
             return _pilot(record) if record is not None else None
 
     def list(self) -> list[PilotSchedule]:
@@ -103,7 +103,11 @@ class PilotScheduleStore:
         if trading_date < today:
             raise MandateError("validation_error", "trading_date is in the past")
         with self._db.sessions.begin() as session:
-            record = session.get(PilotScheduleRecord, strategy_id, with_for_update=True)
+            record = session.get(
+                PilotScheduleRecord,
+                (self._db.user_id, strategy_id),
+                with_for_update=True,
+            )
             if record is None:
                 record = PilotScheduleRecord(strategy_id=strategy_id)
                 session.add(record)

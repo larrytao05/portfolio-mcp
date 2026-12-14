@@ -93,8 +93,14 @@ def verifier(jwks: Jwks | None = None, clock: Monotonic | None = None):
 def test_settings_are_optional_locally_and_required_when_hosted() -> None:
     assert ClerkSettings.from_environment({}) is None
     assert ClerkSettings.from_environment({"PORTFOLIO_AUTH_MODE": "legacy"}) is None
-    with pytest.raises(AuthConfigurationError):
-        ClerkSettings.from_environment({"VERCEL": "1"})
+    for closed in (
+        {"VERCEL": "1"},
+        {"PORTFOLIO_OWNER_PASSWORD": "correct horse battery"},
+        {"PORTFOLIO_SESSION_SECRET": "s" * 32},
+        {"PORTFOLIO_OWNER_TOKEN": "owner-test-token"},
+    ):
+        with pytest.raises(AuthConfigurationError):
+            ClerkSettings.from_environment(closed)
     environment = {
         "CLERK_ISSUER": f"{ISSUER}/",
         "CLERK_AUTHORIZED_PARTIES": f"{DASHBOARD}, http://localhost:5173",
@@ -106,6 +112,9 @@ def test_settings_are_optional_locally_and_required_when_hosted() -> None:
     assert settings.authorized_parties == {DASHBOARD, "http://localhost:5173"}
     for change in (
         {"CLERK_ISSUER": "http://clerk.example.test"},
+        {"CLERK_ISSUER": "https://[clerk.example.test"},
+        {"CLERK_AUTHORIZED_PARTIES": "https://[desk.example.test"},
+        {"CLERK_AUTHORIZED_PARTIES": "https://desk.example.test:99999"},
         {"CLERK_AUTHORIZED_PARTIES": ""},
         {"CLERK_AUTHORIZED_PARTIES": f"{DASHBOARD}/app"},
         {"PORTFOLIO_OWNER_CLERK_SUBJECT": ""},
@@ -376,3 +385,16 @@ def test_require_user_dependencies(tmp_path) -> None:
     assert client.get("/api/test/me").json() == {"user_id": owner.id}
     app.dependency_overrides[require_user] = lambda: "user-b"
     assert client.get("/api/test/me").json() == {"user_id": "user-b"}
+
+
+def test_bind_owner_command_matches_trimmed_settings(tmp_path, monkeypatch) -> None:
+    from portfolio_mcp import users as users_module
+
+    monkeypatch.setenv(
+        "PORTFOLIO_DATABASE_URL", f"sqlite:///{tmp_path / 'portfolio.db'}"
+    )
+    args = ["bind-owner", "--issuer", f" {ISSUER}/ ", "--subject", f"{OWNER_SUBJECT} "]
+    assert users_module.main(args) == 0
+    owner = users(tmp_path).legacy_owner()
+    assert owner is not None
+    assert (owner.issuer, owner.subject) == (ISSUER, OWNER_SUBJECT)
