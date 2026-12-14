@@ -13,7 +13,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-OPEN_PATHS = {"/api/health", "/api/auth/session", "/api/auth/login", "/api/auth/logout"}
+OPEN_PATHS = {"/api/health", "/api/auth/session"}
 HOP = {"connection", "keep-alive", "transfer-encoding", "host", "authorization"}
 
 port, log_path = int(sys.argv[1]), Path(sys.argv[2])
@@ -69,7 +69,7 @@ class Handler(BaseHTTPRequestHandler):
         if user == "none" and header:
             user = "invalid"
         if user not in backends and not (user == "none" and path in OPEN_PATHS):
-            code = "invalid_session" if user == "invalid" else "owner_login_required"
+            code = "invalid_session" if user == "invalid" else "sign_in_required"
             self.record(user=user, method=self.command, path=self.path, status=401)
             return self.reply(401, {"error": {"code": code, "message": "Sign in"}})
         backend = backends.get(user, backends["sim_user_a"])

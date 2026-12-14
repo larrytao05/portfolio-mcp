@@ -66,6 +66,7 @@ async def create_limit_draft(database: ScopedDatabase, now: datetime):
         max_order_shares="1000",
         max_order_notional_usd="1000000",
         version=0,
+        pilot_only=False,
     )
     drafts = OrderDraftService(
         database,

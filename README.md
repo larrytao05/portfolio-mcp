@@ -107,19 +107,20 @@ from `api/index.py` under `/api/*`. A hosted deployment needs:
   deploying a release with a new migration, otherwise every request gets 503
   `schema_not_ready`. Without a database URL the hosted app refuses to start
   rather than fall back to SQLite.
-- `PORTFOLIO_OWNER_PASSWORD` (12+ characters) and `PORTFOLIO_SESSION_SECRET`
-  (32+ random characters). On Vercel every route except the sign-in endpoints
-  requires the owner session cookie; if either value is missing or too short,
-  every request gets 503. Changing either value signs everyone out.
+- The Clerk settings below. On Vercel every route except `/api/auth/session`
+  requires a Clerk session; without valid Clerk settings every request gets 503
+  `auth_not_configured`.
+- `PORTFOLIO_EMERGENCY_STOP=off` to allow new paper orders. On Vercel a missing,
+  blank or unrecognized value keeps the desk stopped; `on` stops every new order
+  for every user while reads, reconciliation and cancellations keep working.
 - `PORTFOLIO_PROVIDER=alpaca`, `MARKET_DATA_PROVIDER=alpaca`, and the
   `ALPACA_PAPER_*` keys. Hosted deployments hold paper keys only.
 
 Local runs with none of these set keep using SQLite with no login.
 
-### Clerk sign-in (transition)
+### Clerk sign-in
 
-`PORTFOLIO_AUTH_MODE` is `legacy` (default, owner password only) or `dual`.
-Dual mode also accepts Clerk session tokens and needs:
+Signing in uses Clerk session tokens and needs:
 
 - `CLERK_ISSUER`: the instance's HTTPS Frontend API URL; keys come from
   `<issuer>/.well-known/jwks.json`.
@@ -128,8 +129,8 @@ Dual mode also accepts Clerk session tokens and needs:
 - `PORTFOLIO_OWNER_CLERK_SUBJECT`: the owner's Clerk user ID. Only this
   identity is admitted; others get 403 `not_invited`.
 - Optional `CLERK_AUDIENCE`.
-- `VITE_CLERK_PUBLISHABLE_KEY` at dashboard build time switches the dashboard
-  from the password form to Clerk sign-in.
+- `VITE_CLERK_PUBLISHABLE_KEY` at dashboard build time turns on the Clerk
+  sign-in screen; without it the dashboard expects a local, open API.
 
 Bind the existing desk to the owner once, explicitly:
 
@@ -157,9 +158,13 @@ PORTFOLIO_OWNERSHIP_BACKFILL_USER_ID=<owner id from show-owner> \
 The upgrade refuses, before changing anything, unless exactly one enabled,
 verified owner matches `CLERK_ISSUER` and `PORTFOLIO_OWNER_CLERK_SUBJECT`, the
 backfill id names that owner, and no row references a missing parent.
-Keep the Clerk instance invite-only. Invalid dual-mode settings close the API
-with 503 `auth_not_configured`. Owner password sessions, the owner token, bot
-tokens and the scheduler secret keep working in both modes.
+Keep the Clerk instance invite-only. Invalid Clerk settings close the API with
+503 `auth_not_configured`. Bot tokens and the scheduler secret keep working.
+The owner password, session secret and owner token are retired:
+`PORTFOLIO_OWNER_PASSWORD`, `PORTFOLIO_SESSION_SECRET` and
+`PORTFOLIO_OWNER_TOKEN` grant nothing, close the API with 503
+`auth_not_configured` while Clerk is not configured, and old owner cookies are
+cleared.
 `PORTFOLIO_FIXTURE_IDENTITY=1` (local only, refused on Vercel) provisions a
 loopback fixture owner for isolated verification.
 

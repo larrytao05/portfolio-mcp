@@ -190,7 +190,9 @@ class AccountCapabilityRecord(Base):
 class TradingSettingsRecord(Base):
     __tablename__ = "trading_settings"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), primary_key=True
+    )
     live_trading_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
     kill_switch_active: Mapped[bool] = mapped_column(Boolean, nullable=False)
     max_order_shares: Mapped[Decimal | None] = mapped_column(ExactDecimal())
@@ -590,7 +592,9 @@ class UniverseSymbolRecord(Base):
 class RiskLimitsRecord(Base):
     __tablename__ = "risk_limits"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), primary_key=True
+    )
     max_position_weight: Mapped[Decimal | None] = mapped_column(ExactDecimal())
     max_daily_loss_pct: Mapped[Decimal | None] = mapped_column(ExactDecimal())
     max_drawdown_pct: Mapped[Decimal | None] = mapped_column(ExactDecimal())

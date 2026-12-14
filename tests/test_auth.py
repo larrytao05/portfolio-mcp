@@ -26,21 +26,17 @@ from portfolio_mcp.auth import (
 from portfolio_mcp.bot_tokens import BotTokenStore
 from portfolio_mcp.database import Database
 from portfolio_mcp.fixtures import FixturePortfolioProvider
-from portfolio_mcp.owner_login import OwnerLogin
-from portfolio_mcp.schema import UserRecord
+from portfolio_mcp.schema import BotTokenCallRecord, UserRecord
 from portfolio_mcp.users import (
     FIXTURE_ISSUER,
     OwnerBindingError,
     UserStore,
 )
-from tests.tenant_support import owner_database
 
 ISSUER = "https://clerk.example.test"
 DASHBOARD = "https://desk.example.test"
 OWNER_SUBJECT = "user_owner"
 SETTINGS = ClerkSettings(ISSUER, frozenset({DASHBOARD}), OWNER_SUBJECT)
-PASSWORD = "correct horse battery"
-SECRET = "s" * 32
 
 
 def _key(kid: str):
@@ -95,10 +91,18 @@ def verifier(jwks: Jwks | None = None, clock: Monotonic | None = None):
     return ClerkVerifier(SETTINGS, jwks or Jwks(PUBLIC), clock or Monotonic())
 
 
-def test_settings_default_to_legacy_and_validate_dual_mode() -> None:
+def test_settings_are_optional_locally_and_required_when_hosted() -> None:
     assert ClerkSettings.from_environment({}) is None
+    assert ClerkSettings.from_environment({"PORTFOLIO_AUTH_MODE": "legacy"}) is None
+    for closed in (
+        {"VERCEL": "1"},
+        {"PORTFOLIO_OWNER_PASSWORD": "correct horse battery"},
+        {"PORTFOLIO_SESSION_SECRET": "s" * 32},
+        {"PORTFOLIO_OWNER_TOKEN": "owner-test-token"},
+    ):
+        with pytest.raises(AuthConfigurationError):
+            ClerkSettings.from_environment(closed)
     environment = {
-        "PORTFOLIO_AUTH_MODE": "dual",
         "CLERK_ISSUER": f"{ISSUER}/",
         "CLERK_AUTHORIZED_PARTIES": f"{DASHBOARD}, http://localhost:5173",
         "PORTFOLIO_OWNER_CLERK_SUBJECT": OWNER_SUBJECT,
@@ -108,7 +112,6 @@ def test_settings_default_to_legacy_and_validate_dual_mode() -> None:
     assert settings.issuer == ISSUER
     assert settings.authorized_parties == {DASHBOARD, "http://localhost:5173"}
     for change in (
-        {"PORTFOLIO_AUTH_MODE": "open"},
         {"CLERK_ISSUER": "http://clerk.example.test"},
         {"CLERK_ISSUER": "https://[clerk.example.test"},
         {"CLERK_ISSUER": f"{ISSUER}/tenant"},
@@ -226,9 +229,15 @@ def users(tmp_path) -> UserStore:
     return UserStore(Database(f"sqlite:///{tmp_path / 'portfolio.db'}"))
 
 
-def clerk_client(tmp_path, owner_login: OwnerLogin | None = None) -> TestClient:
-    app = make_app(tmp_path, clerk=verifier(), owner_login=owner_login)
+def clerk_client(tmp_path) -> TestClient:
+    app = make_app(tmp_path, clerk=verifier())
     return TestClient(app, base_url="https://testserver")
+
+
+def recorded_calls(tmp_path) -> int:
+    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    with database.unscoped_sessions() as session:
+        return session.query(BotTokenCallRecord).count()
 
 
 def bearer(value: str) -> dict[str, str]:
@@ -275,7 +284,6 @@ def test_clerk_mode_closes_unauthenticated_local_requests(tmp_path) -> None:
     assert session == {
         "login_required": True,
         "authenticated": False,
-        "password_login": False,
         "clerk": True,
     }
     expired = client.get(
@@ -294,18 +302,58 @@ def test_clerk_unavailable_keys_return_503(tmp_path) -> None:
     assert response.json()["error"]["code"] == "auth_unavailable"
 
 
-def test_legacy_login_and_bots_keep_working_beside_clerk(tmp_path) -> None:
-    login = OwnerLogin(PASSWORD, SECRET)
-    client = clerk_client(tmp_path, login)
-    owner = users(tmp_path).bind_owner(ISSUER, OWNER_SUBJECT)
-    assert client.post("/api/auth/login", json={"password": PASSWORD}).is_success
-    session = client.get("/api/auth/session").json()
-    assert session["mode"] == "legacy" and session["user_id"] == owner.id
-    client.cookies.clear()
+def test_retired_owner_credentials_open_nothing(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("PORTFOLIO_OWNER_PASSWORD", "correct horse battery")
+    monkeypatch.setenv("PORTFOLIO_OWNER_TOKEN", "owner-test-token")
+    client = clerk_client(tmp_path)
+    users(tmp_path).bind_owner(ISSUER, OWNER_SUBJECT)
 
-    _, secret = BotTokenStore(
-        Database(f"sqlite:///{tmp_path / 'portfolio.db'}").for_user(owner.id)
-    ).create("scout", "research")
+    login = client.post("/api/auth/login", json={"password": "correct horse battery"})
+    assert login.status_code == 401
+    assert "set-cookie" not in login.headers
+    assert (
+        client.get("/api/overview", headers=bearer("owner-test-token")).status_code
+        == 401
+    )
+    client.cookies.set("portfolio_owner_session", "9999999999.forged")
+    assert client.get("/api/overview").status_code == 401
+    session = client.get("/api/auth/session")
+    assert session.json()["authenticated"] is False
+    assert 'portfolio_owner_session=""' in session.headers["set-cookie"]
+
+
+def test_local_runs_keep_no_password_routes(tmp_path) -> None:
+    client = TestClient(make_app(tmp_path, fixture_identity=True))
+    assert client.post("/api/auth/login", json={"password": "x"}).status_code in {
+        404,
+        405,
+    }
+    assert client.post("/api/auth/logout").status_code in {404, 405}
+
+
+def test_signed_in_cross_site_writes_are_refused(tmp_path) -> None:
+    client = clerk_client(tmp_path)
+    users(tmp_path).bind_owner(ISSUER, OWNER_SUBJECT)
+    owner = bearer(token())
+    cross = {**owner, "Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}
+    assert client.post("/api/refresh", headers=cross).status_code == 403
+    assert client.post("/api/refresh", headers=owner).status_code == 200
+
+
+def test_unknown_bearer_tokens_are_not_stored_when_sign_in_is_required(
+    tmp_path,
+) -> None:
+    client = clerk_client(tmp_path)
+    assert client.get("/api/overview", headers=bearer("guess")).status_code == 401
+    assert recorded_calls(tmp_path) == 0
+
+
+def test_bots_keep_working_beside_clerk(tmp_path) -> None:
+    client = clerk_client(tmp_path)
+    owner = users(tmp_path).bind_owner(ISSUER, OWNER_SUBJECT)
+
+    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    _, secret = BotTokenStore(database.for_user(owner.id)).create("scout", "research")
     assert client.get("/api/overview", headers=bearer(secret)).status_code == 200
     assert client.get("/api/overview", headers=bearer(token())).status_code == 200
 
@@ -314,8 +362,7 @@ def test_unknown_jwts_are_not_audited_as_bot_tokens(tmp_path) -> None:
     client = TestClient(make_app(tmp_path))
     response = client.get("/api/overview", headers=bearer(token()))
     assert response.status_code == 401
-    store = BotTokenStore(owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}"))
-    assert store.calls(10, None) == []
+    assert recorded_calls(tmp_path) == 0
 
 
 def test_fixture_identity_provisions_the_local_owner(tmp_path) -> None:
@@ -410,12 +457,9 @@ def test_repeat_sign_in_keeps_the_first_verification(tmp_path) -> None:
     assert again is not None and again.verified_at == verified.verified_at
 
 
-def test_dual_mode_bearer_wins_and_ambiguity_is_refused(tmp_path) -> None:
-    client = clerk_client(tmp_path, OwnerLogin(PASSWORD, SECRET))
+def test_malformed_or_ambiguous_bearer_is_refused(tmp_path) -> None:
+    client = clerk_client(tmp_path)
     users(tmp_path).bind_owner(ISSUER, OWNER_SUBJECT)
-    assert client.post("/api/auth/login", json={"password": PASSWORD}).is_success
-    assert client.get("/api/auth/session").json()["mode"] == "legacy"
-
     session = client.get("/api/auth/session", headers=bearer(token()))
     assert session.json()["mode"] == "clerk"
     expired = token(exp=int(time.time()) - 120)

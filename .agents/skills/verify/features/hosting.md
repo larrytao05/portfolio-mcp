@@ -1,6 +1,6 @@
-# Hosting: Postgres and owner login
+# Hosting: Postgres and sign-in
 
-Run these when a change touches persistence, migrations, `owner_login.py`,
+Run these when a change touches persistence, migrations, `auth.py`,
 `api/index.py`, `vercel.json`, or the dashboard sign-in gate.
 
 ## Both databases
@@ -33,32 +33,13 @@ It syncs a scratch environment with `--no-dev`, starts `api.index:app` on a
 scratch SQLite database with fixtures and passes when `/api/auth/session`
 answers.
 
-## Owner login, local
+## Sign-in, local
 
-Start FastAPI with a throwaway password and secret, never the hosted values:
-
-```sh
-PORTFOLIO_PROVIDER=fixture MARKET_DATA_PROVIDER=fixture \
-PORTFOLIO_DATABASE_URL="sqlite:///$RUN_DIR/login.sqlite" \
-PORTFOLIO_OWNER_PASSWORD="local-verify-password" \
-PORTFOLIO_SESSION_SECRET="$(python3 -c 'import secrets; print(secrets.token_hex(32))')" \
-uv run uvicorn api_main:app --port 8010
-```
-
-Point Vite at it (`DASHBOARD_API_TARGET=http://127.0.0.1:8010`) and drive the
-browser:
-
-1. The page shows only **Owner password** and **Sign in**; no portfolio data
-   and no navigation. The only API request is `GET /api/auth/session`, which
-   returns 200 with `authenticated: false`.
-2. A wrong password shows "Incorrect password" and stays on the form.
-3. The right password shows the dashboard and a **Sign out** button; reload
-   keeps the session.
-4. Refresh the fixture portfolio and open **Positions** first, so there is
-   data to hide. **Sign out** returns to the form; the back button changes the
-   address but shows only the form.
-5. With `PORTFOLIO_SESSION_SECRET` unset, restart: the page shows that owner
-   login is not configured and every `/api/*` call is 503.
+Clerk sign-in needs a Clerk development instance; never use the hosted values.
+Without one, prove the closed half: start FastAPI with throwaway Clerk settings
+and confirm `GET /api/auth/session` returns `login_required: true`,
+`authenticated: false`, and every other `/api/*` call is 401. With
+`VERCEL=1` and no `CLERK_ISSUER`, every call is 503 `auth_not_configured`.
 
 ## Hosted deployment
 
@@ -66,9 +47,8 @@ browser:
 python3 .agents/skills/verify/scripts/hosted_login_check.py https://DEPLOYMENT_URL
 ```
 
-Bind `PORTFOLIO_OWNER_PASSWORD` through secure environment injection to
-include the sign-in half; without it the script proves only the closed half and
-exits 2 (`BLOCKED` for sign-in). The script is read-only. Then sign in through
+The script is read-only and proves the closed half, including that the retired
+password login and owner cookie open nothing. Then sign in with Clerk through
 the browser once and confirm the dashboard loads, the Alpaca connection reads
 `paper`, and a reload keeps saved data (Postgres persistence). Hosted
 deployments hold `ALPACA_PAPER_*` keys only: `ALPACA_ALLOW_LIVE`,

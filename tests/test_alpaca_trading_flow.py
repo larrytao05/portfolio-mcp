@@ -126,6 +126,7 @@ def test_alpaca_order_and_cancel_use_shared_guards(tmp_path):
                     "max_order_shares": "5",
                     "max_order_notional_usd": "1000",
                     "version": 0,
+                    "pilot_only": False,
                 },
             ).status_code
             == 200
@@ -253,6 +254,7 @@ def test_unknown_submission_survives_restart_without_retry(tmp_path):
                     "max_order_shares": "5",
                     "max_order_notional_usd": "1000",
                     "version": 0,
+                    "pilot_only": False,
                 },
             ).status_code
             == 200
@@ -357,6 +359,7 @@ def test_dispatch_expiry_is_rejected_without_account_lockout(tmp_path):
                     "max_order_shares": "5",
                     "max_order_notional_usd": "1000",
                     "version": 0,
+                    "pilot_only": False,
                 },
             ).status_code
             == 200

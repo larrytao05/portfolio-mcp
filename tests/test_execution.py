@@ -121,6 +121,7 @@ def enable_trading_api(client: TestClient) -> None:
             "max_order_shares": "1000",
             "max_order_notional_usd": "1000000",
             "version": 0,
+            "pilot_only": False,
         },
     )
     assert response.status_code == 200
@@ -161,6 +162,7 @@ async def test_trading_guard_applies_conservative_limits_and_capabilities(
         max_order_shares="2",
         max_order_notional_usd="200",
         version=0,
+        pilot_only=False,
     )
     guard = TradingGuard(database, settings)
 
@@ -236,6 +238,7 @@ async def test_trading_guard_fails_closed_for_each_safety_precondition(
         max_order_shares="100",
         max_order_notional_usd="10000",
         version=0,
+        pilot_only=False,
     )
     guard = TradingGuard(database, settings)
     intent = TradeIntent(
@@ -390,6 +393,7 @@ async def enabled_trading_guard(
         max_order_shares="1000",
         max_order_notional_usd="1000000",
         version=0,
+        pilot_only=False,
     )
     return TradingGuard(database, settings)
 

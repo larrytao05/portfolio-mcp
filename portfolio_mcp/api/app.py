@@ -85,7 +85,6 @@ from portfolio_mcp.order_reconciliation import (
 )
 from portfolio_mcp.order_submission_store import recover_stranded_submissions
 from portfolio_mcp.overview import OverviewService
-from portfolio_mcp.owner_login import OwnerLogin, install_owner_login
 from portfolio_mcp.pilot_schedules import PilotScheduleStore
 from portfolio_mcp.portfolio_store import (
     account_capability,
@@ -140,6 +139,7 @@ from portfolio_mcp.trading_safety import (
     TradingGuard,
     TradingSettingsError,
     TradingSettingsService,
+    emergency_stop_active,
     settings_dict,
 )
 from portfolio_mcp.trading_service import (
@@ -297,8 +297,6 @@ def create_app(
     schwab_readiness_service: SchwabReadinessService | None = None,
     execution_settings: ExecutionSettings | None = None,
     schwab_settings: SchwabSettings | None = None,
-    owner_login: OwnerLogin | None = None,
-    owner_token: str | None = None,
     market_calendar: MarketCalendar | None = None,
     daily_bar_provider: DailyBarProvider | None = None,
     cron_secret: str | None = None,
@@ -306,6 +304,7 @@ def create_app(
     alert_sender: AlertSender | None = None,
     clerk: ClerkVerifier | None = None,
     fixture_identity: bool = False,
+    emergency_stop: Callable[[], bool] = emergency_stop_active,
 ) -> FastAPI:
     if fixture_identity and os.environ.get("VERCEL"):
         raise AuthConfigurationError("Fixture identity is refused when hosted")
@@ -376,7 +375,7 @@ def create_app(
             effective_provider, execution, submission_validator
         )
         settings = TradingSettingsService(db, service_clock)
-        trading_guard = TradingGuard(db, settings)
+        trading_guard = TradingGuard(db, settings, emergency_stop)
         mcp_auth = (
             mcp_auth_service
             if mcp_auth_service is not None
@@ -602,6 +601,22 @@ def create_app(
         )
 
     svc = current_services
+    owner_orders_environment = (
+        "live"
+        if any(
+            getattr(source, "trading_environment", None) == "live"
+            for source in sources.values()
+        )
+        else "paper"
+    )
+
+    def trading_settings_view(services: UserServices) -> dict[str, object]:
+        return {
+            **settings_dict(services.settings.get(), emergency_stop=emergency_stop()),
+            "orders_environment": (
+                owner_orders_environment if services.db.is_legacy_owner else "paper"
+            ),
+        }
 
     def draft_response(draft: OrderDraft) -> dict[str, object]:
         result = draft.to_dict()
@@ -622,14 +637,11 @@ def create_app(
         app,
         users=users,
         bot_tokens=BotTokenAuthenticator(database),
-        owner_login=owner_login,
-        owner_token=owner_token,
         cron_secret=cron_secret,
         clerk=clerk,
     )
     register_bot_token_routes(app, lambda: svc().bots)
     register_memo_routes(app, lambda: svc().memos)
-    install_owner_login(app, owner_login, clerk_enabled=clerk is not None)
     register_mandate_routes(app, svc)
     register_desk_job_routes(app, svc, owner_services)
     register_desk_view_routes(app, svc, strategies)
@@ -876,14 +888,14 @@ def create_app(
 
     @app.get("/api/trading/settings")
     async def trading_settings() -> dict[str, object]:
-        return {"settings": settings_dict(svc().settings.get())}
+        return {"settings": trading_settings_view(svc())}
 
     @app.put("/api/trading/settings")
     async def update_trading_settings(
         request: UpdateTradingSettingsRequest,
     ) -> dict[str, object]:
-        settings = svc().settings.replace(**request.model_dump())
-        return {"settings": settings_dict(settings)}
+        svc().settings.replace(**request.model_dump())
+        return {"settings": trading_settings_view(svc())}
 
     @app.get("/api/accounts/{account_id}/capabilities")
     async def account_capabilities(account_id: str) -> dict[str, object]:

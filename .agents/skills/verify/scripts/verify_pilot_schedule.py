@@ -42,7 +42,7 @@ from portfolio_mcp.trading_service import fixture_submission_validator  # noqa: 
 
 PILOT = "spy-paper-pilot"
 NEXT = date(2026, 9, 14)
-OWNER = {"Authorization": "Bearer replay-owner-token"}
+OWNER = {}
 
 
 class SpyMarketData(FixtureMarketDataProvider):
@@ -124,7 +124,7 @@ class Desk:
                 order_read_provider=self.broker,
                 database_url=url,
                 clock=self.clock,
-                owner_token="replay-owner-token",
+                fixture_identity=True,
                 cron_secret="replay-cron-secret",
                 market_calendar=AlpacaMarketCalendar(FakeAlpacaCalendar()),
                 daily_bar_provider=Bars(),

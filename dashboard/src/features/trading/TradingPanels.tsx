@@ -309,13 +309,16 @@ export function TradingSettingsPanel() {
   const submittedForm = form;
   const requiresConfirmation =
     (!settings?.live_trading_enabled && form.live_trading_enabled) ||
-    (settings?.kill_switch_active && !form.kill_switch_active);
+    (settings?.kill_switch_active && !form.kill_switch_active) ||
+    (settings?.pilot_only && !form.pilot_only);
+  const ordersLabel = settings?.orders_environment === "live" ? "Enable live trading" : "Enable paper orders";
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (requiresConfirmation && !confirmed) return;
     update.mutate({
       live_trading_enabled: submittedForm.live_trading_enabled,
       kill_switch_active: submittedForm.kill_switch_active,
+      pilot_only: submittedForm.pilot_only,
       max_order_shares: submittedForm.max_order_shares || null,
       max_order_notional_usd: submittedForm.max_order_notional_usd || null,
       version: submittedForm.version,
@@ -325,9 +328,14 @@ export function TradingSettingsPanel() {
     <section className="content-section" aria-labelledby="safeguards-heading">
       <div className="section-heading">
         <div><h2 id="safeguards-heading">Trading safeguards</h2></div>
-        <span className="muted">Dashboard-only owner controls</span>
+        <span className="muted">Your account's controls</span>
       </div>
       <p role="status"><strong>{settings?.effective_state}</strong></p>
+      {settings?.block_reasons.length ? (
+        <ul aria-label="Why orders are blocked">
+          {settings.block_reasons.map((reason) => <li key={reason.code}>{reason.message}</li>)}
+        </ul>
+      ) : null}
       <form className="filter-bar" onSubmit={submit}>
         <label>
           Maximum shares per order
@@ -339,11 +347,15 @@ export function TradingSettingsPanel() {
         </label>
         <label>
           <input checked={form.live_trading_enabled} onChange={(event) => setForm({ ...form, live_trading_enabled: event.target.checked })} type="checkbox" />
-          Enable live trading
+          {ordersLabel}
         </label>
         <label>
           <input checked={form.kill_switch_active} onChange={(event) => setForm({ ...form, kill_switch_active: event.target.checked })} type="checkbox" />
           Kill switch active
+        </label>
+        <label>
+          <input checked={form.pilot_only} onChange={(event) => setForm({ ...form, pilot_only: event.target.checked })} type="checkbox" />
+          Pilot order only
         </label>
         {requiresConfirmation && (
           <label>

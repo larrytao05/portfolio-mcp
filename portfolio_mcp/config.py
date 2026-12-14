@@ -82,7 +82,11 @@ class ExecutionSettings:
                 "EXECUTION_PROVIDER must be either 'fixture' or 'schwab'"
             )
         opt_in_raw = source.get("SCHWAB_EXECUTION_ENABLED", "").lower().strip()
-        schwab_execution_enabled = opt_in_raw in ("true", "1", "yes")
+        schwab_execution_enabled = not source.get("VERCEL") and opt_in_raw in (
+            "true",
+            "1",
+            "yes",
+        )
         return cls(
             provider=provider,
             schwab_execution_enabled=schwab_execution_enabled,
@@ -115,6 +119,10 @@ class AlpacaMarketDataSettings:
         source = os.environ if environment is None else environment
         base_url = source.get("ALPACA_TRADING_BASE_URL", ALPACA_PAPER_URL).rstrip("/")
         allow_live = source.get("ALPACA_ALLOW_LIVE", "").lower() == "true"
+        if source.get("VERCEL") and base_url != ALPACA_PAPER_URL:
+            raise ProviderConfigurationError(
+                "Hosted deployments use Alpaca paper trading only"
+            )
         key, secret = (
             ("ALPACA_PAPER_API_KEY", "ALPACA_PAPER_SECRET_KEY")
             if base_url == ALPACA_PAPER_URL

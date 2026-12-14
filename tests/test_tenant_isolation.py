@@ -14,7 +14,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
-from portfolio_mcp.auth import require_user
+from portfolio_mcp.auth import SESSION_PATH, require_user
 from portfolio_mcp.database import Database
 from portfolio_mcp.execution import FixtureExecutionProvider
 from portfolio_mcp.fixtures import FixturePortfolioProvider
@@ -22,7 +22,6 @@ from portfolio_mcp.mcp_authorization import (
     McpAuthorizationError,
     McpAuthorizationService,
 )
-from portfolio_mcp.owner_login import OPEN_PATHS
 from portfolio_mcp.portfolio_store import save_failed_refresh
 from portfolio_mcp.schema import (
     AccountRecord,
@@ -84,6 +83,7 @@ def _desk(tmp_path):  # type: ignore[no-untyped-def]
                 "max_order_shares": "10",
                 "max_order_notional_usd": "10000",
                 "version": 0,
+                "pilot_only": False,
             },
         ).status_code
         == 200
@@ -176,17 +176,19 @@ def test_a_second_user_sees_an_empty_desk_and_cannot_touch_the_owners(
     assert client.get(f"/api/orders/{order['id']}").status_code == 200
 
 
-def test_only_the_owner_may_change_the_shared_safety_settings(tmp_path) -> None:
+def test_safety_settings_changes_stay_with_the_user_who_made_them(tmp_path) -> None:
     client, url, _, _ = _desk(tmp_path)
+    owner_settings = client.get("/api/trading/settings").json()["settings"]
+    owner_limits = client.get("/api/risk/limits").json()
     _act_as(client, user_database(url, "user-b"))
     settings = client.put(
         "/api/trading/settings",
         json={
-            "live_trading_enabled": True,
-            "kill_switch_active": False,
-            "max_order_shares": "10",
-            "max_order_notional_usd": "10000",
-            "version": 1,
+            "live_trading_enabled": False,
+            "kill_switch_active": True,
+            "max_order_shares": "1",
+            "max_order_notional_usd": "5",
+            "version": 0,
         },
     )
     limits = client.put(
@@ -198,7 +200,12 @@ def test_only_the_owner_may_change_the_shared_safety_settings(tmp_path) -> None:
             "version": 0,
         },
     )
-    assert (settings.status_code, limits.status_code) == (403, 403)
+    assert (settings.status_code, limits.status_code) == (200, 200)
+    assert settings.json()["settings"]["max_order_shares"] == "1"
+
+    _act_as(client, owner_database(url))
+    assert client.get("/api/trading/settings").json()["settings"] == owner_settings
+    assert client.get("/api/risk/limits").json() == owner_limits
 
 
 def test_the_same_strategy_name_belongs_to_each_user_separately(tmp_path) -> None:
@@ -250,8 +257,6 @@ def test_every_table_is_classified() -> None:
 SHARED_ROUTES = {
     ("GET", "/api/health"),
     ("GET", "/api/auth/session"),
-    ("POST", "/api/auth/login"),
-    ("POST", "/api/auth/logout"),
     ("GET", "/api/jobs/tick"),
     ("POST", "/api/strategy-rules/review"),
 }
@@ -302,7 +307,7 @@ def test_every_private_route_resolves_the_signed_in_user(tmp_path) -> None:
     assert not unscoped, "\n".join(map(str, unscoped))
 
 
-@pytest.mark.parametrize("path", sorted(OPEN_PATHS))
+@pytest.mark.parametrize("path", [SESSION_PATH])
 def test_open_paths_are_the_only_anonymous_routes(path) -> None:
     assert (("GET", path) in SHARED_ROUTES) or (("POST", path) in SHARED_ROUTES)
 

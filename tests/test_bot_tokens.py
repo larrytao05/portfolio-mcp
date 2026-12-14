@@ -9,10 +9,10 @@ from portfolio_mcp.bot_tokens import ROLES, BotTokenError, BotTokenStore
 from portfolio_mcp.database import Database
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.schema import BotTokenCallRecord, BotTokenRecord
+from tests.signed_in import OWNER, owner_clerk
 from tests.tenant_support import create_app, owner_database
 from tests.test_memos import VALID_MEMOS
 
-OWNER_TOKEN = "owner-test-token"
 FORBIDDEN = {"code": "bot_token_forbidden"}
 
 ALL_ROLES = set(ROLES)
@@ -58,11 +58,13 @@ SENSITIVE_WORDS = (
 )
 
 
-def build(tmp_path, owner_token=None):
+def build(tmp_path, signed_in=False):
+    url = f"sqlite:///{tmp_path / 'portfolio.db'}"
     app = create_app(
         FixturePortfolioProvider(),
-        database_url=f"sqlite:///{tmp_path / 'portfolio.db'}",
-        owner_token=owner_token,
+        database_url=url,
+        clerk=owner_clerk(url) if signed_in else None,
+        **({"fixture_identity": False} if signed_in else {}),
     )
 
     return app, TestClient(app)
@@ -278,11 +280,10 @@ def test_audit_records_the_token_route_and_status(tmp_path) -> None:
     assert (denied["outcome"], denied["status_code"]) == ("denied", 403)
 
 
-def test_owner_token_closes_unauthenticated_access(tmp_path) -> None:
-    _, client = build(tmp_path, owner_token=OWNER_TOKEN)
-    owner = bearer(OWNER_TOKEN)
+def test_sign_in_closes_unauthenticated_access(tmp_path) -> None:
+    _, client = build(tmp_path, signed_in=True)
+    owner = OWNER
 
-    assert client.get("/api/health").status_code == 200
     for method, path in (
         ("GET", "/api/accounts"),
         ("POST", "/api/refresh"),

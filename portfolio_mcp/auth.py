@@ -14,14 +14,17 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from portfolio_mcp.bot_tokens import CRON_ROUTE, BotTokenAuthenticator, bot_may_call
-from portfolio_mcp.owner_login import OPEN_PATHS, OwnerLogin, cross_site
 from portfolio_mcp.users import UserStore
 
-PrincipalKind = Literal[
-    "local", "owner_session", "owner_token", "clerk", "bot", "scheduler"
-]
-BROWSER_KINDS = frozenset({"local", "owner_session", "owner_token", "clerk"})
-AUTH_MODES = ("legacy", "dual")
+PrincipalKind = Literal["local", "clerk", "bot", "scheduler"]
+BROWSER_KINDS = frozenset({"local", "clerk"})
+SESSION_PATH = "/api/auth/session"
+RETIRED_SESSION_COOKIE = "portfolio_owner_session"
+RETIRED_CREDENTIALS = (
+    "PORTFOLIO_OWNER_PASSWORD",
+    "PORTFOLIO_SESSION_SECRET",
+    "PORTFOLIO_OWNER_TOKEN",
+)
 JWKS_CACHE_SECONDS = 60 * 60
 JWKS_REFRESH_SECONDS = 30
 JWKS_TIMEOUT_SECONDS = 5.0
@@ -88,12 +91,13 @@ class ClerkSettings:
         cls, environment: Mapping[str, str] | None = None
     ) -> "ClerkSettings | None":
         source = os.environ if environment is None else environment
-        mode = (source.get("PORTFOLIO_AUTH_MODE") or "legacy").strip().lower()
-        if mode not in AUTH_MODES:
-            raise AuthConfigurationError("PORTFOLIO_AUTH_MODE must be legacy or dual")
-        if mode == "legacy":
-            return None
         issuer = (source.get("CLERK_ISSUER") or "").strip().rstrip("/")
+        if not issuer and any(source.get(name) for name in RETIRED_CREDENTIALS):
+            raise AuthConfigurationError(
+                "Owner password and token sign-in are retired; configure Clerk"
+            )
+        if not issuer and not source.get("VERCEL"):
+            return None
         try:
             parts = urlsplit(issuer)
             parts.port
@@ -259,6 +263,16 @@ def _same_secret(candidate: str, secret: str | None) -> bool:
     )
 
 
+def cross_site(request: Request) -> bool:
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site is not None:
+        return fetch_site not in {"same-origin", "none"}
+    origin = request.headers.get("origin")
+    if origin is None:
+        return False
+    return urlsplit(origin).netloc != request.headers.get("host")
+
+
 def _looks_like_jwt(credential: str) -> bool:
     return credential.count(".") == 2 and credential.startswith("ey")
 
@@ -268,12 +282,10 @@ def install_auth(
     *,
     users: UserStore,
     bot_tokens: BotTokenAuthenticator,
-    owner_login: OwnerLogin | None = None,
-    owner_token: str | None = None,
     cron_secret: str | None = None,
     clerk: ClerkVerifier | None = None,
 ) -> None:
-    sign_in_required = owner_login is not None or clerk is not None
+    sign_in_required = clerk is not None
 
     def owner_id() -> str | None:
         owner = users.legacy_owner()
@@ -311,7 +323,7 @@ def install_auth(
         token = bot_tokens.find(credential)
         if token is None or token.revoked_at is not None:
             outcome = "unknown_token" if token is None else "revoked_token"
-            audit = owner_login is None and not _looks_like_jwt(credential)
+            audit = not sign_in_required and not _looks_like_jwt(credential)
             if token is not None or audit:
                 bot_tokens.record_call(token, method, path, route, outcome, 401)
             return _error(401, "invalid_token", "The token is invalid or revoked")
@@ -340,15 +352,12 @@ def install_auth(
         request.state.principal = None
         if request.method == "OPTIONS":
             return await call_next(request)
-        if owner_login is not None:
-            if not owner_login.configured:
-                return _error(
-                    503,
-                    "owner_login_not_configured",
-                    "Owner login is not configured; the API is closed",
-                )
-            if request.method not in {"GET", "HEAD"} and cross_site(request):
-                return _error(403, "cross_site_request", "Cross-site request refused")
+        if (
+            sign_in_required
+            and request.method not in {"GET", "HEAD"}
+            and cross_site(request)
+        ):
+            return _error(403, "cross_site_request", "Cross-site request refused")
         headers = request.headers.getlist("authorization")
         if len(headers) > 1:
             return _error(401, "invalid_token", "Send one Authorization header")
@@ -360,9 +369,6 @@ def install_auth(
                 or any(character.isspace() for character in credential)
             ):
                 return _error(401, "invalid_token", "The token is invalid or revoked")
-            if _same_secret(credential, owner_token):
-                principal = Principal("owner_token", user_id=owner_id())
-                return await proceed(request, call_next, principal)
             # The scheduler's secret opens the tick route only; it takes no input.
             if (request.method, request.url.path) == (
                 "GET",
@@ -372,23 +378,33 @@ def install_auth(
             if clerk is not None and _looks_like_jwt(credential):
                 return await clerk_session(request, call_next, credential)
             return await bot_call(request, call_next, credential)
-        if owner_login is not None and owner_login.request_has_session(request):
-            principal = Principal("owner_session", user_id=owner_id())
-            return await proceed(request, call_next, principal)
         if sign_in_required:
-            if request.url.path in OPEN_PATHS:
+            if request.url.path == SESSION_PATH:
                 return await proceed(request, call_next, None)
-            return _error(401, "owner_login_required", "Sign in as the owner")
-        if owner_token:
-            if request.url.path == "/api/health":
-                return await proceed(request, call_next, None)
-            return _error(401, "unauthenticated", "A bearer token is required")
+            return _error(401, "sign_in_required", "Sign in to continue")
         return await proceed(request, call_next, Principal("local", user_id=owner_id()))
 
     @app.middleware("http")
     async def authenticate(request: Request, call_next):  # type: ignore[no-untyped-def]
         response = await dispatch(request, call_next)
         response.headers.setdefault("Cache-Control", "private, no-store")
+        return response
+
+    @app.get(SESSION_PATH)
+    async def session(request: Request) -> JSONResponse:
+        principal = current_principal(request)
+        authenticated = principal is not None and principal.kind in BROWSER_KINDS
+        body: dict[str, object] = {
+            "login_required": sign_in_required,
+            "authenticated": authenticated,
+            "clerk": clerk is not None,
+        }
+        if principal is not None and authenticated:
+            body["mode"] = principal.kind
+            body["user_id"] = principal.user_id
+        response = JSONResponse(body, headers={"Cache-Control": "private, no-store"})
+        if RETIRED_SESSION_COOKIE in request.cookies:
+            response.delete_cookie(RETIRED_SESSION_COOKIE, path="/")
         return response
 
     app.state.sign_in_required = sign_in_required

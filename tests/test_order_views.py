@@ -43,6 +43,7 @@ def _client(
             "max_order_shares": "10",
             "max_order_notional_usd": "10000",
             "version": 0,
+            "pilot_only": False,
         },
     )
     assert settings.status_code == 200

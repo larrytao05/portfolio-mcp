@@ -147,11 +147,15 @@ export type AccountCapability = {
 export type TradingSettings = {
   live_trading_enabled: boolean;
   kill_switch_active: boolean;
+  pilot_only: boolean;
   max_order_shares: string | null;
   max_order_notional_usd: string | null;
   updated_at: string | null;
   version: number;
   effective_state: string;
+  emergency_stop_active: boolean;
+  block_reasons: { code: string; message: string }[];
+  orders_environment: "live" | "paper";
 };
 
 export type OrderDraft = {
@@ -287,7 +291,6 @@ export class ApiError extends Error {
   }
 }
 
-export const OWNER_LOGIN_REQUIRED_EVENT = "owner-login-required";
 export const SESSION_REJECTED_EVENT = "session-rejected";
 
 type SessionTokenGetter = () => Promise<string | null>;
@@ -365,9 +368,6 @@ export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
       body?.error?.message ??
       (typeof body?.detail === "string" ? body.detail : undefined);
     const code = body?.error?.code;
-    if (response.status === 401 && code === "owner_login_required") {
-      window.dispatchEvent(new Event(OWNER_LOGIN_REQUIRED_EVENT));
-    }
     if (clerkSession && typeof code === "string" && SESSION_ENDING_CODES.has(code)) {
       rejectSession(code);
     }
@@ -418,7 +418,7 @@ export function getTradingSettings(): Promise<{ settings: TradingSettings }> {
   return getJson("/api/trading/settings");
 }
 
-export function updateTradingSettings(input: Omit<TradingSettings, "updated_at" | "effective_state">): Promise<{ settings: TradingSettings }> {
+export function updateTradingSettings(input: Pick<TradingSettings, "live_trading_enabled" | "kill_switch_active" | "pilot_only" | "max_order_shares" | "max_order_notional_usd" | "version">): Promise<{ settings: TradingSettings }> {
   return getJson("/api/trading/settings", {
     method: "PUT",
     headers: { "content-type": "application/json" },
@@ -947,24 +947,11 @@ export function getSchwabReadiness(
 export type OwnerSession = {
   login_required: boolean;
   authenticated: boolean;
-  password_login?: boolean;
   clerk?: boolean;
-  mode?: "local" | "legacy" | "clerk";
+  mode?: "local" | "clerk";
   user_id?: string | null;
 };
 
 export function getOwnerSession(): Promise<OwnerSession> {
   return getJson<OwnerSession>("/api/auth/session");
-}
-
-export function signInOwner(password: string): Promise<{ authenticated: boolean }> {
-  return getJson("/api/auth/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ password }),
-  });
-}
-
-export function signOutOwner(): Promise<{ authenticated: boolean }> {
-  return getJson("/api/auth/logout", { method: "POST" });
 }

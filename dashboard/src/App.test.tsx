@@ -118,8 +118,8 @@ describe("App", () => {
     api.searchInstruments.mockResolvedValue({ instruments: [] });
     api.getQuote.mockResolvedValue({ quote: null });
     api.getTradingStatus.mockResolvedValue({ providers: [], accounts: [] });
-    api.getTradingSettings.mockResolvedValue({ settings: { live_trading_enabled: false, kill_switch_active: true, max_order_shares: null, max_order_notional_usd: null, updated_at: null, version: 0, effective_state: "Trading blocked" } });
-    api.updateTradingSettings.mockResolvedValue({ settings: { live_trading_enabled: false, kill_switch_active: true, max_order_shares: null, max_order_notional_usd: null, updated_at: null, version: 1, effective_state: "Trading blocked" } });
+    api.getTradingSettings.mockResolvedValue({ settings: { live_trading_enabled: false, kill_switch_active: true, max_order_shares: null, max_order_notional_usd: null, updated_at: null, version: 0, effective_state: "Trading blocked", pilot_only: true, emergency_stop_active: false, block_reasons: [{ code: "trading_disabled", message: "Order submission is disabled." }], orders_environment: "paper" as const } });
+    api.updateTradingSettings.mockResolvedValue({ settings: { live_trading_enabled: false, kill_switch_active: true, max_order_shares: null, max_order_notional_usd: null, updated_at: null, version: 1, effective_state: "Trading blocked", pilot_only: true, emergency_stop_active: false, block_reasons: [{ code: "trading_disabled", message: "Order submission is disabled." }], orders_environment: "paper" as const } });
     api.getOverview.mockResolvedValue({
       overview: {
         total_known_usd_value: null,
@@ -210,12 +210,12 @@ describe("App", () => {
 
   it("keeps an unsaved safeguard change when leaving the page and coming back", async () => {
     renderApp("settings");
-    fireEvent.click(await screen.findByLabelText("Enable live trading"));
+    fireEvent.click(await screen.findByLabelText("Enable paper orders"));
     for (const page of ["#overview", "#settings"]) {
       window.location.hash = page;
       fireEvent(window, new Event("hashchange"));
     }
-    expect((screen.getByLabelText("Enable live trading") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Enable paper orders") as HTMLInputElement).checked).toBe(true);
   });
 
   it("starts with visibly blocking trading safeguards", async () => {
@@ -223,6 +223,10 @@ describe("App", () => {
 
     expect(await screen.findByText("Trading safeguards")).toBeTruthy();
     expect(screen.getByText("Trading blocked")).toBeTruthy();
+    expect(screen.getByText("Order submission is disabled.")).toBeTruthy();
+    expect(
+      (screen.getByLabelText("Pilot order only") as HTMLInputElement).checked,
+    ).toBe(true);
     expect(
       (screen.getByLabelText("Kill switch active") as HTMLInputElement).checked,
     ).toBe(true);
@@ -232,7 +236,7 @@ describe("App", () => {
     renderApp("settings");
 
     fireEvent.click(
-      await screen.findByLabelText("Enable live trading"),
+      await screen.findByLabelText("Enable paper orders"),
     );
     expect(
       screen.getByLabelText("I confirm this increases trading authority"),
@@ -253,6 +257,7 @@ describe("App", () => {
     expect(api.updateTradingSettings.mock.calls[0]?.[0]).toEqual({
       live_trading_enabled: true,
       kill_switch_active: true,
+      pilot_only: true,
       max_order_shares: null,
       max_order_notional_usd: null,
       version: 0,
