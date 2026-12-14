@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, text, update
 
 from alembic import command
 from portfolio_mcp.api import create_app
@@ -19,6 +19,7 @@ from portfolio_mcp.database import Database
 from portfolio_mcp.execution import FixtureExecutionProvider
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.risk_state import RiskLimitsError, replace_risk_limits
+from portfolio_mcp.schema import UserRecord
 from portfolio_mcp.trading_safety import emergency_stop_active
 from portfolio_mcp.trading_settings_store import replace_trading_settings
 from portfolio_mcp.users import UserStore
@@ -257,11 +258,13 @@ def test_emergency_stop_stops_every_user_but_keeps_reads_and_cancels(
     assert confirm(client, owner_draft)["result"]["code"] == "emergency_stop_active"
     assert submissions(execution) == 1
 
+    assert client.post(f"/api/orders/{open_order['id']}/refresh").status_code == 200
+    refreshed = client.get(f"/api/orders/{open_order['id']}").json()["order"]
     cancelled = client.post(
         f"/api/orders/{open_order['id']}/cancel/confirm",
         json={
-            "expected_version": open_order["version"],
-            "expected_state": open_order["state"],
+            "expected_version": refreshed["version"],
+            "expected_state": refreshed["state"],
             "confirmed": True,
         },
     )
@@ -293,8 +296,8 @@ def test_disabled_user_is_stopped_at_dispatch(tmp_path) -> None:
 
     def stop_check() -> bool:
         if disable["armed"]:
-            with create_engine(url).begin() as connection:
-                connection.execute(text("UPDATE users SET enabled = 0"))
+            with Database(url).sessions.begin() as session:
+                session.execute(update(UserRecord).values(enabled=False))
         return False
 
     execution = FixtureExecutionProvider(clock=lambda: NOW)
