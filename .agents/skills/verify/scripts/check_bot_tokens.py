@@ -80,12 +80,13 @@ def check(api, suffix=""):
     checks += 2
     status, body = call(api, "GET", f"/api/bot-token-calls?limit={checks}")
     expect("audit", status, 200)
-    expect("audited calls", len(body["calls"]), checks)
+    # An unknown token has no owner, so its call is not in anyone's audit.
+    expect("audited calls", len(body["calls"]), checks - 1)
     outcomes = {entry["outcome"] for entry in body["calls"]}
     expect(
         "audit outcomes",
         outcomes,
-        {"allowed", "denied", "revoked_token", "unknown_token"},
+        {"allowed", "denied", "revoked_token"},
     )
     if any(secret in json.dumps(body) for _, secret in tokens.values()):
         raise RuntimeError("audit log contains a token value")

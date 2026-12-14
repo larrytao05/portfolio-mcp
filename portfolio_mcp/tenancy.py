@@ -3,7 +3,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any, cast
 
-from sqlalchemy import event, or_, select
+from sqlalchemy import event, select
 from sqlalchemy.orm import (
     Mapper,
     ORMExecuteState,
@@ -74,15 +74,10 @@ def unclassified_tables() -> set[str]:
     return set(Base.metadata.tables) - classified
 
 
-def _owner_filter(cls: Any, user_id: str, legacy_owner: bool) -> Any:
-    if legacy_owner and cls.__table__.c.user_id.nullable:
-        return or_(cls.user_id == user_id, cls.user_id.is_(None))
-    return cls.user_id == user_id
-
-
 def _owner_criteria(user_id: str, legacy_owner: bool) -> list[Any]:
+    # Unattributed rows (null owner) are never visible to any tenant.
     options: list[Any] = [
-        with_loader_criteria(cls, _owner_filter(cls, user_id, legacy_owner))
+        with_loader_criteria(cls, getattr(cls, "user_id") == user_id)
         for cls in owned_classes()
     ]
     for cls, (column, parent) in INHERITED_PARENTS.items():

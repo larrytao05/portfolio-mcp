@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -135,4 +135,97 @@ test("a rejected session unmounts the dashboard", async () => {
   });
   expect(screen.getByText(/session ended/)).toBeTruthy();
   expect(screen.queryByText("Private portfolio")).toBeNull();
+});
+
+let seenClient: QueryClient | null = null;
+
+function PendingWork({ save }: { save: () => Promise<string> }) {
+  seenClient = useQueryClient();
+  const query = useQuery({ queryKey: ["private"], queryFn: privateData });
+  const mutation = useMutation({ mutationFn: save });
+  return (
+    <>
+      <p>{query.data ?? "loading private"}</p>
+      <button type="button" onClick={() => mutation.mutate()}>
+        Save
+      </button>
+      {mutation.isPending && <p>Saving…</p>}
+      {mutation.data && <p>{mutation.data}</p>}
+    </>
+  );
+}
+
+test("a rejection mid-session tears down queries, mutations and the token", async () => {
+  const { SESSION_REJECTED_EVENT } = await import("../api/client");
+  privateData.mockResolvedValue("alpha holdings");
+  clerk.auth = signedIn("user_a", "sess_1");
+  render(
+    <ClerkGate>
+      <PendingWork save={() => new Promise(() => {})} />
+    </ClerkGate>,
+  );
+  expect(await screen.findByText("alpha holdings")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Saving…")).toBeTruthy();
+  const client = seenClient!;
+  expect(client.getMutationCache().getAll()).toHaveLength(1);
+  api.setSessionTokenGetter.mockClear();
+
+  act(() => {
+    window.dispatchEvent(
+      new CustomEvent(SESSION_REJECTED_EVENT, { detail: "not_invited" }),
+    );
+  });
+  expect(screen.getByText(/has not been invited/)).toBeTruthy();
+  expect(screen.queryByText("alpha holdings")).toBeNull();
+  expect(screen.queryByText("Saving…")).toBeNull();
+  expect(api.setSessionTokenGetter).toHaveBeenCalledWith(null);
+  expect(client.getQueryCache().find({ queryKey: ["private"] })).toBeUndefined();
+  expect(client.getMutationCache().getAll()).toHaveLength(0);
+  expect(api.getOwnerSession).toHaveBeenCalledTimes(1);
+});
+
+test("sign-out and a new user discard pending work from the previous session", async () => {
+  privateData.mockResolvedValueOnce("alpha holdings");
+  let finishAlpha: (value: string) => void = () => {};
+  const save = vi.fn(
+    () =>
+      new Promise<string>((resolve) => {
+        finishAlpha = resolve;
+      }),
+  );
+  clerk.auth = signedIn("user_a", "sess_1");
+  const view = render(
+    <ClerkGate>
+      <PendingWork save={save} />
+    </ClerkGate>,
+  );
+  expect(await screen.findByText("alpha holdings")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Saving…")).toBeTruthy();
+  const alphaClient = seenClient!;
+
+  clerk.auth = { ...clerk.auth, isSignedIn: false, userId: null, sessionId: null };
+  view.rerender(
+    <ClerkGate>
+      <PendingWork save={save} />
+    </ClerkGate>,
+  );
+  expect(screen.getByText("Clerk sign-in")).toBeTruthy();
+  expect(alphaClient.getMutationCache().getAll()).toHaveLength(0);
+  expect(alphaClient.getQueryCache().getAll()).toHaveLength(0);
+
+  privateData.mockResolvedValueOnce("beta holdings");
+  clerk.auth = signedIn("user_b", "sess_2");
+  view.rerender(
+    <ClerkGate>
+      <PendingWork save={save} />
+    </ClerkGate>,
+  );
+  expect(await screen.findByText("beta holdings")).toBeTruthy();
+  await act(async () => finishAlpha("alpha saved"));
+  expect(screen.queryByText("alpha saved")).toBeNull();
+  expect(screen.queryByText("Saving…")).toBeNull();
+  expect(seenClient).not.toBe(alphaClient);
+  expect(save).toHaveBeenCalledTimes(1);
 });

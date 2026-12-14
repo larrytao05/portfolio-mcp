@@ -119,10 +119,11 @@ _CURSOR_MAX_LENGTH = 2048
 _CURSOR_TOKEN = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
-def order_list_filter_digest(filters: OrderListFilters, limit: int) -> str:
+def order_list_filter_digest(filters: OrderListFilters, limit: int, owner: str) -> str:
     return _filter_digest(
         "orders",
         {
+            "owner": owner,
             "account_id": filters.account_id,
             "provider": filters.provider.casefold() if filters.provider else None,
             "symbol": filters.symbol.upper() if filters.symbol else None,
@@ -136,10 +137,13 @@ def order_list_filter_digest(filters: OrderListFilters, limit: int) -> str:
     )
 
 
-def order_audit_filter_digest(filters: OrderAuditFilters, limit: int) -> str:
+def order_audit_filter_digest(
+    filters: OrderAuditFilters, limit: int, owner: str
+) -> str:
     return _filter_digest(
         "order-audit",
         {
+            "owner": owner,
             "order_id": filters.order_id,
             "draft_id": filters.draft_id,
             "account_id": filters.account_id,
@@ -170,11 +174,11 @@ def encode_order_cursor(cursor: OrderCursor | None) -> str | None:
 
 
 def decode_order_cursor(
-    token: str | None, filters: OrderListFilters, limit: int
+    token: str | None, filters: OrderListFilters, limit: int, owner: str
 ) -> OrderCursor | None:
     if token is None:
         return None
-    payload = _decode_cursor(token, "orders", filters, limit)
+    payload = _decode_cursor(token, "orders", filters, limit, owner)
     try:
         created_at = datetime.fromisoformat(payload["created_at"])
         require_aware_utc(created_at)
@@ -205,11 +209,11 @@ def encode_order_event_cursor(cursor: OrderEventCursor | None) -> str | None:
 
 
 def decode_order_event_cursor(
-    token: str | None, filters: OrderAuditFilters, limit: int
+    token: str | None, filters: OrderAuditFilters, limit: int, owner: str
 ) -> OrderEventCursor | None:
     if token is None:
         return None
-    payload = _decode_cursor(token, "order-audit", filters, limit)
+    payload = _decode_cursor(token, "order-audit", filters, limit, owner)
     try:
         occurred_at = datetime.fromisoformat(payload["occurred_at"])
         require_aware_utc(occurred_at)
@@ -242,6 +246,7 @@ def _decode_cursor(
     kind: str,
     filters: OrderListFilters | OrderAuditFilters,
     limit: int,
+    owner: str,
 ) -> dict[str, str]:
     if not 1 <= len(token) <= _CURSOR_MAX_LENGTH or not _CURSOR_TOKEN.fullmatch(token):
         raise ValueError("Invalid cursor")
@@ -257,9 +262,9 @@ def _decode_cursor(
     ):
         raise ValueError("Invalid cursor")
     if isinstance(filters, OrderListFilters):
-        digest = order_list_filter_digest(filters, limit)
+        digest = order_list_filter_digest(filters, limit, owner)
     else:
-        digest = order_audit_filter_digest(filters, limit)
+        digest = order_audit_filter_digest(filters, limit, owner)
     if payload.get("filter_digest") != digest:
         raise ValueError("Cursor does not match the requested filters")
     return payload

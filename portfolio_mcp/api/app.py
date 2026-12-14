@@ -133,7 +133,7 @@ from portfolio_mcp.schwab_transport import SchwabOAuthTransport
 from portfolio_mcp.snaptrade import SnapTradeProvider
 from portfolio_mcp.stored_orders import OrderDraft
 from portfolio_mcp.submission_locks import SubmissionLockError
-from portfolio_mcp.tenancy import ScopedDatabase
+from portfolio_mcp.tenancy import ScopedDatabase, TenantScopeError
 from portfolio_mcp.trading_safety import (
     TradeIntent,
     TradingGuard,
@@ -593,9 +593,12 @@ def create_app(
             return None
         return services_for(owner.id)
 
-    if recover_on_reads:
-        for user_id in users.enabled_ids():
-            recover_stranded_submissions(database.for_user(user_id), service_clock())
+    # Other users recover their own submissions on their first order read.
+    startup_owner = users.legacy_owner()
+    if recover_on_reads and startup_owner is not None and startup_owner.enabled:
+        recover_stranded_submissions(
+            database.for_user(startup_owner.id), service_clock()
+        )
 
     svc = current_services
     owner_orders_environment = (
@@ -1007,11 +1010,13 @@ def create_app(
 
     @app.get("/api/instruments/search")
     async def search_instruments(query: str = "") -> dict[str, object]:
+        svc()
         instruments = await market_data.search_instruments(query)
         return {"instruments": [instrument.to_dict() for instrument in instruments]}
 
     @app.get("/api/instruments/{instrument_id}/quote")
     async def get_quote(instrument_id: str) -> dict[str, object]:
+        svc()
         quote = await market_data.get_quote(instrument_id)
         return {"quote": quote.to_dict()}
 
@@ -1024,6 +1029,7 @@ def create_app(
     async def get_intraday(
         instrument_id: str, extended_hours: bool = False
     ) -> dict[str, object]:
+        svc()
         if not isinstance(market_data, IntradayMarketDataProvider):
             raise HTTPException(501, "Intraday data is not supported by this provider")
         return {
@@ -1263,7 +1269,7 @@ def create_app(
             end_date=end_date,
         )
         try:
-            after = decode_order_cursor(cursor, filters, limit)
+            after = decode_order_cursor(cursor, filters, limit, svc().db.user_id)
         except ValueError as error:
             raise HTTPException(
                 status_code=422, detail="Invalid order cursor"
@@ -1319,7 +1325,7 @@ def create_app(
             end_date=end_date,
         )
         try:
-            after = decode_order_event_cursor(cursor, filters, limit)
+            after = decode_order_event_cursor(cursor, filters, limit, svc().db.user_id)
         except ValueError as error:
             raise HTTPException(
                 status_code=422, detail="Invalid order-audit cursor"
@@ -1408,6 +1414,8 @@ def create_app(
 
     @app.post("/api/orders/{order_id}/reconcile")
     async def reconcile_order(order_id: str) -> dict[str, object]:
+        if load_order(svc().db, order_id) is None:
+            raise HTTPException(status_code=404, detail="Order not found")
         reconciliation = svc().reconciliation
         if reconciliation is None:
             raise HTTPException(
@@ -1473,7 +1481,7 @@ def create_app(
     ) -> JSONResponse:
         status_code = (
             404
-            if error.code == "order_not_found"
+            if error.code in {"order_not_found", "draft_not_found"}
             else 409
             if error.code in {"order_conflict", "stale_version"}
             else 422
@@ -1481,6 +1489,13 @@ def create_app(
         return JSONResponse(
             status_code=status_code,
             content={"error": {"code": error.code, "message": str(error)}},
+        )
+
+    @app.exception_handler(TenantScopeError)
+    async def tenant_scope_error(_: Request, error: TenantScopeError) -> JSONResponse:
+        return JSONResponse(
+            status_code=403,
+            content={"error": {"code": "forbidden", "message": str(error)}},
         )
 
     @app.exception_handler(TradingSettingsError)
