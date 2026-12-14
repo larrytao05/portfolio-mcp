@@ -1,5 +1,4 @@
 import asyncio
-import sqlite3
 from datetime import UTC, date, datetime
 
 import pytest
@@ -422,55 +421,75 @@ def test_ciphertext_is_bound_to_owner_and_connection(tmp_path) -> None:
             cipher.decrypt(binding, sealed)
 
 
-@pytest.mark.sqlite_only
 def test_migration_requires_legacy_alpaca_relink(tmp_path) -> None:
-    url = f"sqlite:///{tmp_path / 'legacy.sqlite'}"
-    config = _alembic_config(url)
+    resolved = database_module.resolve_database_url(
+        f"sqlite:///{tmp_path / 'legacy.sqlite'}"
+    )
+    config = _alembic_config(resolved)
     command.upgrade(config, "20261214_0031")
     now = datetime(2026, 12, 14, tzinfo=UTC).isoformat()
-    with sqlite3.connect(tmp_path / "legacy.sqlite") as connection:
+    engine = create_engine(resolved)
+    with engine.begin() as connection:
         connection.execute(
-            "INSERT INTO users (id, issuer, subject, enabled, is_legacy_owner, "
-            "created_at) VALUES ('u1', 'https://clerk', 'larry', 1, 1, ?)",
-            (now,),
+            text(
+                "INSERT INTO users (id, issuer, subject, enabled, is_legacy_owner, "
+                "created_at) VALUES ('u1', 'https://clerk', 'larry', true, true, :now)"
+            ),
+            {"now": now},
         )
         connection.execute(
-            "INSERT INTO connections (id, provider_route, environment, "
-            "credential_reference, active, user_id) VALUES "
-            "('alpaca', 'alpaca', 'paper', 'server_env:alpaca', 1, 'u1'), "
-            "('fixture', 'fixture', 'fixture', 'fixture', 1, 'u1')"
+            text(
+                "INSERT INTO connections (id, provider_route, environment, "
+                "credential_reference, active, user_id) VALUES "
+                "('alpaca', 'alpaca', 'paper', 'server_env:alpaca', true, 'u1'), "
+                "('fixture', 'fixture', 'fixture', 'fixture', true, 'u1')"
+            )
         )
         connection.execute(
-            "INSERT INTO account_routes (account_id, connection_id, "
-            "upstream_account_id, included, trade_enabled, version, user_id) VALUES "
-            "('alpaca:x', 'alpaca', 'x', 1, 1, 3, 'u1'), "
-            "('f', 'fixture', 'f', 1, 1, 0, 'u1')"
+            text(
+                "INSERT INTO account_routes (account_id, connection_id, "
+                "upstream_account_id, included, trade_enabled, version, user_id) "
+                "VALUES ('alpaca:x', 'alpaca', 'x', true, true, 3, 'u1'), "
+                "('f', 'fixture', 'f', true, true, 0, 'u1')"
+            )
         )
     command.upgrade(config, "head")
-    with sqlite3.connect(tmp_path / "legacy.sqlite") as connection:
-        assert connection.execute(
-            "SELECT id, active, credential_reference FROM connections ORDER BY id"
-        ).fetchall() == [
-            ("alpaca", 0, RELINK_REQUIRED),
-            ("fixture", 1, "fixture"),
-        ]
-        assert connection.execute(
-            "SELECT account_id, trade_enabled, version FROM account_routes "
-            "ORDER BY account_id"
-        ).fetchall() == [("alpaca:x", 0, 4), ("f", 1, 0)]
+    with engine.connect() as connection:
+        assert [
+            (row[0], bool(row[1]), row[2])
+            for row in connection.execute(
+                text(
+                    "SELECT id, active, credential_reference FROM connections "
+                    "ORDER BY id"
+                )
+            )
+        ] == [("alpaca", False, RELINK_REQUIRED), ("fixture", True, "fixture")]
+        assert [
+            (row[0], bool(row[1]), row[2])
+            for row in connection.execute(
+                text(
+                    "SELECT account_id, trade_enabled, version FROM account_routes "
+                    "ORDER BY account_id"
+                )
+            )
+        ] == [("alpaca:x", False, 4), ("f", True, 0)]
     command.downgrade(config, "20261214_0031")
-    with sqlite3.connect(tmp_path / "legacy.sqlite") as connection:
-        assert connection.execute(
-            "SELECT active, credential_reference FROM connections WHERE id = 'alpaca'"
-        ).fetchone() == (0, "server_env:alpaca")
+    with engine.connect() as connection:
+        row = connection.execute(
+            text(
+                "SELECT active, credential_reference FROM connections "
+                "WHERE id = 'alpaca'"
+            )
+        ).one()
+        assert (bool(row[0]), row[1]) == (False, "server_env:alpaca")
+    engine.dispose()
     command.upgrade(config, "head")
 
 
-@pytest.mark.sqlite_only
 def test_downgrade_is_refused_only_while_keys_are_stored(tmp_path) -> None:
     desk = Desk(tmp_path)
     a = desk.link(desk.user_a, A_KEY, A_SECRET).json()["connection"]
-    config = _alembic_config(desk.url)
+    config = _alembic_config(database_module.resolve_database_url(desk.url))
     with pytest.raises(RuntimeError):
         command.downgrade(config, "20261214_0031")
     desk.as_user(desk.user_a).post(f"/api/connections/{a['connection_id']}/disconnect")
