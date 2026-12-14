@@ -442,7 +442,7 @@ def test_scheduler_browser_and_bot_principals_stay_separate(tmp_path) -> None:
 
     client = TestClient(app, base_url="https://testserver")
     owner = users(tmp_path).bind_owner(ISSUER, OWNER_SUBJECT)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}").for_user(owner.id)
     _, bot = BotTokenStore(database).create("scout", "research")
 
     assert client.get("/api/jobs/tick", headers=bearer(cron)).status_code != 401
