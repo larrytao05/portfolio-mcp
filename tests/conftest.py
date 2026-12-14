@@ -31,6 +31,7 @@ def postgres_databases(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     if not POSTGRES_URL:
         yield
         return
+    monkeypatch.setenv("PORTFOLIO_ALLOW_AUTO_MIGRATE", "1")
     base = make_url(database.resolve_database_url(POSTGRES_URL))
     admin = create_engine(base, isolation_level="AUTOCOMMIT")
     schemas: set[str] = set()

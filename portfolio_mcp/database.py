@@ -1,8 +1,12 @@
-from collections.abc import Callable
+import argparse
+import os
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
 from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.engine import Engine, create_engine, make_url
 from sqlalchemy.orm import sessionmaker
@@ -11,6 +15,10 @@ from alembic import command
 from portfolio_mcp.submission_locks import SubmissionLocks
 
 _MIGRATION_LOCK_ID = 7_216_340_915
+
+
+class SchemaNotReadyError(RuntimeError):
+    pass
 
 
 def resolve_database_url(database_url: str) -> str:
@@ -26,10 +34,40 @@ def _create_engine(database_url: str) -> Engine:
     return create_engine(database_url)
 
 
-def upgrade_database(database_url: str) -> None:
-    database_url = resolve_database_url(database_url)
+def _alembic_config(database_url: str) -> Config:
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
+    return config
+
+
+def auto_upgrade_allowed(
+    database_url: str, environment: Mapping[str, str] | None = None
+) -> bool:
+    source = os.environ if environment is None else environment
+    if source.get("VERCEL"):
+        return False
+    if make_url(database_url).get_backend_name() == "sqlite":
+        return True
+    return source.get("PORTFOLIO_ALLOW_AUTO_MIGRATE") == "1"
+
+
+def check_schema(engine: Engine, database_url: str) -> None:
+    script = ScriptDirectory.from_config(_alembic_config(database_url))
+    try:
+        with engine.connect() as connection:
+            current = set(MigrationContext.configure(connection).get_current_heads())
+    except Exception as error:
+        raise SchemaNotReadyError("Database schema version is unavailable") from error
+    if current != set(script.get_heads()):
+        raise SchemaNotReadyError(
+            "Database schema is not at the expected version; run "
+            "`python -m portfolio_mcp.database upgrade` first"
+        )
+
+
+def upgrade_database(database_url: str) -> None:
+    database_url = resolve_database_url(database_url)
+    config = _alembic_config(database_url)
     if make_url(database_url).get_backend_name() != "postgresql":
         command.upgrade(config, "head")
         return
@@ -51,10 +89,21 @@ class Database:
         self,
         database_url: str,
         clock: Callable[[], datetime] | None = None,
+        *,
+        auto_upgrade: bool | None = None,
     ) -> None:
         database_url = resolve_database_url(database_url)
-        upgrade_database(database_url)
+        if auto_upgrade is None:
+            auto_upgrade = auto_upgrade_allowed(database_url)
+        if auto_upgrade:
+            upgrade_database(database_url)
         self.engine = _create_engine(database_url)
+        if not auto_upgrade:
+            try:
+                check_schema(self.engine, database_url)
+            except SchemaNotReadyError:
+                self.engine.dispose()
+                raise
         self.submission_locks = SubmissionLocks.for_engine(self.engine)
         self.sessions = sessionmaker(self.engine, expire_on_commit=False)
         self.clock = clock or (lambda: datetime.now(UTC))
@@ -64,3 +113,31 @@ class Database:
         if value.tzinfo is None:
             raise ValueError("Clock must return a timezone-aware timestamp")
         return value.astimezone(UTC)
+
+
+def main(argv: list[str] | None = None) -> int:
+    from portfolio_mcp.bootstrap import create_database_url
+
+    parser = argparse.ArgumentParser(prog="python -m portfolio_mcp.database")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("upgrade", help="Migrate the configured database to head")
+    commands.add_parser("check", help="Exit 1 unless the schema is at head")
+    args = parser.parse_args(argv)
+    database_url = resolve_database_url(create_database_url())
+    if args.command == "upgrade":
+        upgrade_database(database_url)
+        print("database schema is at head")
+        return 0
+    engine = _create_engine(database_url)
+    try:
+        check_schema(engine, database_url)
+    except SchemaNotReadyError as error:
+        parser.exit(1, f"{error}\n")
+    finally:
+        engine.dispose()
+    print("database schema is at head")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,4 +1,5 @@
 import asyncio
+import os
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
@@ -14,6 +15,7 @@ from portfolio_mcp.account_order_reader import AccountOrderReader
 from portfolio_mcp.alpaca_market_data import AlpacaMarketDataProvider
 from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
 from portfolio_mcp.alpaca_trading_policy import AlpacaTradingPolicy
+from portfolio_mcp.auth import AuthConfigurationError, ClerkVerifier, install_auth
 from portfolio_mcp.authorization_records import McpAuthorizationError
 from portfolio_mcp.backtest.engine import Strategy
 from portfolio_mcp.backtest.rules import RULES_STRATEGY, RulesStrategy
@@ -25,7 +27,6 @@ from portfolio_mcp.bootstrap import (
 )
 from portfolio_mcp.bot_tokens import (
     BotTokenStore,
-    install_bot_token_auth,
     register_bot_token_routes,
 )
 from portfolio_mcp.cancellation_service import CancellationService
@@ -144,6 +145,7 @@ from portfolio_mcp.trading_service import (
     SubmissionValidator,
     TradingValidationError,
 )
+from portfolio_mcp.users import UserStore
 
 
 class UpdateAccountConnectionRequest(BaseModel):
@@ -297,10 +299,17 @@ def create_app(
     cron_secret: str | None = None,
     strategies: Mapping[str, Callable[..., Strategy]] = STRATEGIES,
     alert_sender: AlertSender | None = None,
+    clerk: ClerkVerifier | None = None,
+    fixture_identity: bool = False,
 ) -> FastAPI:
+    if fixture_identity and os.environ.get("VERCEL"):
+        raise AuthConfigurationError("Fixture identity is refused when hosted")
 
     service_clock = clock or (lambda: datetime.now(UTC))
     database = Database(database_url, service_clock)
+    users = UserStore(database)
+    if fixture_identity:
+        users.provision_fixture_user()
     repository = ConnectionStore(database)
     sources = dict(configured_providers or {})
     if type(provider) is FixturePortfolioProvider:
@@ -511,20 +520,21 @@ def create_app(
         CORSMiddleware,
         allow_origins=["http://localhost:5173"],
         allow_methods=["GET", "POST"],
-        allow_headers=[],
+        allow_headers=["Authorization", "Content-Type"],
     )
     bot_tokens = BotTokenStore(database)
-    install_bot_token_auth(
+    install_auth(
         app,
-        bot_tokens,
-        owner_token,
-        owner_login_enforced=owner_login is not None,
-        audit_unknown_tokens=owner_login is None,
+        users=users,
+        bot_tokens=bot_tokens,
+        owner_login=owner_login,
+        owner_token=owner_token,
         cron_secret=cron_secret,
+        clerk=clerk,
     )
     register_bot_token_routes(app, bot_tokens)
     register_memo_routes(app, MemoStore(database))
-    install_owner_login(app, owner_login)
+    install_owner_login(app, owner_login, clerk_enabled=clerk is not None)
     mandate_service = MandateService(database)
     mandate_runner = MandateRunner(
         database,

@@ -34,6 +34,7 @@ def environment(run_dir, *, paper_credentials=None):
         EXECUTION_PROVIDER="fixture",
         SCHWAB_EXECUTION_ENABLED="false",
         PORTFOLIO_DATABASE_URL=f"sqlite:///{run_dir / 'portfolio.sqlite'}",
+        PORTFOLIO_FIXTURE_IDENTITY="1",
         PYTHONPATH=str(ROOT),
         PYTHONUNBUFFERED="1",
     )

@@ -1,18 +1,15 @@
 import argparse
 import hashlib
-import hmac
 import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
-from starlette.routing import Match
 
 from portfolio_mcp.database import Database
 from portfolio_mcp.schema import BotTokenCallRecord, BotTokenRecord
@@ -217,79 +214,6 @@ class CreateBotTokenRequest(BaseModel):
 
     name: str = Field(min_length=1, max_length=64)
     role: BotRole
-
-
-def _matched_route(app: FastAPI, request: Request) -> tuple[str | None, dict]:
-    for route in app.router.routes:
-        match, child_scope = route.matches(request.scope)
-        if match is Match.FULL:
-            return getattr(route, "path", None), child_scope.get("path_params", {})
-    return None, {}
-
-
-def _rejection(status_code: int, code: str, message: str) -> JSONResponse:
-    headers = {"WWW-Authenticate": "Bearer"} if status_code == 401 else None
-    return JSONResponse(
-        status_code=status_code,
-        content={"error": {"code": code, "message": message}},
-        headers=headers,
-    )
-
-
-def install_bot_token_auth(
-    app: FastAPI,
-    store: BotTokenStore,
-    owner_token: str | None,
-    owner_login_enforced: bool = False,
-    audit_unknown_tokens: bool = True,
-    cron_secret: str | None = None,
-) -> None:
-    @app.middleware("http")
-    async def authenticate(request: Request, call_next):
-        if request.method == "OPTIONS":
-            return await call_next(request)
-        scheme, _, credential = request.headers.get("authorization", "").partition(" ")
-        if scheme.lower() != "bearer" or not credential.strip():
-            if owner_login_enforced:
-                # The owner-login middleware already required a session.
-                return await call_next(request)
-            if owner_token and request.url.path != "/api/health":
-                return _rejection(401, "unauthenticated", "A bearer token is required")
-            return await call_next(request)
-        credential = credential.strip()
-        if owner_token and hmac.compare_digest(
-            credential.encode(), owner_token.encode()
-        ):
-            return await call_next(request)
-
-        method, path = request.method, request.url.path
-        # The scheduler's secret opens the tick route only; it takes no input.
-        if (
-            cron_secret
-            and (method, path) == ("GET", CRON_ROUTE)
-            and hmac.compare_digest(credential.encode(), cron_secret.encode())
-        ):
-            return await call_next(request)
-        route, path_params = _matched_route(app, request)
-        token = store.find(credential)
-        if token is None or token.revoked_at is not None:
-            outcome = "unknown_token" if token is None else "revoked_token"
-            if token is not None or audit_unknown_tokens:
-                store.record_call(token, method, path, route, outcome, 401)
-            return _rejection(401, "invalid_token", "The token is invalid or revoked")
-        if not bot_may_call(token.role, method, route, path_params):
-            store.record_call(token, method, path, route, "denied", 403)
-            return _rejection(
-                403, "bot_token_forbidden", "Bot tokens cannot call this endpoint"
-            )
-        request.state.bot_token = token
-        status_code = 500
-        try:
-            response = await call_next(request)
-            status_code = response.status_code
-        finally:
-            store.record_call(token, method, path, route, "allowed", status_code)
-        return response
 
 
 def register_bot_token_routes(app: FastAPI, store: BotTokenStore) -> None:

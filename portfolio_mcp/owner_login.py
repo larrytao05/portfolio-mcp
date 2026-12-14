@@ -16,7 +16,7 @@ MIN_PASSWORD_LENGTH = 12
 MIN_SECRET_LENGTH = 32
 MAX_FAILURES = 5
 LOCKOUT_SECONDS = 60
-_OPEN_PATHS = {"/api/auth/session", "/api/auth/login", "/api/auth/logout"}
+OPEN_PATHS = {"/api/auth/session", "/api/auth/login", "/api/auth/logout"}
 
 
 class LoginRequest(BaseModel):
@@ -106,7 +106,7 @@ def _error(status_code: int, code: str, message: str) -> JSONResponse:
     )
 
 
-def _cross_site(request: Request) -> bool:
+def cross_site(request: Request) -> bool:
     fetch_site = request.headers.get("sec-fetch-site")
     if fetch_site is not None:
         return fetch_site not in {"same-origin", "none"}
@@ -116,24 +116,34 @@ def _cross_site(request: Request) -> bool:
     return urlsplit(origin).netloc != request.headers.get("host")
 
 
-def _has_bearer(request: Request) -> bool:
-    # Bearer callers are judged by the bot-token middleware, which refuses
-    # every credential that is not the owner token or an active bot token.
-    scheme, _, credential = request.headers.get("authorization", "").partition(" ")
-    return scheme.lower() == "bearer" and bool(credential.strip())
+_SESSION_MODES = {
+    "local": "local",
+    "owner_session": "legacy",
+    "owner_token": "legacy",
+    "clerk": "clerk",
+}
 
 
-def install_owner_login(app: FastAPI, owner_login: OwnerLogin | None) -> None:
+def install_owner_login(
+    app: FastAPI,
+    owner_login: OwnerLogin | None,
+    *,
+    clerk_enabled: bool = False,
+) -> None:
     @app.get("/api/auth/session")
     async def session(request: Request) -> JSONResponse:
-        required = owner_login is not None
-        authenticated = owner_login is None or owner_login.session_is_valid(
-            request.cookies.get(SESSION_COOKIE)
-        )
-        return JSONResponse(
-            {"login_required": required, "authenticated": authenticated},
-            headers={"Cache-Control": "no-store"},
-        )
+        principal = getattr(request.state, "principal", None)
+        mode = _SESSION_MODES.get(getattr(principal, "kind", ""))
+        body: dict[str, object] = {
+            "login_required": owner_login is not None or clerk_enabled,
+            "authenticated": mode is not None,
+            "password_login": owner_login is not None,
+            "clerk": clerk_enabled,
+        }
+        if mode is not None:
+            body["mode"] = mode
+            body["user_id"] = getattr(principal, "user_id", None)
+        return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/auth/login")
     async def login(body: LoginRequest) -> Response:
@@ -166,22 +176,3 @@ def install_owner_login(app: FastAPI, owner_login: OwnerLogin | None) -> None:
         )
         response.delete_cookie(SESSION_COOKIE, path="/")
         return response
-
-    if owner_login is None:
-        return
-
-    @app.middleware("http")
-    async def require_owner_session(request: Request, call_next):  # type: ignore[no-untyped-def]
-        if not owner_login.configured:
-            return _error(
-                503,
-                "owner_login_not_configured",
-                "Owner login is not configured; the API is closed",
-            )
-        if request.method not in {"GET", "HEAD", "OPTIONS"} and _cross_site(request):
-            return _error(403, "cross_site_request", "Cross-site request refused")
-        if request.url.path in _OPEN_PATHS:
-            return await call_next(request)
-        if owner_login.request_has_session(request) or _has_bearer(request):
-            return await call_next(request)
-        return _error(401, "owner_login_required", "Sign in as the owner")

@@ -9,6 +9,7 @@ dependencies = [
     "httpx>=0.28.0",
     "mcp[cli]>=2.1.1",
     "psycopg[binary]>=3.2",
+    "pyjwt[crypto]>=2.10",
     "snaptrade-python-sdk>=13.0.13",
     "sqlalchemy>=2.0.0",
     "uvicorn[standard]>=0.34.0",
