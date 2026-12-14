@@ -5,12 +5,11 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from portfolio_mcp import bot_tokens
-from portfolio_mcp.api import create_app
 from portfolio_mcp.bot_tokens import ROLES, BotTokenError, BotTokenStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.schema import BotTokenCallRecord, BotTokenRecord
 from tests.signed_in import OWNER, owner_clerk
+from tests.tenant_support import create_app, owner_database
 from tests.test_memos import VALID_MEMOS
 
 FORBIDDEN = {"code": "bot_token_forbidden"}
@@ -64,6 +63,7 @@ def build(tmp_path, signed_in=False):
         FixturePortfolioProvider(),
         database_url=url,
         clerk=owner_clerk(url) if signed_in else None,
+        **({"fixture_identity": False} if signed_in else {}),
     )
 
     return app, TestClient(app)
@@ -112,7 +112,7 @@ def concrete(path):
 
 
 def call_count(app_db_path):
-    database = Database(f"sqlite:///{app_db_path}")
+    database = owner_database(f"sqlite:///{app_db_path}")
     with database.sessions() as session:
         return session.scalar(select(func.count()).select_from(BotTokenCallRecord))
 
@@ -252,7 +252,7 @@ def test_token_secret_is_returned_once_and_stored_only_as_a_hash(tmp_path) -> No
     _, token = issue(client, "macro-bot", "macro")
 
     listed = client.get("/api/bot-tokens").json()["bot_tokens"]
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     with database.sessions() as session:
         record = session.scalars(select(BotTokenRecord)).one()
 
@@ -301,7 +301,7 @@ def test_sign_in_closes_unauthenticated_access(tmp_path) -> None:
 
 
 def test_store_rejects_unknown_roles_and_bad_names(tmp_path) -> None:
-    store = BotTokenStore(Database(f"sqlite:///{tmp_path / 'portfolio.db'}"))
+    store = BotTokenStore(owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}"))
     with pytest.raises(BotTokenError):
         store.create("macro-bot", "owner")
     with pytest.raises(BotTokenError):
@@ -309,6 +309,7 @@ def test_store_rejects_unknown_roles_and_bad_names(tmp_path) -> None:
 
 
 def test_cli_creates_lists_and_revokes(tmp_path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("PORTFOLIO_FIXTURE_IDENTITY", "1")
     monkeypatch.setenv(
         "PORTFOLIO_DATABASE_URL", f"sqlite:///{tmp_path / 'portfolio.db'}"
     )
@@ -326,7 +327,7 @@ def test_cli_creates_lists_and_revokes(tmp_path, monkeypatch, capsys) -> None:
 
 
 def test_database_refuses_a_second_active_token_for_one_bot(tmp_path) -> None:
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     BotTokenStore(database).create("macro-bot", "macro")
     with pytest.raises(IntegrityError), database.sessions.begin() as session:
         session.add(

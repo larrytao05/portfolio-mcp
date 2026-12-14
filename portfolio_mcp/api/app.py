@@ -1,6 +1,7 @@
 import asyncio
 import os
 import re
+import threading
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
@@ -34,7 +35,6 @@ from portfolio_mcp.alpaca_paper_link import (
     parse_paper_credentials,
     validate_paper_credentials,
 )
-from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
 from portfolio_mcp.alpaca_trading_policy import AlpacaTradingPolicy
 from portfolio_mcp.api.services import UserServices, bind_request, current_services
 from portfolio_mcp.auth import (
@@ -103,6 +103,7 @@ from portfolio_mcp.market_calendar import (
     MARKET_TIME_ZONE,
     AlpacaMarketCalendar,
     MarketCalendar,
+    UnavailableMarketCalendar,
     WeekdayMarketCalendar,
 )
 from portfolio_mcp.mcp_authorization import McpAuthorizationService
@@ -353,6 +354,14 @@ class UpdateTradingSettingsRequest(BaseModel):
     pilot_only: StrictBool | None = None
 
 
+def default_market_calendar(market_data: MarketDataProvider) -> MarketCalendar:
+    if isinstance(market_data, AlpacaMarketDataProvider):
+        return AlpacaMarketCalendar(market_data)
+    if isinstance(market_data, FixtureMarketDataProvider):
+        return WeekdayMarketCalendar()
+    return UnavailableMarketCalendar()
+
+
 def create_app(
     provider: PortfolioProvider,
     *,
@@ -427,12 +436,8 @@ def create_app(
         if execution_provider is not None
         else FixtureExecutionProvider(clock=service_clock)
     )
-    owner_alpaca = sources.get("alpaca")
-    calendar = market_calendar or (
-        AlpacaMarketCalendar(owner_alpaca)
-        if isinstance(owner_alpaca, AlpacaPortfolioProvider)
-        else WeekdayMarketCalendar()
-    )
+    resolve_submission_validator(provider, execution, submission_validator)
+    calendar = market_calendar or default_market_calendar(market_data)
     # Schedules may also run a saved rule set through the one rules engine.
     job_strategies = {**strategies, RULES_STRATEGY: RulesStrategy}
     recover_on_reads = submission_service is None
@@ -556,6 +561,9 @@ def create_app(
                     dispatch_guard=dispatch_guard,
                     clock=service_clock,
                     cancel_dispatch=lambda dispatch: connections.dispatch_cancellation(
+                        route, dispatch
+                    ),
+                    submit_dispatch=lambda dispatch: connections.dispatch_submission(
                         route, dispatch
                     ),
                 )
@@ -693,8 +701,17 @@ def create_app(
             memos=MemoStore(db),
         )
 
+    built: dict[tuple[str, bool], UserServices] = {}
+    building = threading.Lock()
+
     def services_for(user_id: str) -> UserServices:
-        return build_services(database.for_user(user_id))
+        # One bundle per user, so in-process order locks are shared by requests.
+        db = database.for_user(user_id)
+        with building:
+            key = (db.user_id, db.is_legacy_owner)
+            if key not in built:
+                built[key] = build_services(db)
+            return built[key]
 
     async def run_user(
         user_id: str, day: MarketDay, now: datetime, may_start: MayStart, trading: bool

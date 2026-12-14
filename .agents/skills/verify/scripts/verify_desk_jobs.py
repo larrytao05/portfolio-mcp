@@ -35,6 +35,7 @@ from portfolio_mcp.schema import (  # noqa: E402
     DailyAccountValueRecord,
     PositionRecord,
 )
+from portfolio_mcp.tenancy import fixture_owner  # noqa: E402
 from portfolio_mcp.trading_service import fixture_submission_validator  # noqa: E402
 from portfolio_mcp.trading_settings_store import (  # noqa: E402
     replace_trading_settings,
@@ -214,7 +215,7 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
         )
     )
     owner = {}
-    database = Database(database_url, clock)
+    database = fixture_owner(Database(database_url, clock))
     routes = ConnectionStore(database)
     routes.save_connection("fixture", "fixture", "fixture", "fixture", True)
     routes.save_account_route(ACCOUNT, "fixture", ACCOUNT, trade_enabled=True)

@@ -5,7 +5,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from portfolio_mcp.alpaca_market_data import AlpacaMarketDataProvider
-from portfolio_mcp.api import create_app
 from portfolio_mcp.bootstrap import create_market_data_provider
 from portfolio_mcp.config import AlpacaMarketDataSettings
 from portfolio_mcp.fixtures import FixturePortfolioProvider
@@ -14,6 +13,7 @@ from portfolio_mcp.provider import (
     ProviderConfigurationError,
     ProviderResponseError,
 )
+from tests.tenant_support import create_app
 
 ASSET = {"symbol": "NVDA", "name": "NVIDIA", "exchange": "NASDAQ"}
 BAR = {

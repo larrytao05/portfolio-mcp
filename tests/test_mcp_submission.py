@@ -9,7 +9,6 @@ from httpx import ASGITransport, AsyncClient
 from mcp import types
 from mcp.server.mcpserver.exceptions import ToolError
 
-from portfolio_mcp.api.app import create_app
 from portfolio_mcp.execution import (
     ExecutionCommand,
     ExecutionIndeterminateError,
@@ -22,9 +21,9 @@ from portfolio_mcp.order_history import (
 )
 from portfolio_mcp.order_query_store import list_order_events
 from portfolio_mcp.order_query_store import list_orders as query_orders
-from portfolio_mcp.server import create_server
 from portfolio_mcp.trading_settings_store import replace_trading_settings
 from tests.mcp_support import setup_mcp_services as _setup_services
+from tests.tenant_support import create_app, create_server
 
 
 @pytest.mark.asyncio

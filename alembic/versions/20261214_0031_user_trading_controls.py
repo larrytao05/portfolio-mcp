@@ -75,18 +75,33 @@ def _scalar(sql: str, **params: object) -> object:
 def _desk_owner() -> str:
     owners = (
         op.get_bind()
-        .execute(sa.text("SELECT id FROM users WHERE is_legacy_owner"))
+        .execute(
+            sa.text(
+                "SELECT id FROM users WHERE is_legacy_owner AND enabled "
+                "AND verified_at IS NOT NULL"
+            )
+        )
         .scalars()
         .all()
     )
     if len(owners) != 1:
         raise ControlsMigrationError(
-            "Saved trading controls need exactly one bound owner before migrating"
+            "Saved trading controls need exactly one enabled, signed-in owner "
+            "before migrating"
         )
     return str(owners[0])
 
 
+def _lock_controls() -> None:
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        bind.execute(
+            sa.text("LOCK TABLE trading_settings, risk_limits IN ACCESS EXCLUSIVE MODE")
+        )
+
+
 def upgrade() -> None:
+    _lock_controls()
     owner_id: str | None = None
     for table in TABLES:
         extra = _scalar(f"SELECT count(*) FROM {table} WHERE id <> 1")
@@ -113,6 +128,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    _lock_controls()
     owner_rows = {
         table: _scalar(
             f"SELECT count(*) FROM {table} t JOIN users u ON u.id = t.user_id "

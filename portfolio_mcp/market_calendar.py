@@ -5,7 +5,7 @@ from typing import Protocol
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
-from portfolio_mcp.provider import ProviderResponseError
+from portfolio_mcp.provider import ProviderResponseError, ProviderUnavailableError
 
 MARKET_TIME_ZONE = ZoneInfo("America/New_York")
 
@@ -69,6 +69,11 @@ class WeekdayMarketCalendar:
         return [
             _session(day, time(9, 30), time(16, 0)) for day in days if day.weekday() < 5
         ]
+
+
+class UnavailableMarketCalendar:
+    async def sessions(self, start: date, end: date) -> list[MarketSession]:
+        raise ProviderUnavailableError("Market calendar is not configured")
 
 
 def calendar_path(start: date, end: date) -> str:

@@ -1,5 +1,6 @@
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import OperationalError
 
 from portfolio_mcp import database
 from portfolio_mcp.database import (
@@ -35,6 +36,13 @@ def test_schema_check_refuses_missing_or_stale_versions(tmp_path) -> None:
         connection.execute(text("UPDATE alembic_version SET version_num = 'bogus'"))
     engine.dispose()
     with pytest.raises(SchemaNotReadyError):
+        Database(url, auto_upgrade=False)
+
+
+@pytest.mark.sqlite_only
+def test_unreachable_databases_raise_instead_of_closing_the_app(tmp_path) -> None:
+    url = f"sqlite:///{tmp_path / 'missing' / 'portfolio.db'}"
+    with pytest.raises(OperationalError):
         Database(url, auto_upgrade=False)
 
 

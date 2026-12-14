@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from typing import Protocol
 
 from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
 from portfolio_mcp.config import ALPACA_PAPER_URL, AlpacaMarketDataSettings
@@ -17,6 +18,10 @@ from portfolio_mcp.credential_crypto import (
 from portfolio_mcp.provider import ProviderUnavailableError
 
 PaperProviderFactory = Callable[[PaperCredentials], AlpacaPortfolioProvider]
+
+
+class PaperProviders(Protocol):
+    def provider(self, route: AccountRoute) -> AlpacaPortfolioProvider: ...
 
 
 def paper_provider(credentials: PaperCredentials) -> AlpacaPortfolioProvider:

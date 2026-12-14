@@ -4,9 +4,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from portfolio_mcp.api import create_app
 from portfolio_mcp.execution import FixtureExecutionProvider
 from portfolio_mcp.fixtures import FixturePortfolioProvider
+from tests.tenant_support import create_app
 
 
 def _client(
@@ -275,8 +275,8 @@ def test_malformed_audit_details_returns_safe_500(tmp_path) -> None:
         INSERT INTO order_events (
             event_id, draft_id, order_id, account_id, event_type, actor,
             previous_state, next_state, code, details_schema_version,
-            details_json, deduplication_key, occurred_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            details_json, deduplication_key, occurred_at, user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             str(uuid.uuid4()),
@@ -292,6 +292,7 @@ def test_malformed_audit_details_returns_safe_500(tmp_path) -> None:
             '{"illegal_leak": "secret"}',
             str(uuid.uuid4()),
             "2026-09-12 20:00:01",
+            cursor.execute("SELECT user_id FROM orders").fetchone()[0],
         ),
     )
     conn.commit()

@@ -10,6 +10,42 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 LEGACY_ALPACA = "provider_route = 'alpaca' AND credential_reference LIKE 'server_env:%'"
+LEGACY_PAPER_ROUTES = (
+    "FROM connections c JOIN account_routes r "
+    "ON r.connection_id = c.id AND r.user_id = c.user_id "
+    "WHERE c.provider_route = 'alpaca' "
+    "AND c.credential_reference LIKE 'server_env:%' AND c.environment = 'paper'"
+)
+
+
+def _reserve_legacy_paper_bindings() -> None:
+    bind = op.get_bind()
+    ambiguous = bind.scalar(
+        sa.text(
+            "SELECT count(*) FROM (SELECT c.user_id, c.id "
+            f"{LEGACY_PAPER_ROUTES} GROUP BY c.user_id, c.id "
+            "HAVING count(DISTINCT r.upstream_account_id) > 1) AS many"
+        )
+    ) or bind.scalar(
+        sa.text(
+            "SELECT count(*) FROM (SELECT r.upstream_account_id "
+            f"{LEGACY_PAPER_ROUTES} GROUP BY r.upstream_account_id "
+            "HAVING count(*) > 1) AS shared"
+        )
+    )
+    if ambiguous:
+        raise RuntimeError(
+            "Legacy Alpaca paper links are ambiguous; resolve them before upgrading"
+        )
+    op.execute(
+        "UPDATE connections SET upstream_binding = 'alpaca:paper:' || ("
+        "SELECT r.upstream_account_id FROM account_routes r "
+        "WHERE r.connection_id = connections.id "
+        "AND r.user_id = connections.user_id) "
+        f"WHERE {LEGACY_ALPACA} AND environment = 'paper' AND EXISTS ("
+        "SELECT 1 FROM account_routes r WHERE r.connection_id = connections.id "
+        "AND r.user_id = connections.user_id)"
+    )
 
 
 def upgrade() -> None:
@@ -41,6 +77,7 @@ def upgrade() -> None:
     op.create_index(
         "ix_connection_credentials_user_id", "connection_credentials", ["user_id"]
     )
+    _reserve_legacy_paper_bindings()
     # Server-wide Alpaca keys stop working: each owner relinks with their own
     # paper keys, and trading stays off until they re-enable it.
     op.execute(

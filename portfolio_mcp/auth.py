@@ -21,6 +21,11 @@ PrincipalKind = Literal["local", "clerk", "bot", "scheduler"]
 BROWSER_KINDS = frozenset({"local", "clerk"})
 SESSION_PATH = "/api/auth/session"
 RETIRED_SESSION_COOKIE = "portfolio_owner_session"
+RETIRED_CREDENTIALS = (
+    "PORTFOLIO_OWNER_PASSWORD",
+    "PORTFOLIO_SESSION_SECRET",
+    "PORTFOLIO_OWNER_TOKEN",
+)
 JWKS_CACHE_SECONDS = 60 * 60
 JWKS_REFRESH_SECONDS = 30
 JWKS_TIMEOUT_SECONDS = 5.0
@@ -57,7 +62,11 @@ class ClerkClaims:
 
 
 def _origin(value: str) -> str | None:
-    parts = urlsplit(value)
+    try:
+        parts = urlsplit(value)
+        parts.port
+    except ValueError:
+        return None
     if parts.scheme not in {"http", "https"} or not parts.hostname:
         return None
     if parts.path not in {"", "/"} or parts.query or parts.fragment:
@@ -84,9 +93,17 @@ class ClerkSettings:
     ) -> "ClerkSettings | None":
         source = os.environ if environment is None else environment
         issuer = (source.get("CLERK_ISSUER") or "").strip().rstrip("/")
+        if not issuer and any(source.get(name) for name in RETIRED_CREDENTIALS):
+            raise AuthConfigurationError(
+                "Owner password and token sign-in are retired; configure Clerk"
+            )
         if not issuer and not source.get("VERCEL"):
             return None
-        parts = urlsplit(issuer)
+        try:
+            parts = urlsplit(issuer)
+            parts.port
+        except ValueError as error:
+            raise AuthConfigurationError("CLERK_ISSUER must be an https URL") from error
         if parts.scheme != "https" or not parts.hostname or parts.query:
             raise AuthConfigurationError("CLERK_ISSUER must be an https URL")
         parties = [

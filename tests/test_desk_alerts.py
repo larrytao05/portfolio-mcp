@@ -6,7 +6,6 @@ from datetime import date
 import httpx
 import pytest
 
-from portfolio_mcp.database import Database
 from portfolio_mcp.desk_alerts import (
     MAX_ATTEMPTS,
     PUSHOVER_URL,
@@ -17,6 +16,7 @@ from portfolio_mcp.desk_alerts import (
     run_alerts,
 )
 from portfolio_mcp.provider import ProviderConfigurationError
+from tests.tenant_support import owner_database
 
 DAY = date(2026, 9, 11)
 
@@ -45,7 +45,7 @@ def run(status: str, detail: dict, job: str = "strategy", key: str = "core") -> 
 
 
 def alerts(tmp_path, sender: Sender | None) -> DeskAlerts:
-    database = Database(f"sqlite:///{tmp_path / 'alerts.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'alerts.db'}")
     return DeskAlerts(database, sender)
 
 

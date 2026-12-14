@@ -220,8 +220,8 @@ def test_the_migration_resyncs_after_an_incomplete_legacy_sync(tmp_path) -> None
         connection.execute(
             "INSERT INTO desk_job_runs (user_id, trading_date, job, key, "
             "scheduled_for, started_at, status, detail_json) VALUES ('u1', "
-            "'2026-12-15', 'sync_bars', '', ?, ?, 'ok', '{\"missing_symbols\": [\"VTI\"]}')",
-            (stamp, stamp),
+            "'2026-12-15', 'sync_bars', '', ?, ?, 'ok', ?)",
+            (stamp, stamp, '{"missing_symbols": ["VTI"]}'),
         )
     command.upgrade(config, "head")
     with sqlite3.connect(path) as connection:

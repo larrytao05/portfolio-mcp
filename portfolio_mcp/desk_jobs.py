@@ -178,7 +178,8 @@ def _same_revision(
     session: Session, record: StrategyScheduleRecord, factory: str, strategy: Strategy
 ) -> bool:
     pinned = session.get(
-        StrategyRevisionRecord, (record.strategy_id, record.strategy_revision)
+        StrategyRevisionRecord,
+        (record.user_id, record.strategy_id, record.strategy_revision),
     )
     return (
         pinned is not None
@@ -211,7 +212,8 @@ class DeskJobStore:
         """The schedule with the factory and params of the revision it names."""
         with self._db.sessions() as session:
             pinned = session.get(
-                StrategyRevisionRecord, (schedule.strategy_id, schedule.revision)
+                StrategyRevisionRecord,
+                (self._db.user_id, schedule.strategy_id, schedule.revision),
             )
         if pinned is None:
             raise DeskJobError("validation_error", "strategy_revision does not exist")

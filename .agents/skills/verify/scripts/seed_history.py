@@ -12,13 +12,14 @@ from portfolio_mcp.connection_store import ConnectionStore
 from portfolio_mcp.database import Database
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.portfolio_store import save_refresh
+from portfolio_mcp.tenancy import fixture_owner
 
 
 async def seed(database_path: Path):
     if database_path.exists():
         raise ValueError("History seeding requires a new database.")
     provider = FixturePortfolioProvider()
-    database = Database(f"sqlite:///{database_path}")
+    database = fixture_owner(Database(f"sqlite:///{database_path}"))
     routes = ConnectionStore(database)
     routes.save_connection("fixture", "fixture", "fixture", "fixture", True)
     snapshots = [

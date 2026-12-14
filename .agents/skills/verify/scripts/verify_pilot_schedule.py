@@ -37,6 +37,7 @@ from portfolio_mcp.models import Instrument  # noqa: E402
 from portfolio_mcp.price_store import DailyBar  # noqa: E402
 from portfolio_mcp.risk_state import account_snapshot  # noqa: E402
 from portfolio_mcp.schema import DailyAccountValueRecord  # noqa: E402
+from portfolio_mcp.tenancy import fixture_owner  # noqa: E402
 from portfolio_mcp.trading_service import fixture_submission_validator  # noqa: E402
 
 PILOT = "spy-paper-pilot"
@@ -130,7 +131,7 @@ class Desk:
                 strategies={"fixed_weights": FixedWeights, "crashing": Crashing},
             )
         )
-        database = Database(url, self.clock)
+        database = fixture_owner(Database(url, self.clock))
         routes = ConnectionStore(database)
         routes.save_connection("fixture", "fixture", "fixture", "fixture", True)
         routes.save_account_route(ACCOUNT, "fixture", ACCOUNT, trade_enabled=True)

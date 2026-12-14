@@ -177,12 +177,14 @@ def _claim_order_reconciliation(
     epoch_us = _epoch_microseconds(attempt_at)
     earliest_next_us = _epoch_microseconds(attempt_at - minimum_interval)
     statement = upsert_insert(session, ReconciliationGateRecord).values(
+        user_id=record.user_id,
         provider=record.provider,
         account_id=record.account_id,
         last_attempt_at_us=epoch_us,
     )
     statement = statement.on_conflict_do_update(
         index_elements=[
+            ReconciliationGateRecord.user_id,
             ReconciliationGateRecord.provider,
             ReconciliationGateRecord.account_id,
         ],

@@ -75,6 +75,7 @@ class AlpacaPortfolioProvider:
         dispatch_guard=None,
         clock=None,
         cancel_dispatch=None,
+        submit_dispatch=None,
     ):
         from portfolio_mcp.alpaca_execution import (
             AlpacaExecutionProvider,
@@ -88,6 +89,7 @@ class AlpacaPortfolioProvider:
             dispatch_guard=dispatch_guard,
             clock=clock,
             cancel_dispatch=cancel_dispatch,
+            submit_dispatch=submit_dispatch,
         )
 
     def order_reader(self, account_id: str, upstream_account_id: str):

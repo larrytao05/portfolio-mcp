@@ -1,12 +1,13 @@
 import asyncio
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 
 from alembic import command
+from portfolio_mcp import database as database_module
 from portfolio_mcp.alpaca_connections import (
     PaperConnectionResolver,
     credential_binding,
@@ -19,8 +20,13 @@ from portfolio_mcp.config import AlpacaMarketDataSettings
 from portfolio_mcp.connection_store import (
     RELINK_REQUIRED,
     ConnectionStore,
+    CredentialConflictError,
 )
-from portfolio_mcp.credential_crypto import CredentialCipher, PaperCredentials
+from portfolio_mcp.credential_crypto import (
+    CredentialCipher,
+    EncryptedCredential,
+    PaperCredentials,
+)
 from portfolio_mcp.database import Database, _alembic_config
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.provider import ProviderError, ProviderUnavailableError
@@ -53,9 +59,11 @@ class FakeBroker:
         }
         self.status: int | None = None
         self.urls: list[str] = []
+        self.keys: list[str] = []
 
     def request(self, url: str, headers: dict[str, str]) -> tuple[int, object]:
         self.urls.append(url)
+        self.keys.append(headers["APCA-API-KEY-ID"])
         assert url.startswith("https://paper-api.alpaca.markets/v2/")
         if self.status is not None:
             return self.status, {"message": "nope"}
@@ -126,8 +134,23 @@ class Desk:
     def store(self, user_id: str) -> ConnectionStore:
         return ConnectionStore(self.database.for_user(user_id))
 
+    def stored_bytes(self) -> bytes:
+        if self.path.exists():
+            return self.path.read_bytes()
+        engine = create_engine(database_module.resolve_database_url(self.url))
+        try:
+            with engine.connect() as connection:
+                return repr(
+                    [
+                        connection.execute(text(f"SELECT * FROM {table}")).all()
+                        for table in inspect(connection).get_table_names()
+                    ]
+                ).encode()
+        finally:
+            engine.dispose()
+
     def assert_no_secrets(self, *texts: str) -> None:
-        raw = self.path.read_bytes()
+        raw = self.stored_bytes()
         for secret in SECRETS:
             assert secret.encode() not in raw
             for value in texts:
@@ -224,7 +247,7 @@ def test_replace_keys_checks_upstream_version_and_disables_trading(tmp_path) -> 
     linked = desk.link(desk.user_a, A_KEY, A_SECRET).json()["connection"]
     store = desk.store(desk.user_a)
     with desk.database.for_user(desk.user_a).sessions.begin() as session:
-        session.execute(text("UPDATE account_routes SET trade_enabled = 1"))
+        session.execute(text("UPDATE account_routes SET trade_enabled = true"))
     path = f"/api/connections/{linked['connection_id']}/credentials"
     client = desk.as_user(desk.user_a)
     wrong = client.put(
@@ -308,7 +331,7 @@ def test_corrupt_or_swapped_ciphertext_fails_closed(tmp_path) -> None:
     assert route is not None
     assert resolver.provider(route) is resolver.provider(route)
 
-    engine = create_engine(desk.url)
+    engine = create_engine(database_module.resolve_database_url(desk.url))
     with engine.begin() as connection:
         b_cipher = connection.execute(
             text(
@@ -456,13 +479,274 @@ def test_downgrade_is_refused_only_while_keys_are_stored(tmp_path) -> None:
 
 def test_one_revoked_connection_does_not_hide_the_others(tmp_path) -> None:
     desk = Desk(tmp_path)
-    desk.link(desk.user_a, A_KEY, A_SECRET)
+    a = desk.link(desk.user_a, A_KEY, A_SECRET).json()["connection"]
     b = desk.link(desk.user_a, B_KEY, B_SECRET).json()["connection"]
     desk.broker.accounts.pop(A_KEY)
     store, resolver = _resolver(desk, _cipher(1), desk.user_a)
-    accounts = asyncio.run(ProviderRegistry(store, {}, resolver).list_accounts())
-    assert [account.id for account in accounts] == [b["account_id"]]
-    desk.broker.accounts.pop(B_KEY)
-    _, fresh = _resolver(desk, _cipher(1), desk.user_a)
+    registry = ProviderRegistry(store, {}, resolver)
+    accounts = asyncio.run(registry.list_accounts())
+    assert {account.id for account in accounts} == {
+        a["account_id"],
+        b["account_id"],
+    }
+    asyncio.run(registry.get_holdings(b["account_id"]))
     with pytest.raises(ProviderError):
-        asyncio.run(ProviderRegistry(store, {}, fresh).list_accounts())
+        asyncio.run(registry.get_holdings(a["account_id"]))
+    refreshed = desk.as_user(desk.user_a).post("/api/refresh").json()["refresh"]
+    assert refreshed["status"] == "partial"
+
+
+def _enable_trading(desk: Desk, user_id: str) -> None:
+    with desk.database.for_user(user_id).sessions.begin() as session:
+        session.execute(text("UPDATE account_routes SET trade_enabled = true"))
+
+
+def test_submission_holds_the_connection_until_the_broker_answers(tmp_path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    desk = Desk(tmp_path)
+    a = desk.link(desk.user_a, A_KEY, A_SECRET).json()["connection"]
+    desk.link(desk.user_b, B_KEY, B_SECRET)
+    store = desk.store(desk.user_a)
+    _enable_trading(desk, desk.user_a)
+    route = store.account_route(a["account_id"])
+    assert route is not None
+    entered, release = Event(), Event()
+
+    def dispatch():
+        entered.set()
+        assert release.wait(5)
+        return 200, {"id": "order-1"}
+
+    client = desk.as_user(desk.user_a)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        inflight = pool.submit(store.dispatch_submission, route, dispatch)
+        assert entered.wait(5)
+        replaced = client.put(
+            f"/api/connections/{a['connection_id']}/credentials",
+            json={"api_key": A2_KEY, "secret_key": A2_SECRET, "version": 1},
+        )
+        disconnected = client.post(f"/api/connections/{a['connection_id']}/disconnect")
+        b_routes = desk.store(desk.user_b).account_routes()
+        release.set()
+        assert inflight.result() == (200, {"id": "order-1"})
+    assert replaced.status_code == 409
+    assert disconnected.status_code == 409
+    assert b_routes and b_routes[0].active
+
+
+def test_submission_with_replaced_keys_never_reaches_the_broker(tmp_path) -> None:
+    from portfolio_mcp.execution import ExecutionPreflightError
+
+    desk = Desk(tmp_path)
+    a = desk.link(desk.user_a, A_KEY, A_SECRET).json()["connection"]
+    store = desk.store(desk.user_a)
+    _enable_trading(desk, desk.user_a)
+    stale = store.account_route(a["account_id"])
+    assert stale is not None
+    replaced = desk.as_user(desk.user_a).put(
+        f"/api/connections/{a['connection_id']}/credentials",
+        json={"api_key": A2_KEY, "secret_key": A2_SECRET, "version": 1},
+    )
+    assert replaced.status_code == 200
+    sent: list[str] = []
+    with pytest.raises(ExecutionPreflightError):
+        store.dispatch_submission(stale, lambda: (sent.append("POST"), (200, {}))[1])
+    assert sent == []
+
+
+def test_submission_transport_failure_stays_an_unknown_outcome(tmp_path) -> None:
+    from portfolio_mcp.execution import ExecutionPreflightError
+
+    desk = Desk(tmp_path)
+    a = desk.link(desk.user_a, A_KEY, A_SECRET).json()["connection"]
+    store = desk.store(desk.user_a)
+    _enable_trading(desk, desk.user_a)
+    route = store.account_route(a["account_id"])
+    assert route is not None
+
+    def timeout():
+        raise TimeoutError("broker timed out")
+
+    with pytest.raises(Exception) as raised:
+        store.dispatch_submission(route, timeout)
+    assert not isinstance(raised.value, ExecutionPreflightError)
+
+
+def _legacy_database(tmp_path, *connections):
+    url = f"sqlite:///{tmp_path / 'legacy-reserve.sqlite'}"
+    resolved = database_module.resolve_database_url(url)
+    command.upgrade(_alembic_config(resolved), "20261214_0031")
+    engine = create_engine(resolved)
+    now = datetime(2026, 12, 14, tzinfo=UTC).isoformat()
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (id, issuer, subject, enabled, is_legacy_owner, "
+                "created_at) VALUES "
+                "('u1', 'https://clerk', 'larry', true, true, :now), "
+                "('u2', 'https://clerk', 'other', true, false, :now)"
+            ),
+            {"now": now},
+        )
+        for connection_id in dict.fromkeys(link[0] for link in connections):
+            connection.execute(
+                text(
+                    "INSERT INTO connections (id, provider_route, environment, "
+                    "credential_reference, active, user_id) VALUES (:id, 'alpaca', "
+                    "'paper', 'server_env:alpaca', true, 'u1')"
+                ),
+                {"id": connection_id},
+            )
+        for connection_id, account_id, upstream in connections:
+            connection.execute(
+                text(
+                    "INSERT INTO account_routes (account_id, connection_id, "
+                    "upstream_account_id, included, trade_enabled, version, user_id) "
+                    "VALUES (:account, :id, :upstream, true, true, 0, 'u1')"
+                ),
+                {"account": account_id, "id": connection_id, "upstream": upstream},
+            )
+    engine.dispose()
+    return url, resolved
+
+
+def _fake_encrypt(_: str) -> EncryptedCredential:
+    return EncryptedCredential(1, b"\0" * 12, b"ciphertext")
+
+
+def test_migration_reserves_legacy_paper_bindings(tmp_path) -> None:
+    url, resolved = _legacy_database(tmp_path, ("alpaca", "alpaca:x", UPSTREAM_A))
+    command.upgrade(_alembic_config(resolved), "head")
+    engine = create_engine(resolved)
+    with engine.connect() as connection:
+        assert connection.execute(
+            text("SELECT upstream_binding, active FROM connections")
+        ).one() == (f"alpaca:paper:{UPSTREAM_A}", False)
+    engine.dispose()
+    database = Database(url)
+    with pytest.raises(CredentialConflictError, match="cannot be linked"):
+        ConnectionStore(database.for_user("u2")).link_paper_account(
+            UPSTREAM_A, _fake_encrypt
+        )
+    restored = ConnectionStore(database.for_user("u1")).link_paper_account(
+        UPSTREAM_A, _fake_encrypt
+    )
+    assert restored.account_id == "alpaca:x"
+    assert restored.active and not restored.trade_enabled
+
+
+@pytest.mark.parametrize(
+    "links",
+    [
+        [("one", "alpaca:1", UPSTREAM_A), ("two", "alpaca:2", UPSTREAM_A)],
+        [("one", "alpaca:1", UPSTREAM_A), ("one", "alpaca:2", UPSTREAM_B)],
+    ],
+)
+def test_migration_refuses_ambiguous_legacy_links(tmp_path, links) -> None:
+    _, resolved = _legacy_database(tmp_path, *links)
+    with pytest.raises(RuntimeError, match="ambiguous"):
+        command.upgrade(_alembic_config(resolved), "head")
+
+
+def test_concurrent_links_of_one_upstream_admit_one_owner(tmp_path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    desk = Desk(tmp_path)
+    stores = [desk.store(desk.user_a), desk.store(desk.user_b)]
+
+    def link(store: ConnectionStore) -> str:
+        try:
+            store.link_paper_account(UPSTREAM_A, _fake_encrypt)
+        except CredentialConflictError as error:
+            return str(error)
+        return "linked"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = sorted(pool.map(link, stores))
+    assert results == ["This Alpaca paper account cannot be linked", "linked"]
+
+
+def test_failed_key_replacement_keeps_the_old_link(tmp_path) -> None:
+    desk = Desk(tmp_path)
+    a = desk.link(desk.user_a, A_KEY, A_SECRET).json()["connection"]
+    store = desk.store(desk.user_a)
+    before = store.credential(a["connection_id"])
+    path = f"/api/connections/{a['connection_id']}/credentials"
+    rejected = desk.as_user(desk.user_a).put(
+        path, json={"api_key": A2_KEY, "secret_key": "WRONGSECRET000", "version": 1}
+    )
+    assert rejected.status_code == 422
+    desk.broker.status = 503
+    outage = desk.as_user(desk.user_a).put(
+        path, json={"api_key": A2_KEY, "secret_key": A2_SECRET, "version": 1}
+    )
+    assert outage.status_code == 503
+    desk.broker.status = None
+    assert store.credential(a["connection_id"]) == before
+    store_view, resolver = _resolver(desk, _cipher(1), desk.user_a)
+    registry = ProviderRegistry(store_view, {}, resolver)
+    asyncio.run(registry.get_holdings(a["account_id"]))
+    assert desk.broker.keys[-1] == A_KEY
+
+
+def test_each_connection_uses_its_own_keys(tmp_path) -> None:
+    desk = Desk(tmp_path)
+    a = desk.link(desk.user_a, A_KEY, A_SECRET).json()["connection"]
+    b = desk.link(desk.user_a, B_KEY, B_SECRET).json()["connection"]
+    store, resolver = _resolver(desk, _cipher(1), desk.user_a)
+    registry = ProviderRegistry(store, {}, resolver)
+    for account, key in ((a, A_KEY), (b, B_KEY), (a, A_KEY)):
+        asyncio.run(registry.get_holdings(account["account_id"]))
+        assert desk.broker.keys[-1] == key
+    other_store, other = _resolver(desk, _cipher(1), desk.user_b)
+    with pytest.raises(ProviderError):
+        asyncio.run(
+            ProviderRegistry(other_store, {}, other).get_holdings(a["account_id"])
+        )
+
+
+def test_server_alpaca_keys_never_become_an_account_source() -> None:
+    from portfolio_mcp import bootstrap
+
+    environment = {
+        "ALPACA_PAPER_API_KEY": "synthetic-paper-key",
+        "ALPACA_PAPER_SECRET_KEY": "synthetic-paper-secret",
+    }
+    assert "alpaca" not in bootstrap.create_dashboard_providers(environment)
+    assert (
+        bootstrap.create_dashboard_providers(
+            {**environment, "PORTFOLIO_PROVIDER": "alpaca"}
+        )
+        == {}
+    )
+
+
+def test_calendar_uses_market_data_only_and_fails_closed() -> None:
+    from portfolio_mcp.alpaca_market_data import AlpacaMarketDataProvider
+    from portfolio_mcp.api.app import default_market_calendar
+    from portfolio_mcp.fixtures import FixtureMarketDataProvider
+    from portfolio_mcp.market_calendar import (
+        AlpacaMarketCalendar,
+        WeekdayMarketCalendar,
+    )
+    from portfolio_mcp.provider_registry import UnavailableMarketDataProvider
+
+    broker = FakeBroker()
+    data = AlpacaMarketDataProvider(
+        AlpacaMarketDataSettings("market-data-key", "market-data-secret"),
+        http_client=broker,
+    )
+    calendar = default_market_calendar(data)
+    assert isinstance(calendar, AlpacaMarketCalendar)
+    assert not hasattr(data, "list_accounts")
+    assert isinstance(
+        default_market_calendar(FixtureMarketDataProvider()), WeekdayMarketCalendar
+    )
+    with pytest.raises(ProviderUnavailableError):
+        asyncio.run(
+            default_market_calendar(UnavailableMarketDataProvider()).sessions(
+                date(2026, 12, 14), date(2026, 12, 15)
+            )
+        )

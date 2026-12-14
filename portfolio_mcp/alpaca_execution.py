@@ -95,8 +95,13 @@ class AlpacaExecutionProvider:
             [Callable[[], tuple[int, object]]], tuple[int, object]
         ]
         | None = None,
+        submit_dispatch: Callable[
+            [Callable[[], tuple[int, object]]], tuple[int, object]
+        ]
+        | None = None,
     ) -> None:
         self._cancel_dispatch = cancel_dispatch
+        self._submit_dispatch = submit_dispatch
         self._account_id = account_id
         self._upstream_account_id = upstream_account_id
         self._transport = transport
@@ -198,21 +203,28 @@ class AlpacaExecutionProvider:
         now = self._clock()
         if (
             self._dispatch_guard is None
+            or self._submit_dispatch is None
             or command.valid_until is None
             or now.tzinfo is None
             or command.valid_until.tzinfo is None
             or now > command.valid_until
         ):
             raise ExecutionPreflightError("Trading review is unavailable or expired")
-        try:
-            self._dispatch_guard(command)
-        except Exception as error:
-            raise ExecutionPreflightError(
-                "Trading safeguards blocked the order"
-            ) from error
-        if self._clock() > command.valid_until:
-            raise ExecutionPreflightError("Trading review has expired")
-        return self._transport.request("POST", "/v2/orders", body)
+        guard = self._dispatch_guard
+        valid_until = command.valid_until
+
+        def dispatch() -> tuple[int, object]:
+            try:
+                guard(command)
+            except Exception as error:
+                raise ExecutionPreflightError(
+                    "Trading safeguards blocked the order"
+                ) from error
+            if self._clock() > valid_until:
+                raise ExecutionPreflightError("Trading review has expired")
+            return self._transport.request("POST", "/v2/orders", body)
+
+        return self._submit_dispatch(dispatch)
 
     async def get_order(self, broker_order_id: str) -> ExecutionResult | None:
         status, result = await self._request(
