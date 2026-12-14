@@ -50,6 +50,10 @@ def test_local_runs_without_login_configuration_stay_open(tmp_path) -> None:
     assert client.get("/api/auth/session").json() == {
         "login_required": False,
         "authenticated": True,
+        "password_login": False,
+        "clerk": False,
+        "mode": "local",
+        "user_id": None,
     }
     assert client.post("/api/auth/login", json={"password": "x"}).status_code == 404
 
@@ -115,6 +119,8 @@ def test_every_route_refuses_callers_without_a_session(tmp_path) -> None:
     assert client.get("/api/auth/session").json() == {
         "login_required": True,
         "authenticated": False,
+        "password_login": True,
+        "clerk": False,
     }
 
 

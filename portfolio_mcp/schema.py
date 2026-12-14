@@ -731,3 +731,29 @@ class DeskAlertRecord(Base):
     sent_at: Mapped[datetime | None] = mapped_column(UtcTimestamp())
     channel: Mapped[str | None] = mapped_column(String(16))
     last_error: Mapped[str | None] = mapped_column(String(64))
+
+
+class UserRecord(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        UniqueConstraint("issuer", "subject", name="uq_users_identity"),
+        Index(
+            "uq_users_single_legacy_owner",
+            "is_legacy_owner",
+            unique=True,
+            sqlite_where=text("is_legacy_owner"),
+            postgresql_where=text("is_legacy_owner"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    issuer: Mapped[str] = mapped_column(String(512), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    is_legacy_owner: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=false()
+    )
+    created_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+    verified_at: Mapped[datetime | None] = mapped_column(UtcTimestamp())
