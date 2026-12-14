@@ -288,9 +288,38 @@ export class ApiError extends Error {
 }
 
 export const OWNER_LOGIN_REQUIRED_EVENT = "owner-login-required";
+export const SESSION_REJECTED_EVENT = "session-rejected";
+
+type SessionTokenGetter = () => Promise<string | null>;
+
+let sessionTokenGetter: SessionTokenGetter | null = null;
+let sessionGeneration = 0;
+
+export function setSessionTokenGetter(getter: SessionTokenGetter | null) {
+  sessionTokenGetter = getter;
+  sessionGeneration += 1;
+}
+
+function staleSession(): ApiError {
+  return new ApiError(0, "The session changed; request discarded", "stale_session");
+}
+
+async function sessionHeaders(path: string, init?: RequestInit) {
+  const getter = sessionTokenGetter;
+  if (getter === null || !path.startsWith("/")) return init?.headers;
+  const token = await getter();
+  if (!token) throw new ApiError(401, "Sign in again", "invalid_session");
+  const headers = new Headers(init?.headers);
+  headers.set("Authorization", `Bearer ${token}`);
+  return headers;
+}
 
 export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init);
+  const generation = sessionGeneration;
+  const headers = await sessionHeaders(path, init);
+  if (generation !== sessionGeneration) throw staleSession();
+  const response = await fetch(path, { ...init, headers });
+  if (generation !== sessionGeneration) throw staleSession();
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     const message =
@@ -299,6 +328,9 @@ export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
     const code = body?.error?.code;
     if (response.status === 401 && code === "owner_login_required") {
       window.dispatchEvent(new Event(OWNER_LOGIN_REQUIRED_EVENT));
+    }
+    if (response.status === 401 && code === "invalid_session") {
+      window.dispatchEvent(new Event(SESSION_REJECTED_EVENT));
     }
     throw new ApiError(
       response.status,
@@ -309,7 +341,9 @@ export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
     );
   }
 
-  return response.json() as Promise<T>;
+  const body = (await response.json()) as T;
+  if (generation !== sessionGeneration) throw staleSession();
+  return body;
 }
 
 export function getHealth(): Promise<{ status: string }> {
@@ -868,6 +902,10 @@ export function getSchwabReadiness(
 export type OwnerSession = {
   login_required: boolean;
   authenticated: boolean;
+  password_login?: boolean;
+  clerk?: boolean;
+  mode?: "local" | "legacy" | "clerk";
+  user_id?: string | null;
 };
 
 export function getOwnerSession(): Promise<OwnerSession> {
