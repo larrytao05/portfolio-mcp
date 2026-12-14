@@ -2,14 +2,13 @@ from unittest.mock import Mock
 
 import pytest
 
-from portfolio_mcp.api import create_app
 from portfolio_mcp.execution import FixtureExecutionProvider
 from portfolio_mcp.fixtures import FixturePortfolioProvider
-from portfolio_mcp.server import create_server
 from portfolio_mcp.trading_service import (
     OrderSubmissionService,
     allow_fixture_submission,
 )
+from tests.tenant_support import create_app, create_server
 
 
 class CustomExecutionProvider(FixtureExecutionProvider):

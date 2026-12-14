@@ -10,7 +10,6 @@ from alembic.config import Config
 from sqlalchemy.exc import IntegrityError
 
 from alembic import command
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import FixtureExecutionProvider, OrderState
 from portfolio_mcp.fixtures import FixtureMarketDataProvider, FixturePortfolioProvider
 from portfolio_mcp.order_history import (
@@ -36,6 +35,7 @@ from portfolio_mcp.trading_service import (
     TradingValidationError,
     allow_fixture_submission,
 )
+from tests.tenant_support import bind_backfill_owner, owner_database
 from tests.test_execution import create_limit_draft, enabled_order_draft_service
 
 
@@ -43,7 +43,7 @@ from tests.test_execution import create_limit_draft, enabled_order_draft_service
 async def test_draft_created_event_survives_repository_reopen(tmp_path) -> None:
     now = datetime(2026, 9, 25, 14, 0, tzinfo=UTC)
     database_url = f"sqlite:///{tmp_path / 'portfolio.db'}"
-    database = Database(database_url, lambda: now)
+    database = owner_database(database_url, lambda: now)
     draft = await create_limit_draft(database, now)
 
     first_page = list_order_events(database, draft_id=draft.id, limit=50)
@@ -59,7 +59,7 @@ async def test_draft_created_event_survives_repository_reopen(tmp_path) -> None:
     assert event.occurred_at == now
     assert first_page.next_cursor is None
 
-    reopened = Database(database_url, lambda: now)
+    reopened = owner_database(database_url, lambda: now)
     persisted = list_order_events(reopened, draft_id=draft.id, limit=50)
 
     assert persisted.items == first_page.items
@@ -67,7 +67,7 @@ async def test_draft_created_event_survives_repository_reopen(tmp_path) -> None:
 
 def test_order_detail_has_a_compact_legacy_safe_draft_summary(tmp_path) -> None:
     now = datetime(2026, 9, 25, 14, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     draft = asyncio.run(create_limit_draft(database, now))
     order, created = begin_order_submission(database, draft, now)
 
@@ -94,7 +94,7 @@ def test_order_detail_has_a_compact_legacy_safe_draft_summary(tmp_path) -> None:
 async def test_submission_persists_authorization_and_fill_events(tmp_path) -> None:
     now = datetime(2026, 9, 25, 14, 0, tzinfo=UTC)
     database_url = f"sqlite:///{tmp_path / 'portfolio.db'}"
-    database = Database(database_url, lambda: now)
+    database = owner_database(database_url, lambda: now)
     draft = await create_limit_draft(database, now)
     service = OrderSubmissionService(
         database,
@@ -137,7 +137,7 @@ async def test_expired_confirmation_records_one_expiry_and_auth_failure(
     tmp_path,
 ) -> None:
     now = datetime(2026, 9, 25, 14, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     draft = await create_limit_draft(database, now)
     expired_at = draft.expires_at + timedelta(seconds=1)
     service = OrderSubmissionService(
@@ -166,7 +166,7 @@ async def test_expired_confirmation_records_one_expiry_and_auth_failure(
 async def test_unknown_draft_failure_does_not_persist_the_supplied_identifier(
     tmp_path,
 ) -> None:
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     service = OrderSubmissionService(
         database,
         FixtureExecutionProvider(),
@@ -199,7 +199,7 @@ def test_event_details_reject_fields_outside_the_event_allowlist() -> None:
 @pytest.mark.asyncio
 async def test_event_and_order_pages_are_tie_safe_and_filter_bound(tmp_path) -> None:
     now = datetime(2026, 9, 25, 14, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     orders = []
     draft_service = await enabled_order_draft_service(
         database,
@@ -261,7 +261,7 @@ async def test_event_insert_failure_rolls_back_order_state_update(tmp_path) -> N
     now = datetime(2026, 9, 25, 14, 0, tzinfo=UTC)
     database_path = tmp_path / "portfolio.db"
     database_url = f"sqlite:///{database_path}"
-    database = Database(database_url, lambda: now)
+    database = owner_database(database_url, lambda: now)
     draft = await create_limit_draft(database, now)
     order, _ = begin_order_submission(database, draft, now)
     with connect(database_path) as connection:
@@ -298,7 +298,7 @@ async def test_event_insert_failure_rolls_back_order_state_update(tmp_path) -> N
 async def test_event_rows_reject_updates_and_deletes(tmp_path) -> None:
     now = datetime(2026, 9, 25, 14, 0, tzinfo=UTC)
     database_path = tmp_path / "portfolio.db"
-    database = Database(f"sqlite:///{database_path}")
+    database = owner_database(f"sqlite:///{database_path}")
     draft = await create_limit_draft(database, now)
     event_id = list_order_events(database, draft_id=draft.id).items[0].event_id
 
@@ -319,7 +319,7 @@ async def test_event_rows_reject_updates_and_deletes(tmp_path) -> None:
 async def test_event_reference_triggers_reject_unknown_drafts(tmp_path) -> None:
     now = datetime(2026, 9, 25, 14, 0, tzinfo=UTC)
     database_path = tmp_path / "portfolio.db"
-    database = Database(f"sqlite:///{database_path}")
+    database = owner_database(f"sqlite:///{database_path}")
     draft = await create_limit_draft(database, now)
 
     with connect(database_path) as connection:
@@ -344,7 +344,7 @@ async def test_event_reference_triggers_reject_unknown_drafts(tmp_path) -> None:
 @pytest.mark.asyncio
 async def test_recovery_event_is_atomic_and_recovery_is_idempotent(tmp_path) -> None:
     now = datetime(2026, 9, 25, 14, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     draft = await create_limit_draft(database, now)
     order, _ = begin_order_submission(database, draft, now)
 
@@ -371,7 +371,7 @@ async def test_stale_submission_result_cannot_overwrite_recovered_unknown(
     tmp_path,
 ) -> None:
     now = datetime(2026, 9, 25, 14, 0, tzinfo=UTC)
-    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}")
     draft = await create_limit_draft(database, now)
     order, _ = begin_order_submission(database, draft, now)
     recover_stranded_submissions(database, now)
@@ -395,7 +395,9 @@ async def test_stale_submission_result_cannot_overwrite_recovered_unknown(
 @pytest.mark.parametrize("base_revision", ["20260922_0009", "20260925_0010"])
 @pytest.mark.sqlite_only
 def test_pre_migration_order_remains_readable_without_synthetic_history(
-    tmp_path, base_revision: str
+    tmp_path,
+    base_revision: str,
+    monkeypatch,
 ) -> None:
     database_path = tmp_path / f"legacy-{base_revision}.db"
     database_url = f"sqlite:///{database_path}"
@@ -466,7 +468,8 @@ def test_pre_migration_order_remains_readable_without_synthetic_history(
             ),
         )
 
-    database = Database(database_url)
+    bind_backfill_owner(config, monkeypatch)
+    database = owner_database(database_url)
     order = load_order(database, "order-legacy")
 
     assert order is not None
@@ -481,6 +484,7 @@ def test_pre_migration_order_remains_readable_without_synthetic_history(
 @pytest.mark.sqlite_only
 def test_cancellation_audit_migration_preserves_events_and_append_only_triggers(
     tmp_path,
+    monkeypatch,
 ) -> None:
     database_path = tmp_path / "cancellation-audit-migration.db"
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
@@ -505,6 +509,7 @@ def test_cancellation_audit_migration_preserves_events_and_append_only_triggers(
             ),
         )
 
+    bind_backfill_owner(config, monkeypatch)
     command.upgrade(config, "head")
     with connect(database_path) as connection:
         assert (
@@ -517,7 +522,8 @@ def test_cancellation_audit_migration_preserves_events_and_append_only_triggers(
         connection.execute(
             "INSERT INTO order_events "
             "(event_id, event_type, actor, details_schema_version, details_json, "
-            "deduplication_key, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "deduplication_key, occurred_at, user_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT id FROM users))",
             (
                 str(uuid4()),
                 "cancellation_request_created",

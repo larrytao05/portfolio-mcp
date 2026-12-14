@@ -317,7 +317,9 @@ def test_each_save_is_a_new_revision_and_old_ones_never_change(tmp_path):
         item["name"] for item in listed["rule_menu"]["indicators"]
     ]
     with ctx.database.sessions() as session:
-        stored = session.get_one(StrategyRevisionRecord, ("my-trend", 1))
+        stored = session.get_one(
+            StrategyRevisionRecord, (ctx.database.user_id, "my-trend", 1)
+        )
         assert stored.description == "Hold what is trending."
 
 

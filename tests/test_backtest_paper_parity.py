@@ -35,6 +35,7 @@ from portfolio_mcp.schema import (
     StrategyRevisionRecord,
 )
 from portfolio_mcp.strategy_revisions import latest_revision
+from tests.tenant_support import bind_backfill_owner
 from tests.test_backtest import bars, fixture_database
 from tests.test_mandates import ACCOUNT, NOW, TERMS
 from tests.test_mandates import build as build_desk
@@ -446,7 +447,9 @@ def test_a_schedule_names_the_revision_it_runs(tmp_path):
     ]
 
 
-def test_migration_gives_existing_rows_their_strategy_id_and_revision(tmp_path):
+def test_migration_gives_existing_rows_their_strategy_id_and_revision(
+    tmp_path, monkeypatch
+):
     url = f"sqlite:///{tmp_path / 'upgrade.sqlite'}"
     config = Config("alembic.ini")
     config.set_main_option("sqlalchemy.url", url)
@@ -483,6 +486,7 @@ def test_migration_gives_existing_rows_their_strategy_id_and_revision(tmp_path):
         connection.execute(text(mandate), {"id": "m1", "strategy_id": "core"})
         connection.execute(text(mandate), {"id": "m2", "strategy_id": "unscheduled"})
 
+    bind_backfill_owner(config, monkeypatch)
     command.upgrade(config, "head")
 
     with engine.connect() as connection:
@@ -528,6 +532,7 @@ def test_migration_gives_existing_rows_their_strategy_id_and_revision(tmp_path):
         assert connection.execute(
             text("SELECT trial_number FROM backtest_runs ORDER BY id")
         ).all() == [(1,), (2,), (3,)]
+    bind_backfill_owner(config, monkeypatch)
     command.upgrade(config, "head")
     engine.dispose()
 

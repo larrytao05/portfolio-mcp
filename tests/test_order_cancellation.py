@@ -9,8 +9,6 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from portfolio_mcp.api import create_app
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import (
     ExecutionResult,
     FillSummary,
@@ -24,6 +22,7 @@ from portfolio_mcp.order_cancellation_store import (
     finish_order_cancellation,
 )
 from portfolio_mcp.trading_service import allow_fixture_submission
+from tests.tenant_support import create_app, owner_database
 
 
 def _app(
@@ -598,7 +597,7 @@ def test_cancellation_late_obsolete_attempt_rejected(tmp_path) -> None:
     order_id = cast(str, order["id"])
     version = cast(int, order["version"])
     state = OrderState(cast(str, order["state"]))
-    database = Database(f"sqlite:///{tmp_path / 'cancellation.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'cancellation.db'}")
     now = datetime.now(UTC)
     stored, attempt_id, started = begin_order_cancellation(
         database,
@@ -637,7 +636,7 @@ def test_repository_begin_order_cancellation_claim_race_safety(tmp_path) -> None
     order_id = cast(str, order["id"])
     version = cast(int, order["version"])
     state = OrderState(cast(str, order["state"]))
-    database = Database(f"sqlite:///{tmp_path / 'cancellation.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'cancellation.db'}")
     now = datetime.now(UTC)
 
     stored1, attempt1, started1 = begin_order_cancellation(

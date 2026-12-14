@@ -2,7 +2,6 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.models import Account, HoldingsSnapshot, Position
 from portfolio_mcp.overview import (
     AllocationGroup,
@@ -16,6 +15,7 @@ from portfolio_mcp.portfolio_store import (
     save_failed_refresh,
     save_refresh,
 )
+from tests.tenant_support import owner_database
 
 
 def bind_saved_accounts(database):
@@ -27,7 +27,7 @@ def bind_saved_accounts(database):
 
 def test_empty_portfolio(tmp_path) -> None:
     database_url = f"sqlite:///{tmp_path / 'empty.db'}"
-    database = Database(database_url)
+    database = owner_database(database_url)
     service = OverviewService(database)
 
     overview = service.get_overview()
@@ -86,7 +86,7 @@ def test_multi_account_usd_portfolio(tmp_path) -> None:
     from portfolio_mcp.models import Account, HoldingsSnapshot, Position
 
     database_url = f"sqlite:///{tmp_path / 'multi.db'}"
-    database = Database(database_url)
+    database = owner_database(database_url)
 
     now = datetime(2026, 8, 29, 12, 0, tzinfo=UTC)
     snap_date = date(2026, 8, 29)
@@ -244,7 +244,7 @@ def test_duplicate_symbols_across_accounts_preserve_identities(tmp_path) -> None
     from portfolio_mcp.models import Account, HoldingsSnapshot, Position
 
     database_url = f"sqlite:///{tmp_path / 'dup.db'}"
-    database = Database(database_url)
+    database = owner_database(database_url)
 
     now = datetime(2026, 8, 29, 12, 0, tzinfo=UTC)
     snap_date = date(2026, 8, 29)
@@ -334,7 +334,7 @@ def test_missing_market_value_and_cost_basis(tmp_path) -> None:
     from portfolio_mcp.models import Account, HoldingsSnapshot, Position
 
     database_url = f"sqlite:///{tmp_path / 'missing.db'}"
-    database = Database(database_url)
+    database = owner_database(database_url)
 
     now = datetime(2026, 8, 29, 12, 0, tzinfo=UTC)
     snap_date = date(2026, 8, 29)
@@ -428,7 +428,7 @@ def test_non_usd_holdings_excluded_and_reported(tmp_path) -> None:
     from portfolio_mcp.models import Account, HoldingsSnapshot, Position
 
     database_url = f"sqlite:///{tmp_path / 'non_usd.db'}"
-    database = Database(database_url)
+    database = owner_database(database_url)
 
     now = datetime(2026, 8, 29, 12, 0, tzinfo=UTC)
     snap_date = date(2026, 8, 29)
@@ -522,7 +522,7 @@ def test_partial_refresh_and_stale_accounts(tmp_path) -> None:
     from portfolio_mcp.models import Account, HoldingsSnapshot, Position
 
     database_url = f"sqlite:///{tmp_path / 'stale.db'}"
-    database = Database(database_url)
+    database = owner_database(database_url)
 
     t1 = datetime(2026, 8, 29, 10, 0, tzinfo=UTC)
     t2 = datetime(2026, 8, 29, 14, 0, tzinfo=UTC)
@@ -621,7 +621,7 @@ def test_failed_refresh_all_accounts_stale(tmp_path) -> None:
     from portfolio_mcp.models import Account, HoldingsSnapshot, Position
 
     database_url = f"sqlite:///{tmp_path / 'all_stale.db'}"
-    database = Database(database_url)
+    database = owner_database(database_url)
 
     t1 = datetime(2026, 8, 29, 10, 0, tzinfo=UTC)
     t2 = datetime(2026, 8, 29, 14, 0, tzinfo=UTC)
@@ -688,7 +688,7 @@ def test_daily_value_history_aggregation_and_gap_preservation(tmp_path) -> None:
     from portfolio_mcp.schema import DailyAccountValueRecord
 
     database_url = f"sqlite:///{tmp_path / 'history.db'}"
-    database = Database(database_url)
+    database = owner_database(database_url)
 
     now = datetime(2026, 8, 29, 12, 0, tzinfo=UTC)
     snap_date = date(2026, 8, 29)
@@ -859,7 +859,7 @@ def test_overview_to_dict_serialization(tmp_path) -> None:
     from portfolio_mcp.models import Account, HoldingsSnapshot, Position
 
     database_url = f"sqlite:///{tmp_path / 'dict.db'}"
-    database = Database(database_url)
+    database = owner_database(database_url)
 
     now = datetime(2026, 8, 29, 12, 0, tzinfo=UTC)
     snap_date = date(2026, 8, 29)
@@ -934,7 +934,7 @@ def test_mixed_currency_account_daily_history_excludes_non_usd_from_usd_snapshot
     tmp_path,
 ) -> None:
     database_url = f"sqlite:///{tmp_path / 'mixed.db'}"
-    database = Database(database_url)
+    database = owner_database(database_url)
 
     now = datetime(2026, 8, 29, 12, 0, tzinfo=UTC)
     snap_date = date(2026, 8, 29)
