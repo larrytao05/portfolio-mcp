@@ -58,7 +58,11 @@ class ClerkClaims:
 
 
 def _origin(value: str) -> str | None:
-    parts = urlsplit(value)
+    try:
+        parts = urlsplit(value)
+        parts.port
+    except ValueError:
+        return None
     if parts.scheme not in {"http", "https"} or not parts.hostname:
         return None
     if parts.path not in {"", "/"} or parts.query or parts.fragment:
@@ -90,7 +94,11 @@ class ClerkSettings:
         if mode == "legacy":
             return None
         issuer = (source.get("CLERK_ISSUER") or "").strip().rstrip("/")
-        parts = urlsplit(issuer)
+        try:
+            parts = urlsplit(issuer)
+            parts.port
+        except ValueError as error:
+            raise AuthConfigurationError("CLERK_ISSUER must be an https URL") from error
         if parts.scheme != "https" or not parts.hostname or parts.query:
             raise AuthConfigurationError("CLERK_ISSUER must be an https URL")
         parties = [

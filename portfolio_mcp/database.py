@@ -57,11 +57,8 @@ def auto_upgrade_allowed(
 
 def check_schema(engine: Engine, database_url: str) -> None:
     script = ScriptDirectory.from_config(_alembic_config(database_url))
-    try:
-        with engine.connect() as connection:
-            current = set(MigrationContext.configure(connection).get_current_heads())
-    except Exception as error:
-        raise SchemaNotReadyError("Database schema version is unavailable") from error
+    with engine.connect() as connection:
+        current = set(MigrationContext.configure(connection).get_current_heads())
     if current != set(script.get_heads()):
         raise SchemaNotReadyError(
             "Database schema is not at the expected version; run "
@@ -105,7 +102,7 @@ class Database:
         if not auto_upgrade:
             try:
                 check_schema(self.engine, database_url)
-            except SchemaNotReadyError:
+            except Exception:
                 self.engine.dispose()
                 raise
         self.submission_locks = SubmissionLocks.for_engine(self.engine)
