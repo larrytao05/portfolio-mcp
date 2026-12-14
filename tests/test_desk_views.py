@@ -226,7 +226,7 @@ def test_slippage_compares_fills_with_the_drafted_quote_even_after_cancel(
 
 
 def test_bot_tokens_cannot_read_the_desk_views(tmp_path) -> None:
-    _, client = build(tmp_path, owner_token="owner-test-token")
+    _, client = build(tmp_path, signed_in=True)
     for role in bot_tokens.ROLE_SCOPES:
         token = client.post(
             "/api/bot-tokens", json={"name": f"{role}-bot", "role": role}, headers=OWNER

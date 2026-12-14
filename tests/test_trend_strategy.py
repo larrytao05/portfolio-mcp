@@ -205,7 +205,7 @@ def test_malformed_backtest_requests_are_rejected(tmp_path):
 
 
 def test_only_the_owner_can_run_a_backtest(tmp_path):
-    ctx, client = build(tmp_path, owner_token="owner-test-token")
+    ctx, client = build(tmp_path, signed_in=True)
     load_fixture(ctx)
     for role in bot_tokens.ROLE_SCOPES:
         token = client.post(

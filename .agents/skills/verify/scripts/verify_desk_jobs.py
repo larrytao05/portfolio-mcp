@@ -205,7 +205,7 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
             order_read_provider=broker,
             database_url=database_url,
             clock=clock,
-            owner_token="replay-owner-token",
+            fixture_identity=True,
             cron_secret="replay-cron-secret",
             market_calendar=AlpacaMarketCalendar(calendar),
             daily_bar_provider=FakeBars(),
@@ -213,7 +213,7 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
             alert_sender=sender,
         )
     )
-    owner = {"Authorization": "Bearer replay-owner-token"}
+    owner = {}
     database = Database(database_url, clock)
     routes = ConnectionStore(database)
     routes.save_connection("fixture", "fixture", "fixture", "fixture", True)

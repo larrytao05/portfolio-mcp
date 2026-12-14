@@ -294,7 +294,7 @@ def test_rules_are_normalized_and_read_back_exactly():
 
 
 def test_each_save_is_a_new_revision_and_old_ones_never_change(tmp_path):
-    ctx, client = build(tmp_path, owner_token="owner-test-token")
+    ctx, client = build(tmp_path, signed_in=True)
 
     first = save(client).json()
     assert (first["id"], first["revision"]) == ("my-trend", 1)
@@ -333,7 +333,7 @@ def test_each_save_is_a_new_revision_and_old_ones_never_change(tmp_path):
     ],
 )
 def test_a_bad_save_is_refused_and_stores_nothing(tmp_path, change, message):
-    ctx, client = build(tmp_path, owner_token="owner-test-token")
+    ctx, client = build(tmp_path, signed_in=True)
     response = save(client, **change)
     assert response.status_code == 422
     assert message in response.json()["detail"]
@@ -342,7 +342,7 @@ def test_a_bad_save_is_refused_and_stores_nothing(tmp_path, change, message):
 
 
 def test_review_reads_rules_back_without_saving(tmp_path):
-    ctx, client = build(tmp_path, owner_token="owner-test-token")
+    ctx, client = build(tmp_path, signed_in=True)
     reviewed = client.post(
         "/api/strategy-rules/review", json={"rules": rules()}, headers=OWNER
     ).json()
@@ -359,7 +359,7 @@ def test_review_reads_rules_back_without_saving(tmp_path):
 
 
 def test_an_authored_revision_backtests_through_the_same_path(tmp_path):
-    ctx, client = build(tmp_path, owner_token="owner-test-token")
+    ctx, client = build(tmp_path, signed_in=True)
     load_fixture(ctx, "SPY", "TLT")
     save(client)
     slower = copy.deepcopy(rules())
@@ -411,7 +411,7 @@ def test_an_authored_revision_backtests_through_the_same_path(tmp_path):
 
 
 def test_a_schedule_runs_saved_rules_through_the_rules_engine(tmp_path):
-    ctx, client = build(tmp_path, owner_token="owner-test-token")
+    ctx, client = build(tmp_path, signed_in=True)
     save(client)
     canonical = RulesStrategy(json.dumps(rules())).params["rules"]
     response = client.put(
@@ -433,7 +433,7 @@ def test_a_schedule_runs_saved_rules_through_the_rules_engine(tmp_path):
 
 
 def test_a_schedule_cannot_hide_or_mint_authored_revisions(tmp_path):
-    ctx, client = build(tmp_path, owner_token="owner-test-token")
+    ctx, client = build(tmp_path, signed_in=True)
     save(client)
     unsaved = RulesStrategy(json.dumps(rules(rebalance="daily"))).params["rules"]
     for body in (
@@ -452,7 +452,7 @@ def test_a_schedule_cannot_hide_or_mint_authored_revisions(tmp_path):
 
 
 def test_a_schedule_keeps_its_revision_until_its_rules_change(tmp_path):
-    ctx, client = build(tmp_path, owner_token="owner-test-token")
+    ctx, client = build(tmp_path, signed_in=True)
     store = DeskJobStore(ctx.database, {"rules": RulesStrategy})
 
     def schedule(run_at, saved_rules):
@@ -500,7 +500,7 @@ def test_a_schedule_keeps_its_revision_until_its_rules_change(tmp_path):
 
 
 def test_a_new_strategy_cannot_append_to_an_existing_name(tmp_path):
-    _, client = build(tmp_path, owner_token="owner-test-token")
+    _, client = build(tmp_path, signed_in=True)
     assert save(client, revision=1).status_code == 200
     again = save(client, revision=1, rules=rules(rebalance="daily"))
     assert again.status_code == 422
@@ -527,7 +527,7 @@ def test_histories_over_different_sessions_are_refused():
 
 
 def test_bot_tokens_cannot_review_save_or_backtest_rules(tmp_path):
-    ctx, client = build(tmp_path, owner_token="owner-test-token")
+    ctx, client = build(tmp_path, signed_in=True)
     calls = [
         ("/api/strategy-rules/review", {"rules": rules()}),
         ("/api/strategies", {"id": "bot-made", "description": "x", "rules": rules()}),

@@ -79,10 +79,10 @@ token management, and any route not listed in `ROUTE_SCOPES` in
 [bot_tokens.py](../../portfolio_mcp/bot_tokens.py), so new endpoints (such as
 mandates) are closed to bots until listed.
 
-When `PORTFOLIO_OWNER_TOKEN` is set, every request except `GET /health` needs
-either that token or a bot token. When it is unset, requests without a bearer
-token are treated as the owner, as before; set it on any instance that is
-reachable beyond loopback.
+When Clerk sign-in is configured, every request except `GET /api/auth/session`
+needs a Clerk session token or a bot token, and each acts only on its own
+user's data. Without Clerk (local runs only), requests without a bearer token
+act as the bound local owner; never expose such an instance beyond loopback.
 
 Order actions can affect a live account when its route and owner safeguards
 allow it. See [Trading safety](Trading-Safety.md) before using these endpoints.
