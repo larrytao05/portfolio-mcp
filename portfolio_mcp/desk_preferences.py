@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 from portfolio_mcp.admission import AdmissionPolicy
 from portfolio_mcp.alert_recipients import ContactDirectory, mask_address
-from portfolio_mcp.auth import Principal, require_browser
+from portfolio_mcp.auth import Principal, require_browser, require_user
 from portfolio_mcp.connection_store import ENCRYPTED, PAPER, ConnectionStore
 from portfolio_mcp.database import Database
 from portfolio_mcp.schema import (
@@ -327,6 +327,7 @@ def register_desk_preference_routes(
     async def save_preferences(
         request: SavePreferencesRequest,
         _: Annotated[Principal, Depends(require_browser)],
+        __: Annotated[str, Depends(require_user)],
     ) -> dict[str, object]:
         database = scoped()
         store = DeskPreferenceStore(database)

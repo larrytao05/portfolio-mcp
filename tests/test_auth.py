@@ -422,7 +422,7 @@ def test_a_disabled_owner_is_refused_on_the_next_request(tmp_path) -> None:
     set_enabled(tmp_path, owner.id, False)
     refused = client.get("/api/overview", headers=bearer(token()))
     assert refused.status_code == 403
-    assert refused.json()["error"]["code"] == "not_invited"
+    assert refused.json()["error"]["code"] == "account_disabled"
 
 
 def test_same_email_under_another_subject_is_not_the_owner(tmp_path) -> None:

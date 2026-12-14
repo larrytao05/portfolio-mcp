@@ -19,7 +19,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from portfolio_mcp.auth import Principal, require_browser
+from portfolio_mcp.auth import Principal, require_browser, require_user
 from portfolio_mcp.backtest.engine import BacktestError, Strategy, decide
 from portfolio_mcp.backtest.rules import RULES_STRATEGY
 from portfolio_mcp.backtest.runs import load_history
@@ -822,12 +822,11 @@ def register_desk_job_routes(
 
     @app.post(CRON_ROUTE)
     async def tick(
-        principal: Annotated[Principal, Depends(require_browser)],
+        _: Annotated[Principal, Depends(require_browser)],
+        user_id: Annotated[str, Depends(require_user)],
     ) -> Detail:
-        if principal.user_id is None:
-            raise HTTPException(status_code=503, detail="No signed-in user")
         try:
-            return await manual(principal.user_id)
+            return await manual(user_id)
         except PausedError:
             raise HTTPException(
                 status_code=409,
