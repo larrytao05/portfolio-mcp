@@ -18,6 +18,7 @@ import httpx
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
+from portfolio_mcp.alert_recipients import AlertSuppressedError
 from portfolio_mcp.portfolio_risk import (
     DAILY_LOSS_LIMIT_REACHED,
     DRAWDOWN_LIMIT_REACHED,
@@ -299,6 +300,7 @@ class DeskAlerts:
                     DeskAlertRecord.attempts,
                     DeskAlertRecord.title,
                     DeskAlertRecord.body,
+                    DeskAlertRecord.created_at,
                 )
                 .where(
                     DeskAlertRecord.trading_date == day,
@@ -307,8 +309,11 @@ class DeskAlerts:
                 )
                 .order_by(DeskAlertRecord.id)
             ).all()
-        for alert_id, attempts, title, body in pending:
+        not_before = getattr(self._sender, "not_before", None)
+        for alert_id, attempts, title, body, created_at in pending:
             if alert_id in tried:
+                continue
+            if not_before is not None and created_at < not_before:
                 continue
             tried.add(alert_id)
             mine = DeskAlertRecord.id == alert_id
@@ -323,8 +328,11 @@ class DeskAlerts:
                 continue
             try:
                 await self._sender.send(title, body)
+            except AlertSuppressedError:
+                # Retrying cannot help: the address is gone or changed.
+                values: Detail = {"last_error": "suppressed", "attempts": MAX_ATTEMPTS}
             except Exception as error:
-                values: Detail = {"last_error": type(error).__name__[:64]}
+                values = {"last_error": type(error).__name__[:64]}
             else:
                 values = {
                     "sent_at": self._db.now(),

@@ -26,7 +26,13 @@ def latest_revision(session: Session, strategy_id: str) -> int | None:
 
 
 def revision_exists(session: Session, strategy_id: str, revision: int) -> bool:
-    return session.get(StrategyRevisionRecord, (strategy_id, revision)) is not None
+    found = session.scalar(
+        select(StrategyRevisionRecord.revision).where(
+            StrategyRevisionRecord.strategy_id == strategy_id,
+            StrategyRevisionRecord.revision == revision,
+        )
+    )
+    return found is not None
 
 
 def resolve_revision(

@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
 import sqlalchemy as sa
 
@@ -34,6 +35,7 @@ def upgrade() -> None:
             server_default=sa.false(),
         ),
         sa.Column("verified_destination_ref", sa.String(64)),
+        sa.Column("destination_since", sa.String(32)),
         sa.Column("version", sa.Integer, nullable=False, server_default="0"),
         sa.Column("updated_at", sa.String(32), nullable=False),
     )
@@ -42,8 +44,28 @@ def upgrade() -> None:
         sa.Column("name", sa.String(32), primary_key=True),
         sa.Column("last_served_user_id", sa.String(36)),
         sa.Column("bars_synced_on", sa.Date),
+        sa.Column("bars_sync_lease_until", sa.String(32)),
         sa.Column("updated_at", sa.String(32), nullable=False),
     )
+    # The desk already synced today's bars under the owner's own scheduler.
+    synced = (
+        op.get_bind()
+        .execute(
+            sa.text(
+                "SELECT MAX(trading_date) FROM desk_job_runs "
+                "WHERE job = 'sync_bars' AND status = 'ok'"
+            )
+        )
+        .scalar()
+    )
+    if synced is not None:
+        op.get_bind().execute(
+            sa.text(
+                "INSERT INTO desk_dispatch_cursor (name, bars_synced_on, updated_at) "
+                "VALUES ('desk_tick', :synced, :now)"
+            ),
+            {"synced": synced, "now": datetime.now(UTC).isoformat()},
+        )
 
 
 def downgrade() -> None:

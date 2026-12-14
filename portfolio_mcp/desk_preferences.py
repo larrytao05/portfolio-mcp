@@ -1,6 +1,6 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -35,6 +35,7 @@ class DeskPreferences:
     verified_destination_ref: str | None = None
     version: int = 0
     updated_at: datetime | None = None
+    destination_since: datetime | None = None
 
 
 class DeskPreferenceStore:
@@ -56,17 +57,30 @@ class DeskPreferenceStore:
         verified_destination_ref: str | None,
         version: int,
     ) -> DeskPreferences:
-        values = {
+        now = self._db.now()
+        values: dict[str, object] = {
             "automation_enabled": automation_enabled,
             "email_alerts_enabled": email_alerts_enabled,
             "verified_destination_ref": verified_destination_ref,
             "version": version + 1,
-            "updated_at": self._db.now(),
+            "updated_at": now,
         }
         user_id = self._db.user_id
         try:
             with self._db.sessions.begin() as session:
-                if version == 0 and session.get(DeskPreferenceRecord, user_id) is None:
+                current = session.get(DeskPreferenceRecord, user_id)
+                # Alerts raised before this address was confirmed never go to it.
+                kept = current is not None and (
+                    current.verified_destination_ref == verified_destination_ref
+                )
+                values["destination_since"] = (
+                    None
+                    if verified_destination_ref is None
+                    else current.destination_since
+                    if kept and current is not None
+                    else now
+                )
+                if version == 0 and current is None:
                     session.add(DeskPreferenceRecord(user_id=user_id, **values))
                 else:
                     result = session.execute(
@@ -93,6 +107,7 @@ def _preferences(record: DeskPreferenceRecord | None) -> DeskPreferences:
         record.verified_destination_ref,
         record.version,
         record.updated_at,
+        record.destination_since,
     )
 
 
@@ -174,43 +189,57 @@ class DispatchCursorStore:
             record.last_served_user_id = user_id
             record.updated_at = self._db.now()
 
-    def claim_bar_sync(self, day: date) -> date | None | bool:
-        """Takes the day's one shared bar sync; False when another tick has it."""
-        with self._db.sessions.begin() as session:
-            record = session.get(DeskDispatchCursorRecord, self._name)
-            if record is None:
-                session.add(
-                    DeskDispatchCursorRecord(
-                        name=self._name, bars_synced_on=day, updated_at=self._db.now()
-                    )
-                )
-                return None
-            previous = record.bars_synced_on
-            if previous is not None and previous >= day:
-                return False
-            claimed = session.execute(
-                update(DeskDispatchCursorRecord)
-                .where(
-                    DeskDispatchCursorRecord.name == self._name,
-                    DeskDispatchCursorRecord.bars_synced_on.is_(None)
-                    if previous is None
-                    else DeskDispatchCursorRecord.bars_synced_on == previous,
-                )
-                .values(bars_synced_on=day)
-            )
-            if not getattr(claimed, "rowcount", 0):
-                return False
-            return previous
+    def claim_bar_sync(self, day: date, lease: timedelta) -> str:
+        """Takes the day's shared bar sync: "claimed", "done" or "busy".
 
-    def release_bar_sync(self, day: date, previous: date | None) -> None:
+        The claim is a lease, so a tick killed mid-sync lets a later one retry;
+        the day counts as synced only after `finish_bar_sync`.
+        """
+        now = self._db.now()
+        try:
+            with self._db.sessions.begin() as session:
+                record = session.get(DeskDispatchCursorRecord, self._name)
+                if record is None:
+                    session.add(
+                        DeskDispatchCursorRecord(
+                            name=self._name,
+                            bars_sync_lease_until=now + lease,
+                            updated_at=now,
+                        )
+                    )
+                    return "claimed"
+                if record.bars_synced_on is not None and record.bars_synced_on >= day:
+                    return "done"
+                held = record.bars_sync_lease_until
+                if held is not None and held > now:
+                    return "busy"
+                lease_column = DeskDispatchCursorRecord.bars_sync_lease_until
+                claimed = session.execute(
+                    update(DeskDispatchCursorRecord)
+                    .where(
+                        DeskDispatchCursorRecord.name == self._name,
+                        lease_column.is_(None)
+                        if held is None
+                        else lease_column == held,
+                    )
+                    .values(bars_sync_lease_until=now + lease)
+                )
+                return "claimed" if getattr(claimed, "rowcount", 0) else "busy"
+        except IntegrityError:
+            return "busy"
+
+    def finish_bar_sync(self, day: date) -> None:
+        self._set_bar_sync(bars_synced_on=day, bars_sync_lease_until=None)
+
+    def release_bar_sync(self) -> None:
+        self._set_bar_sync(bars_sync_lease_until=None)
+
+    def _set_bar_sync(self, **values: object) -> None:
         with self._db.sessions.begin() as session:
             session.execute(
                 update(DeskDispatchCursorRecord)
-                .where(
-                    DeskDispatchCursorRecord.name == self._name,
-                    DeskDispatchCursorRecord.bars_synced_on == day,
-                )
-                .values(bars_synced_on=previous)
+                .where(DeskDispatchCursorRecord.name == self._name)
+                .values(**values, updated_at=self._db.now())
             )
 
 

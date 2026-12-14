@@ -13,6 +13,7 @@ import smtplib
 import ssl
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from email.message import EmailMessage
 from typing import Protocol
 
@@ -195,11 +196,13 @@ class VerifiedEmailSender:
         directory: ContactDirectory,
         subject: str,
         reference: str,
+        not_before: datetime | None = None,
     ) -> None:
         self._transport = transport
         self._directory = directory
         self._subject = subject
         self._reference = reference
+        self.not_before = not_before
 
     async def send(self, title: str, body: str) -> None:
         contact = await confirmed_contact(

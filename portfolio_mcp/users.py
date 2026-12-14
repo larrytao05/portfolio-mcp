@@ -67,6 +67,15 @@ class UserStore:
                 session.scalars(select(UserRecord.id).where(UserRecord.enabled))
             )
 
+    def all(self) -> list[User]:
+        with self._db.sessions() as session:
+            return [
+                _user(record)
+                for record in session.scalars(
+                    select(UserRecord).order_by(UserRecord.created_at)
+                )
+            ]
+
     def legacy_owner(self) -> User | None:
         with self._db.sessions() as session:
             record = session.scalar(
@@ -219,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
         "--subject", default=os.environ.get("PORTFOLIO_OWNER_CLERK_SUBJECT")
     )
     commands.add_parser("show-owner")
+    commands.add_parser("list", help="Every provisioned user and their state")
     for name, summary in (
         ("invite", "Provision a Clerk identity whose invitation was accepted"),
         ("disable", "Stop a user's sessions, bots, jobs and alerts"),
@@ -229,6 +239,12 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--subject", required=True)
     args = parser.parse_args(argv)
     store = UserStore(Database(create_database_url()))
+    if args.command == "list":
+        for user in store.all():
+            state = "enabled" if user.enabled else "disabled"
+            via = "owner" if user.is_legacy_owner else user.admitted_via or "-"
+            print(f"user {user.id}\t{user.subject}\t{via}\t{state}")
+        return 0
     if args.command in {"invite", "disable", "enable"}:
         issuer = (args.issuer or "").rstrip("/")
         if not issuer.startswith("https://"):

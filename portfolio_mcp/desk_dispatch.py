@@ -51,13 +51,30 @@ class DispatchCursor(Protocol):
 
 class UserTick(Protocol):
     async def __call__(
-        self, user_id: str, day: MarketDay, now: datetime, may_start: MayStart
-    ) -> Sequence[tuple[str, str]]:
-        """Runs the user's due jobs; returns (job, status) for each one run."""
+        self,
+        user_id: str,
+        day: MarketDay,
+        now: datetime,
+        may_start: MayStart,
+        trading: bool,
+    ) -> Detail:
+        """Runs the user's due jobs; `ran` lists each job run with its status.
+
+        With `trading` False the shared market data is not ready: strategies
+        wait unclaimed while refresh, reconciliation and alerts still run.
+        """
         ...
 
 
 SharedSync = Callable[[MarketDay, datetime, MayStart], Awaitable[str | None]]
+# Shared sync outcomes that leave the day's bars unusable for trading.
+NOT_READY = frozenset({"failed", "incomplete", "busy", "deferred"})
+
+
+class PausedError(Exception):
+    pass
+
+
 CalendarAlert = Callable[[date], Awaitable[None]]
 
 
@@ -99,40 +116,25 @@ class DeskDispatcher:
         self._batch_size = batch_size
 
     async def tick(self) -> Detail:
-        started = self._monotonic()
-
-        def may_start() -> bool:
-            elapsed = self._monotonic() - started
-            return elapsed + self._unit_budget <= self._soft_deadline
-
+        may_start = self._budget()
         now = self._clock().astimezone(UTC)
         today = now.astimezone(MARKET_TIME_ZONE).date()
-        try:
-            sessions = await self._calendar.sessions(today - CALENDAR_LOOKBACK, today)
-        except Exception:
-            # Without the calendar nothing is known to be due: nobody trades.
+        day = await self._market_day(today)
+        if day is None:
             if self._calendar_unavailable is not None:
                 try:
                     await self._calendar_unavailable(today)
                 except Exception:
                     pass
             return {"status": "calendar_unavailable", "trading_date": None}
-        session = next((item for item in sessions if item.day == today), None)
-        previous = max(
-            (item.day for item in sessions if item.day < today), default=None
-        )
-        if session is None or previous is None:
+        if not isinstance(day, MarketDay):
             return {"status": "market_closed", "trading_date": today.isoformat()}
-        day = MarketDay(today, previous, session)
 
         jobs: Counter[tuple[str, str]] = Counter()
-        if self._sync is not None and may_start():
-            try:
-                synced = await self._sync(day, now, may_start)
-            except Exception:
-                synced = "failed"
-            if synced is not None:
-                jobs[("sync_bars", synced)] += 1
+        synced = await self._shared_sync(day, now, may_start)
+        if synced is not None:
+            jobs[("sync_bars", synced)] += 1
+        trading = synced not in NOT_READY
 
         users = Counter[str]()
         queue = rotation(self._users.eligible(), self._cursor.last_served())
@@ -144,12 +146,12 @@ class DeskDispatcher:
                 users["skipped"] += 1
                 continue
             try:
-                ran = await self._run_user(user_id, day, now, may_start)
+                result = await self._run_user(user_id, day, now, may_start, trading)
             except Exception:
                 users["failed"] += 1
             else:
                 users["served"] += 1
-                jobs.update(ran)
+                jobs.update(_runs(result))
             # A user whose work failed still yields the next turn.
             self._cursor.mark_served(user_id)
         return {
@@ -160,6 +162,64 @@ class DeskDispatcher:
             },
             "jobs": _job_counts(jobs),
         }
+
+    async def tick_user(self, user_id: str) -> Detail:
+        """One user's own tick, under the same pause, sync and budget rules."""
+        if not self._users.still_eligible(user_id):
+            raise PausedError
+        may_start = self._budget()
+        now = self._clock().astimezone(UTC)
+        today = now.astimezone(MARKET_TIME_ZONE).date()
+        day = await self._market_day(today)
+        if day is None:
+            return {"status": "calendar_unavailable", "ran": []}
+        if not isinstance(day, MarketDay):
+            return {"status": "market_closed", "ran": []}
+        synced = await self._shared_sync(day, now, may_start)
+        return await self._run_user(
+            user_id, day, now, may_start, synced not in NOT_READY
+        )
+
+    def _budget(self) -> MayStart:
+        started = self._monotonic()
+
+        def may_start() -> bool:
+            elapsed = self._monotonic() - started
+            return elapsed + self._unit_budget <= self._soft_deadline
+
+        return may_start
+
+    async def _market_day(self, today: date) -> MarketDay | bool | None:
+        """The day's session; None when the calendar fails, False when closed."""
+        try:
+            sessions = await self._calendar.sessions(today - CALENDAR_LOOKBACK, today)
+        except Exception:
+            return None
+        session = next((item for item in sessions if item.day == today), None)
+        previous = max(
+            (item.day for item in sessions if item.day < today), default=None
+        )
+        if session is None or previous is None:
+            return False
+        return MarketDay(today, previous, session)
+
+    async def _shared_sync(
+        self, day: MarketDay, now: datetime, may_start: MayStart
+    ) -> str | None:
+        if self._sync is None:
+            return None
+        if not may_start():
+            return "deferred"
+        try:
+            return await self._sync(day, now, may_start)
+        except Exception:
+            return "failed"
+
+
+def _runs(result: Detail) -> list[tuple[str, str]]:
+    ran = result.get("ran")
+    runs = ran if isinstance(ran, list) else []
+    return [(str(run["job"]), str(run["status"])) for run in runs]
 
 
 def _job_counts(jobs: Counter[tuple[str, str]]) -> dict[str, dict[str, int]]:

@@ -1,5 +1,5 @@
 import csv
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -66,6 +66,7 @@ class BackfillResult:
     updated: int
     unchanged: int
     missing_symbols: tuple[str, ...]
+    complete: bool = True
 
 
 AnyDatabase = Database | ScopedDatabase
@@ -78,6 +79,7 @@ def backfill_daily_bars(
     end: date,
     symbols: Sequence[str] | None = None,
     batch_size: int = 10,
+    keep_going: Callable[[], bool] | None = None,
 ) -> BackfillResult:
     if start > end:
         raise ValueError("Backfill start must not be after end")
@@ -88,7 +90,11 @@ def backfill_daily_bars(
     sync_universe(database)
     inserted = updated = unchanged = 0
     missing: list[str] = []
+    complete = True
     for offset in range(0, len(selected), batch_size):
+        if keep_going is not None and not keep_going():
+            complete = False
+            break
         batch = selected[offset : offset + batch_size]
         anchors = _anchors(database, batch, start)
         fetch_start = min([start, *(anchor.bar_date for anchor in anchors.values())])
@@ -109,7 +115,9 @@ def backfill_daily_bars(
             inserted += counts[0]
             updated += counts[1]
             unchanged += counts[2]
-    return BackfillResult(len(selected), inserted, updated, unchanged, tuple(missing))
+    return BackfillResult(
+        len(selected), inserted, updated, unchanged, tuple(missing), complete
+    )
 
 
 def _anchors(

@@ -855,6 +855,7 @@ class DeskPreferenceRecord(Base):
         Boolean, nullable=False, server_default=false()
     )
     verified_destination_ref: Mapped[str | None] = mapped_column(String(64))
+    destination_since: Mapped[datetime | None] = mapped_column(UtcTimestamp())
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
 
@@ -865,4 +866,5 @@ class DeskDispatchCursorRecord(Base):
     name: Mapped[str] = mapped_column(String(32), primary_key=True)
     last_served_user_id: Mapped[str | None] = mapped_column(String(36))
     bars_synced_on: Mapped[date | None] = mapped_column(Date)
+    bars_sync_lease_until: Mapped[datetime | None] = mapped_column(UtcTimestamp())
     updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)

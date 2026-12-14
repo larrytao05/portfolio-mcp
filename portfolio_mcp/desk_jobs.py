@@ -31,6 +31,7 @@ from portfolio_mcp.desk_alerts import (
     STUCK_AFTER,
     DeskAlerts,
 )
+from portfolio_mcp.desk_dispatch import PausedError
 from portfolio_mcp.execution import OrderState
 from portfolio_mcp.mandate_runs import MandateRunner
 from portfolio_mcp.mandates import Mandate, MandateError, MandateService
@@ -82,8 +83,12 @@ _SYNCABLE = (
 _RUN_AT = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 
 
-def _run_id(today: date, schedule: "StrategySchedule") -> str:
-    run_id = f"{today}:{schedule.strategy_id}"
+def _run_id(
+    today: date, schedule: "StrategySchedule", tenant: str | None = None
+) -> str:
+    # The legacy owner keeps the historical form so earlier claims still match.
+    prefix = f"{today}:{tenant}" if tenant else f"{today}"
+    run_id = f"{prefix}:{schedule.strategy_id}"
     # Mandate run ids are capped at 64 characters; strategy ids may use all 64.
     return run_id if len(run_id) <= 64 else sha256(run_id.encode()).hexdigest()
 
@@ -251,7 +256,9 @@ class DeskJobStore:
                     self._db.now(),
                 )
             encoded = json.dumps(dict(schedule.params), sort_keys=True)
-            record = session.get(StrategyScheduleRecord, schedule.strategy_id)
+            record = session.get(
+                StrategyScheduleRecord, (self._db.user_id, schedule.strategy_id)
+            )
             if record is None:
                 record = StrategyScheduleRecord(strategy_id=schedule.strategy_id)
                 session.add(record)
@@ -376,7 +383,10 @@ class DeskScheduler:
         self._alerts = alerts or DeskAlerts(database)
 
     async def tick(
-        self, may_start: Callable[[], bool] | None = None, sync_bars: bool = True
+        self,
+        may_start: Callable[[], bool] | None = None,
+        sync_bars: bool = True,
+        trading: bool = True,
     ) -> Detail:
         """Runs every job that is due and has not run today, in schedule order.
 
@@ -424,6 +434,7 @@ class DeskScheduler:
 
         ran: list[Detail] = []
         deferred: list[str] = []
+        blocked: list[str] = []
 
         async def once(
             job: str,
@@ -462,6 +473,11 @@ class DeskScheduler:
             due = datetime.combine(
                 today, time.fromisoformat(schedule.run_at), MARKET_TIME_ZONE
             )
+            if not trading:
+                # No usable bars yet: leave it and any pilot unclaimed.
+                if now >= due:
+                    blocked.append(schedule.strategy_id)
+                continue
             await once(
                 "strategy",
                 schedule.strategy_id,
@@ -479,6 +495,8 @@ class DeskScheduler:
         result: Detail = {"status": "ok", "trading_date": today.isoformat(), "ran": ran}
         if deferred:
             result["deferred"] = len(deferred)
+        if blocked:
+            result["trading_blocked"] = len(blocked)
         return result
 
     async def _alert(
@@ -664,7 +682,11 @@ class DeskScheduler:
         runs = [
             await self._run_mandate(
                 mandate,
-                _run_id(today, schedule),
+                _run_id(
+                    today,
+                    schedule,
+                    None if self._db.is_legacy_owner else self._db.user_id,
+                ),
                 weights,
                 schedule.revision,
                 pilot.strategy_id if pilot else None,
@@ -785,6 +807,7 @@ def register_desk_job_routes(
     app: FastAPI,
     services: Callable[[], "UserServices"],
     dispatch: Callable[[], Awaitable[Detail]],
+    manual: Callable[[str], Awaitable[Detail]],
 ) -> None:
     # The scheduler calls GET with the cron secret: it names no user and gets
     # back only aggregate counts. A signed-in user may run their own desk by POST.
@@ -796,8 +819,18 @@ def register_desk_job_routes(
         return await dispatch()
 
     @app.post(CRON_ROUTE)
-    async def tick(_: Annotated[Principal, Depends(require_browser)]) -> Detail:
-        return await services().scheduler.tick()
+    async def tick(
+        principal: Annotated[Principal, Depends(require_browser)],
+    ) -> Detail:
+        if principal.user_id is None:
+            raise HTTPException(status_code=503, detail="No signed-in user")
+        try:
+            return await manual(principal.user_id)
+        except PausedError:
+            raise HTTPException(
+                status_code=409,
+                detail="Scheduled jobs are paused; turn on Desk automation first",
+            ) from None
 
     @app.get("/api/jobs/runs")
     async def job_runs(trading_date: date | None = None) -> Detail:

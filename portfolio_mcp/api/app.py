@@ -2,7 +2,7 @@ import asyncio
 import os
 import re
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
@@ -450,7 +450,11 @@ def create_app(
         if not preferences.email_alerts_enabled or reference is None or user is None:
             return None
         return VerifiedEmailSender(
-            mail_transport, contact_directory, user.subject, reference
+            mail_transport,
+            contact_directory,
+            user.subject,
+            reference,
+            preferences.destination_since,
         )
 
     def build_services(db: ScopedDatabase) -> UserServices:
@@ -693,16 +697,15 @@ def create_app(
         return build_services(database.for_user(user_id))
 
     async def run_user(
-        user_id: str, day: MarketDay, now: datetime, may_start: MayStart
-    ) -> list[tuple[str, str]]:
-        result = await services_for(user_id).scheduler.tick(
-            may_start=may_start, sync_bars=False
+        user_id: str, day: MarketDay, now: datetime, may_start: MayStart, trading: bool
+    ) -> dict[str, object]:
+        return await services_for(user_id).scheduler.tick(
+            may_start=may_start, sync_bars=False, trading=trading
         )
-        ran = result.get("ran")
-        runs = ran if isinstance(ran, list) else []
-        return [(str(run["job"]), str(run["status"])) for run in runs]
 
     cursor = DispatchCursorStore(database)
+    # Longer than the hosted 60 second cutoff, so a killed sync is retried.
+    BAR_SYNC_LEASE = timedelta(seconds=90)
 
     async def sync_market_data(
         day: MarketDay, now: datetime, may_start: MayStart
@@ -710,23 +713,33 @@ def create_app(
         premarket = datetime.combine(day.today, PREMARKET, MARKET_TIME_ZONE)
         if daily_bar_provider is None or now < premarket:
             return None
-        claimed = cursor.claim_bar_sync(day.today)
-        if claimed is False:
+        claim = cursor.claim_bar_sync(day.today, BAR_SYNC_LEASE)
+        if claim == "done":
             return None
-        previous = claimed if isinstance(claimed, date) else None
+        if claim == "busy":
+            return "busy"
         try:
-            await asyncio.to_thread(
+            result = await asyncio.to_thread(
                 backfill_daily_bars,
                 database,
                 daily_bar_provider,
                 day.previous - BAR_LOOKBACK,
                 day.previous,
+                keep_going=may_start,
             )
         except Exception as error:
-            cursor.release_bar_sync(day.today, previous)
+            cursor.release_bar_sync()
             # Recorded only: the owner's own run delivers it within its budget.
             alert_owner(day.today, "sync_bars", type(error).__name__)
             raise
+        if not result.complete:
+            cursor.release_bar_sync()
+            return "deferred"
+        if result.missing_symbols:
+            cursor.release_bar_sync()
+            alert_owner(day.today, "sync_bars", "missing_bars")
+            return "incomplete"
+        cursor.finish_bar_sync(day.today)
         return "ok"
 
     def alert_owner(today: date, job: str, code: str) -> DeskAlerts | None:
@@ -809,7 +822,7 @@ def create_app(
     )
     register_memo_routes(app, lambda: svc().memos)
     register_mandate_routes(app, svc)
-    register_desk_job_routes(app, svc, dispatcher.tick)
+    register_desk_job_routes(app, svc, dispatcher.tick, dispatcher.tick_user)
     register_desk_view_routes(app, svc, strategies)
 
     @app.post("/api/connections/snaptrade/portal")

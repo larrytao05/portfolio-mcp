@@ -1,11 +1,15 @@
+import sqlite3
+from datetime import UTC, date, datetime, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 
+from alembic import command
 from portfolio_mcp.admission import AdmissionPolicy
 from portfolio_mcp.alert_recipients import VerifiedContact
 from portfolio_mcp.api import create_app
 from portfolio_mcp.auth import require_user
-from portfolio_mcp.database import Database
+from portfolio_mcp.database import Database, _alembic_config
 from portfolio_mcp.desk_preferences import (
     DeskPreferenceStore,
     DispatchCursorStore,
@@ -156,3 +160,44 @@ def test_dispatch_cursor_persists_the_last_served_user(tmp_path) -> None:
     cursor.mark_served("user-1")
     cursor.mark_served("user-2")
     assert DispatchCursorStore(database).last_served() == "user-2"
+
+
+def test_a_killed_bar_sync_is_retried_after_its_lease(tmp_path) -> None:
+    now = {"at": datetime(2026, 12, 15, 14, 0, tzinfo=UTC)}
+    url = f"sqlite:///{tmp_path / 'portfolio.db'}"
+    cursor = DispatchCursorStore(Database(url, clock=lambda: now["at"]))
+    day, lease = date(2026, 12, 15), timedelta(seconds=90)
+
+    assert cursor.claim_bar_sync(day, lease) == "claimed"
+    # The claimant was killed before finishing or releasing.
+    assert cursor.claim_bar_sync(day, lease) == "busy"
+    now["at"] += timedelta(seconds=91)
+    assert cursor.claim_bar_sync(day, lease) == "claimed"
+    cursor.finish_bar_sync(day)
+    assert cursor.claim_bar_sync(day, lease) == "done"
+    assert cursor.claim_bar_sync(day + timedelta(days=1), lease) == "claimed"
+
+
+def test_the_migration_carries_forward_todays_bar_sync(tmp_path) -> None:
+    path = tmp_path / "legacy.sqlite"
+    config = _alembic_config(f"sqlite:///{path}")
+    command.upgrade(config, "20261214_0032")
+    stamp = datetime(2026, 12, 15, 13, 30, tzinfo=UTC).isoformat()
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "INSERT INTO users (id, issuer, subject, enabled, is_legacy_owner, "
+            "created_at) VALUES ('u1', 'https://clerk', 'larry', 1, 1, ?)",
+            (stamp,),
+        )
+        for day, status in (("2026-12-14", "ok"), ("2026-12-15", "failed")):
+            connection.execute(
+                "INSERT INTO desk_job_runs (user_id, trading_date, job, key, "
+                "scheduled_for, started_at, status, detail_json) "
+                "VALUES ('u1', ?, 'sync_bars', '', ?, ?, ?, '{}')",
+                (day, stamp, stamp, status),
+            )
+    command.upgrade(config, "head")
+    with sqlite3.connect(path) as connection:
+        assert connection.execute(
+            "SELECT name, bars_synced_on FROM desk_dispatch_cursor"
+        ).fetchall() == [("desk_tick", "2026-12-14")]

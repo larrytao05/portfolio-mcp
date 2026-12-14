@@ -2,7 +2,14 @@ import asyncio
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 
-from portfolio_mcp.desk_dispatch import DeskDispatcher, MarketDay, rotation
+import pytest
+
+from portfolio_mcp.desk_dispatch import (
+    DeskDispatcher,
+    MarketDay,
+    PausedError,
+    rotation,
+)
 from portfolio_mcp.market_calendar import MARKET_TIME_ZONE, MarketSession
 
 TODAY = date(2026, 12, 15)
@@ -67,14 +74,17 @@ class Runner:
         self.fail = fail
         self.served: list[str] = []
         self.days: list[MarketDay] = []
+        self.trading: list[bool] = []
 
-    async def __call__(self, user_id, day, now, may_start):
+    async def __call__(self, user_id, day, now, may_start, trading):
         self.days.append(day)
+        self.trading.append(trading)
         self.clock.now += self.cost
         if user_id in self.fail:
             raise TimeoutError("slow broker for secret-strategy")
         self.served.append(user_id)
-        return [("strategy", "ok"), ("refresh", "ok")] if may_start() else []
+        jobs = [("strategy", "ok"), ("refresh", "ok")] if may_start() else []
+        return {"ran": [{"job": job, "status": status} for job, status in jobs]}
 
 
 def users_of(result: dict[str, object]) -> dict[str, int]:
@@ -216,9 +226,9 @@ def test_shared_sync_runs_once_before_users() -> None:
         order.append("sync")
         return "ok"
 
-    async def run_user(user_id, day, now, may_start):
+    async def run_user(user_id, day, now, may_start, trading):
         order.append(user_id)
-        return []
+        return {"ran": []}
 
     result = asyncio.run(
         dispatcher(
@@ -228,3 +238,49 @@ def test_shared_sync_runs_once_before_users() -> None:
 
     assert order == ["sync", "a", "b"]
     assert result["jobs"] == {"sync_bars": {"ok": 1}}
+
+
+@pytest.mark.parametrize("outcome", ["failed", "incomplete", "busy", "deferred"])
+def test_unready_shared_data_still_serves_users_without_trading(outcome) -> None:
+    clock = Clock()
+    runner = Runner(clock)
+
+    async def sync(day, now, may_start) -> str:
+        if outcome == "failed":
+            raise TimeoutError("bars down")
+        return outcome
+
+    result = asyncio.run(
+        dispatcher(
+            Users(["a", "b"]), Cursor(), runner, clock, sync_market_data=sync
+        ).tick()
+    )
+
+    assert runner.served == ["a", "b"]
+    assert runner.trading == [False, False]
+    jobs = result["jobs"]
+    assert isinstance(jobs, dict) and jobs["sync_bars"] == {outcome: 1}
+
+
+def test_ready_shared_data_lets_users_trade() -> None:
+    clock = Clock()
+    runner = Runner(clock)
+
+    async def sync(day, now, may_start) -> str | None:
+        return None
+
+    asyncio.run(
+        dispatcher(Users(["a"]), Cursor(), runner, clock, sync_market_data=sync).tick()
+    )
+
+    assert runner.trading == [True]
+
+
+def test_a_paused_user_cannot_tick_by_hand() -> None:
+    clock = Clock()
+    runner = Runner(clock)
+    paused = dispatcher(Users([], drop=frozenset({"a"})), Cursor(), runner, clock)
+
+    with pytest.raises(PausedError):
+        asyncio.run(paused.tick_user("a"))
+    assert runner.served == []

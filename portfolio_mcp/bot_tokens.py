@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -233,11 +233,15 @@ class CreateBotTokenRequest(BaseModel):
 
 
 def register_bot_token_routes(app: FastAPI, store: Callable[[], BotTokenStore]) -> None:
-    @app.get("/api/bot-tokens")
+    from portfolio_mcp.auth import require_browser
+
+    browser_only = [Depends(require_browser)]
+
+    @app.get("/api/bot-tokens", dependencies=browser_only)
     async def list_bot_tokens() -> dict[str, object]:
         return {"bot_tokens": [token.to_dict() for token in store().all()]}
 
-    @app.post("/api/bot-tokens", status_code=201)
+    @app.post("/api/bot-tokens", status_code=201, dependencies=browser_only)
     async def create_bot_token(body: CreateBotTokenRequest) -> dict[str, object]:
         try:
             created, token = store().create(body.name, body.role)
@@ -245,14 +249,14 @@ def register_bot_token_routes(app: FastAPI, store: Callable[[], BotTokenStore]) 
             raise HTTPException(status_code=409, detail=str(error)) from error
         return {"bot_token": created.to_dict(), "token": token}
 
-    @app.post("/api/bot-tokens/{token_id}/revoke")
+    @app.post("/api/bot-tokens/{token_id}/revoke", dependencies=browser_only)
     async def revoke_bot_token(token_id: str) -> dict[str, object]:
         revoked = store().revoke(token_id)
         if revoked is None:
             raise HTTPException(status_code=404, detail="Bot token not found")
         return {"bot_token": revoked.to_dict()}
 
-    @app.get("/api/bot-token-calls")
+    @app.get("/api/bot-token-calls", dependencies=browser_only)
     async def list_bot_token_calls(
         limit: int = Query(default=100, ge=1, le=500),
         before_id: int | None = Query(default=None, ge=1),
