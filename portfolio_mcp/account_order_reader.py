@@ -3,8 +3,8 @@ from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import select
 
+from portfolio_mcp.alpaca_connections import PaperConnectionResolver
 from portfolio_mcp.alpaca_orders import AlpacaOrder
-from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
 from portfolio_mcp.connection_store import ConnectionStore
 from portfolio_mcp.execution import (
     BrokerOrderSearch,
@@ -16,6 +16,7 @@ from portfolio_mcp.execution import (
     OrderReadProvider,
     OrderState,
 )
+from portfolio_mcp.provider import ProviderError
 from portfolio_mcp.schema import OrderRecord
 from portfolio_mcp.tenancy import ScopedDatabase
 
@@ -39,24 +40,24 @@ class AccountOrderReader:
     def __init__(
         self,
         database: ScopedDatabase,
-        alpaca: AlpacaPortfolioProvider,
+        paper: PaperConnectionResolver,
         fallback: OrderReadProvider | None,
     ):
         self._database = database
         self._routes = ConnectionStore(database)
-        self._alpaca = alpaca
+        self._paper = paper
         self._fallback = fallback
 
     def _reader(self, account_id: str):
         route = self._routes.account_route(account_id)
         if route is None or not route.active or not route.included:
             raise ExecutionError("Account order reader is unavailable")
-        if (
-            route.provider_route == "alpaca"
-            and route.credential_reference == "server_env:alpaca"
-            and route.environment == self._alpaca.trading_environment
-        ):
-            return self._alpaca.order_reader(account_id, route.upstream_account_id)
+        if route.provider_route == "alpaca":
+            try:
+                alpaca = self._paper.provider(route)
+            except ProviderError:
+                raise ExecutionError("Account order reader is unavailable") from None
+            return alpaca.order_reader(account_id, route.upstream_account_id)
         if route.provider_route == "fixture" and self._fallback is not None:
             return None
         raise ExecutionError("Account order reader is unavailable")

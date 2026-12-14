@@ -35,7 +35,8 @@ export function ConnectionsSection() {
     <div>
       <h3>Alpaca paper trading</h3>
       {connections.isSuccess && alpacaAccounts.length === 0 && <p>No Alpaca paper account linked yet. Paste the API key ID and secret from your Alpaca paper dashboard.</p>}
-      {connections.isSuccess && <AlpacaPaperForm key="link" target={null} onDone={linked} />}
+      {connections.isSuccess && configured?.alpaca_paper === false && <p>Account linking is not configured on this server.</p>}
+      {connections.isSuccess && configured?.alpaca_paper !== false && <AlpacaPaperForm key="link" target={null} onDone={linked} />}
       {configured?.snaptrade && <>
         <h3>Schwab and Fidelity</h3><p>SnapTrade configured</p>
         <button type="button" disabled={portalRequest.isPending} onClick={() => portalRequest.mutate(undefined)}>Open connection portal</button>

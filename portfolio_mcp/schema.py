@@ -10,6 +10,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -426,13 +427,34 @@ class ReconciliationGateRecord(Owned, Base):
 
 class ConnectionRecord(Owned, Base):
     __tablename__ = "connections"
-    __table_args__ = (_owner_key("connections"),)
+    __table_args__ = (
+        _owner_key("connections"),
+        UniqueConstraint("upstream_binding", name="uq_connections_upstream_binding"),
+    )
 
     id: Mapped[str] = mapped_column(String(128), primary_key=True)
     provider_route: Mapped[str] = mapped_column(String(32), nullable=False)
     environment: Mapped[str] = mapped_column(String(16), nullable=False)
     credential_reference: Mapped[str] = mapped_column(String(128), nullable=False)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    credential_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    upstream_binding: Mapped[str | None] = mapped_column(String(160), nullable=True)
+
+
+class ConnectionCredentialRecord(Owned, Base):
+    __tablename__ = "connection_credentials"
+    __table_args__ = (
+        _owned_ref(["connection_id"], "connections", "fk_connection_credentials_owner"),
+    )
+
+    connection_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    key_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    nonce: Mapped[bytes] = mapped_column(LargeBinary(12), nullable=False)
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
 
 
 class AccountRouteRecord(Owned, Base):

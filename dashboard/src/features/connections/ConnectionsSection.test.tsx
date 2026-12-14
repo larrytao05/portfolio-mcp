@@ -128,3 +128,11 @@ it("hides SnapTrade actions when the server does not offer them", async () => {
   await screen.findByRole("form", { name: "Link Alpaca paper account" });
   expect(screen.queryByRole("button", { name: "Open connection portal" })).toBeNull();
 });
+
+it("explains when the server cannot store paper keys", async () => {
+  api.getConnections.mockResolvedValue({ configured: { alpaca_paper: false }, accounts: [] });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><ConnectionsSection /></QueryClientProvider>);
+  expect(await screen.findByText("Account linking is not configured on this server.")).toBeTruthy();
+  expect(screen.queryByLabelText("API key ID")).toBeNull();
+});
