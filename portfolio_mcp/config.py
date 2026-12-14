@@ -1,5 +1,5 @@
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Mapping, Self
 
 from portfolio_mcp.provider import ProviderConfigurationError
@@ -95,8 +95,8 @@ class ExecutionSettings:
 
 @dataclass(frozen=True)
 class AlpacaMarketDataSettings:
-    api_key: str
-    secret_key: str
+    api_key: str = field(repr=False)
+    secret_key: str = field(repr=False)
     trading_base_url: str = ALPACA_PAPER_URL
     allow_live: bool = False
 

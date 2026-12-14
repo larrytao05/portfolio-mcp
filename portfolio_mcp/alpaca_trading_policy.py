@@ -6,7 +6,7 @@ from urllib.parse import quote as encode
 
 from portfolio_mcp.alpaca_market_data import AlpacaMarketDataProvider
 from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider, _mapping
-from portfolio_mcp.connection_store import ConnectionStore
+from portfolio_mcp.connection_store import ENCRYPTED, PAPER, ConnectionStore
 from portfolio_mcp.stored_orders import OrderDraft
 from portfolio_mcp.trading_safety import TradeIntent, TradingGuard
 from portfolio_mcp.trading_service import SubmissionCheck, TradingValidationError
@@ -35,7 +35,8 @@ class AlpacaTradingPolicy:
             or not route.active
             or not route.included
             or not route.trade_enabled
-            or route.credential_reference != "server_env:alpaca"
+            or route.credential_reference != ENCRYPTED
+            or route.environment != PAPER
         ):
             raise TradingValidationError(
                 "account_route_unavailable", "The account is not enabled for trading"

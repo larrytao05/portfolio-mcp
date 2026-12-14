@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 import argparse
+import base64
 import json
 import os
+import secrets
 import shutil
 import signal
 import socket
@@ -52,6 +54,9 @@ def environment(run_dir, *, paper_credentials=None, database="portfolio.sqlite")
             MARKET_DATA_PROVIDER="alpaca",
             ALPACA_TRADING_BASE_URL="https://paper-api.alpaca.markets",
             ALPACA_ALLOW_LIVE="false",
+            CREDENTIAL_ENCRYPTION_KEY=base64.b64encode(
+                secrets.token_bytes(32)
+            ).decode(),
         )
     return env
 
@@ -141,7 +146,7 @@ def api_request(api, path, method, payload=None):
 def paper_account(api):
     connections = json.loads(get(f"{api}/api/connections"))
     if connections["configured"] != {
-        "alpaca": True,
+        "alpaca_paper": True,
         "snaptrade": False,
         "fixture": False,
     }:
@@ -161,8 +166,16 @@ def paper_account(api):
     return accounts[0]
 
 
-def prepare_paper(api):
-    api_request(api, "/api/connections/alpaca", "POST")
+def prepare_paper(api, paper_credentials):
+    api_request(
+        api,
+        "/api/connections/alpaca/paper",
+        "POST",
+        {
+            "api_key": paper_credentials["ALPACA_PAPER_API_KEY"],
+            "secret_key": paper_credentials["ALPACA_PAPER_SECRET_KEY"],
+        },
+    )
     account = paper_account(api)
     refresh = api_request(api, "/api/refresh", "POST")["refresh"]
     if refresh["status"] != "success":
@@ -416,7 +429,7 @@ def start(history, paper_credentials=None, simulated=False):
                     ) from None
                 time.sleep(0.3)
         if paper:
-            prepare_paper(api)
+            prepare_paper(api, paper_credentials)
             doctor(state)
         print(f"DASHBOARD_URL=http://127.0.0.1:{state['dashboard_port']}")
         if simulated:

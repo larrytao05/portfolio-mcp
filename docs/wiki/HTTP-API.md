@@ -25,7 +25,8 @@ before trying requests from the interactive docs.
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /connections`, `POST /connections/{provider_route}` | Inspect account routes or connect a configured provider. |
+| `GET /connections`, `POST /connections/{provider_route}` | Inspect your own account routes or connect a configured non-Alpaca provider. |
+| `POST /connections/alpaca/paper`, `PUT /connections/{connection_id}/credentials` | Browser only. Link your Alpaca paper account with `api_key` and `secret_key`, or replace its keys with the current `credential_version` as `version`. Keys are checked read-only against Alpaca paper, stored encrypted and never returned; trading starts off. 422 rejected keys, 409 already linked or changed, 429 rate limited, 503 Alpaca or encryption unavailable. |
 | `POST /connections/snaptrade/portal` | Request a SnapTrade connection or reconnect URL. |
 | `POST /connections/{connection_id}/reactivate`, `POST /connections/{connection_id}/disconnect` | Change the local connection state. |
 | `PUT /accounts/{account_id}/connection-settings` | Change either inclusion or trading permission, one at a time, with the current version. |

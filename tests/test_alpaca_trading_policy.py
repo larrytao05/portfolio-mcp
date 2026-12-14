@@ -95,7 +95,7 @@ class Guard:
 
 def setup(tmp_path):
     repo = ConnectionStore(owner_database(f"sqlite:///{tmp_path / 'db.sqlite'}"))
-    repo.save_connection("c", "alpaca", "live", "server_env:alpaca", True)
+    repo.save_connection("c", "alpaca", "paper", "encrypted", True)
     repo.save_account_route("a", "c", "upstream", trade_enabled=True)
     portfolio, market = Portfolio(), Market()
     return (

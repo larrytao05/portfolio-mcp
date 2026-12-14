@@ -65,6 +65,7 @@ def provider(transport):
         "upstream-1",
         transport,
         dispatch_guard=lambda _: None,
+        submit_dispatch=lambda dispatch: dispatch(),
         cancel_dispatch=lambda dispatch: dispatch(),
     )
 
@@ -352,6 +353,7 @@ def test_quote_deadline_and_guard_rechecked_after_account_request():
         "upstream-1",
         transport,
         dispatch_guard=lambda _: None,
+        submit_dispatch=lambda dispatch: dispatch(),
         clock=lambda: clock[0],
     )
     with pytest.raises(ExecutionPreflightError):
@@ -370,6 +372,7 @@ def test_quote_deadline_and_guard_rechecked_after_account_request():
         "upstream-1",
         transport,
         dispatch_guard=blocked,
+        submit_dispatch=lambda dispatch: dispatch(),
         clock=lambda: now,
     )
     with pytest.raises(ExecutionPreflightError):
@@ -394,6 +397,7 @@ def test_guard_delay_cannot_expire_quote_before_post():
         "upstream-1",
         transport,
         dispatch_guard=delayed_guard,
+        submit_dispatch=lambda dispatch: dispatch(),
         clock=lambda: clock[0],
     )
     with pytest.raises(ExecutionPreflightError):
@@ -409,7 +413,7 @@ def test_cancellation_route_change_during_order_read_blocks_delete(tmp_path, cha
     from tests.tenant_support import owner_database
 
     store = ConnectionStore(owner_database(f"sqlite:///{tmp_path / 'routes.sqlite'}"))
-    store.save_connection("live", "alpaca", "live", "server_env:alpaca", True)
+    store.save_connection("live", "alpaca", "paper", "encrypted", True)
     store.save_account_route("canonical-1", "live", "upstream-1", trade_enabled=True)
     route = store.account_route("canonical-1")
     assert route is not None
@@ -459,7 +463,7 @@ def test_cancellation_dispatch_does_not_consult_global_kill_switch(tmp_path):
 
     database = owner_database(f"sqlite:///{tmp_path / 'routes.sqlite'}")
     store = ConnectionStore(database)
-    store.save_connection("live", "alpaca", "live", "server_env:alpaca", True)
+    store.save_connection("live", "alpaca", "paper", "encrypted", True)
     store.save_account_route("canonical-1", "live", "upstream-1", trade_enabled=True)
     route = store.account_route("canonical-1")
     assert route is not None

@@ -10,6 +10,7 @@ from portfolio_mcp.config import (
 )
 from portfolio_mcp.execution import ExecutionProvider, FixtureExecutionProvider
 from portfolio_mcp.fixtures import FixtureMarketDataProvider, FixturePortfolioProvider
+from portfolio_mcp.market_calendar import AlpacaMarketCalendar, MarketCalendar
 from portfolio_mcp.provider import (
     MarketDataProvider,
     PortfolioProvider,
@@ -72,6 +73,19 @@ def create_market_data_provider(
     )
 
 
+def create_market_calendar(
+    market_data: MarketDataProvider,
+    environment: Mapping[str, str] | None = None,
+) -> MarketCalendar | None:
+    if isinstance(market_data, AlpacaMarketDataProvider | FixtureMarketDataProvider):
+        return None
+    try:
+        settings = AlpacaMarketDataSettings.from_environment(environment)
+    except ProviderConfigurationError:
+        return None
+    return AlpacaMarketCalendar(AlpacaMarketDataProvider(settings))
+
+
 def create_database_url(environment: Mapping[str, str] | None = None) -> str:
     source = os.environ if environment is None else environment
     database_url = source.get("PORTFOLIO_DATABASE_URL") or source.get(
@@ -89,24 +103,13 @@ def create_database_url(environment: Mapping[str, str] | None = None) -> str:
 def create_dashboard_providers(
     environment: Mapping[str, str] | None = None,
 ) -> dict[str, PortfolioProvider]:
-    from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
-
     source = os.environ if environment is None else environment
     if source.get("PORTFOLIO_PROVIDER") == "fixture":
         return {"fixture": FixturePortfolioProvider()}
+    # Alpaca accounts come only from each user's own linked paper keys.
     if source.get("PORTFOLIO_PROVIDER") == "alpaca":
-        return {
-            "alpaca": AlpacaPortfolioProvider(
-                AlpacaMarketDataSettings.from_environment(source)
-            )
-        }
+        return {}
     providers: dict[str, PortfolioProvider] = {}
-    try:
-        providers["alpaca"] = AlpacaPortfolioProvider(
-            AlpacaMarketDataSettings.from_environment(source)
-        )
-    except ProviderConfigurationError:
-        pass
     try:
         providers["snaptrade"] = SnapTradeProvider(
             SnapTradeSettings.from_environment(source)

@@ -574,7 +574,26 @@ export type ConnectionAccount = {
   included: boolean;
   trade_enabled: boolean;
   version: number;
+  environment?: string;
+  credential_version?: number;
+  relink_required?: boolean;
 };
+
+export type PaperKeys = { apiKey: string; secretKey: string };
+
+export function linkAlpacaPaper(keys: PaperKeys): Promise<unknown> {
+  return getJson("/api/connections/alpaca/paper", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ api_key: keys.apiKey, secret_key: keys.secretKey }),
+  });
+}
+
+export function replaceConnectionCredentials(connectionId: string, version: number, keys: PaperKeys): Promise<unknown> {
+  return getJson(`/api/connections/${encodeURIComponent(connectionId)}/credentials`, {
+    method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ api_key: keys.apiKey, secret_key: keys.secretKey, version }),
+  });
+}
 
 export function getConnections(): Promise<{ configured: Record<string, boolean>; accounts: ConnectionAccount[] }> {
   return getJson("/api/connections");

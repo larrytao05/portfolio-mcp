@@ -1,7 +1,8 @@
 import asyncio
 import os
+import re
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
@@ -10,14 +11,32 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 
 from portfolio_mcp.account_order_reader import AccountOrderReader
+from portfolio_mcp.alpaca_connections import (
+    PaperConnectionResolver,
+    PaperProviderFactory,
+    credential_binding,
+    paper_provider,
+)
 from portfolio_mcp.alpaca_market_data import AlpacaMarketDataProvider
-from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
+from portfolio_mcp.alpaca_paper_link import (
+    PaperAccountIdentity,
+    PaperCredentialRejectedError,
+    PaperLinkRateLimitedError,
+    PaperLinkUnavailableError,
+    parse_paper_credentials,
+    validate_paper_credentials,
+)
 from portfolio_mcp.alpaca_trading_policy import AlpacaTradingPolicy
 from portfolio_mcp.api.services import UserServices, bind_request, current_services
-from portfolio_mcp.auth import AuthConfigurationError, ClerkVerifier, install_auth
+from portfolio_mcp.auth import (
+    AuthConfigurationError,
+    ClerkVerifier,
+    install_auth,
+    require_browser,
+)
 from portfolio_mcp.authorization_records import McpAuthorizationError
 from portfolio_mcp.backtest.engine import Strategy
 from portfolio_mcp.backtest.rules import RULES_STRATEGY, RulesStrategy
@@ -34,7 +53,17 @@ from portfolio_mcp.bot_tokens import (
 )
 from portfolio_mcp.cancellation_service import CancellationService
 from portfolio_mcp.config import ExecutionSettings, SchwabSettings
-from portfolio_mcp.connection_store import ConnectionBusyError, ConnectionStore
+from portfolio_mcp.connection_store import (
+    AccountRoute,
+    ConnectionBusyError,
+    ConnectionStore,
+    CredentialConflictError,
+)
+from portfolio_mcp.credential_crypto import (
+    CredentialCipher,
+    CredentialUnavailableError,
+    PaperCredentials,
+)
 from portfolio_mcp.database import Database
 from portfolio_mcp.desk_alerts import AlertSender, DeskAlerts
 from portfolio_mcp.desk_jobs import (
@@ -58,6 +87,7 @@ from portfolio_mcp.mandates import MandateService
 from portfolio_mcp.market_calendar import (
     AlpacaMarketCalendar,
     MarketCalendar,
+    UnavailableMarketCalendar,
     WeekdayMarketCalendar,
 )
 from portfolio_mcp.mcp_authorization import McpAuthorizationService
@@ -265,6 +295,36 @@ class ConfirmOrderCancellationRequest(BaseModel):
     confirmed: bool
 
 
+class PaperKeysRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_key: StrictStr = Field(min_length=1, max_length=256)
+    secret_key: StrictStr = Field(min_length=1, max_length=256)
+
+
+class ReplacePaperKeysRequest(PaperKeysRequest):
+    version: int = Field(ge=0)
+
+
+CREDENTIAL_PATHS = re.compile(r"/api/connections/(alpaca/paper|[^/]+/credentials)")
+
+
+def connection_summary(route: AccountRoute, label: str) -> dict[str, object]:
+    return {
+        "account_id": route.account_id,
+        "label": label,
+        "connection_id": route.connection_id,
+        "provider_route": route.provider_route,
+        "environment": route.environment,
+        "active": route.active,
+        "included": route.included,
+        "trade_enabled": route.trade_enabled,
+        "version": route.version,
+        "credential_version": route.credential_version,
+        "relink_required": route.relink_required,
+    }
+
+
 class RefreshOrderRequest(BaseModel):
     mode: Literal["manual", "scheduled"] = "manual"
 
@@ -276,6 +336,14 @@ class UpdateTradingSettingsRequest(BaseModel):
     max_order_notional_usd: str | None
     version: int = Field(ge=0)
     pilot_only: StrictBool | None = None
+
+
+def default_market_calendar(market_data: MarketDataProvider) -> MarketCalendar:
+    if isinstance(market_data, AlpacaMarketDataProvider):
+        return AlpacaMarketCalendar(market_data)
+    if isinstance(market_data, FixtureMarketDataProvider):
+        return WeekdayMarketCalendar()
+    return UnavailableMarketCalendar()
 
 
 def create_app(
@@ -305,11 +373,22 @@ def create_app(
     clerk: ClerkVerifier | None = None,
     fixture_identity: bool = False,
     emergency_stop: Callable[[], bool] = emergency_stop_active,
+    credential_cipher: CredentialCipher | None = None,
+    paper_validator: Callable[[PaperCredentials], Awaitable[PaperAccountIdentity]]
+    | None = None,
+    paper_provider_factory: PaperProviderFactory = paper_provider,
 ) -> FastAPI:
     if fixture_identity and os.environ.get("VERCEL"):
         raise AuthConfigurationError("Fixture identity is refused when hosted")
 
     service_clock = clock or (lambda: datetime.now(UTC))
+    cipher = credential_cipher
+    if cipher is None:
+        try:
+            cipher = CredentialCipher.from_environment()
+        except CredentialUnavailableError:
+            cipher = None
+    validate_paper = paper_validator or validate_paper_credentials
     database = Database(database_url, service_clock)
     users = UserStore(database)
     if fixture_identity:
@@ -338,12 +417,7 @@ def create_app(
         else FixtureExecutionProvider(clock=service_clock)
     )
     resolve_submission_validator(provider, execution, submission_validator)
-    owner_alpaca = sources.get("alpaca")
-    calendar = market_calendar or (
-        AlpacaMarketCalendar(owner_alpaca)
-        if isinstance(owner_alpaca, AlpacaPortfolioProvider)
-        else WeekdayMarketCalendar()
-    )
+    calendar = market_calendar or default_market_calendar(market_data)
     # Schedules may also run a saved rule set through the one rules engine.
     job_strategies = {**strategies, RULES_STRATEGY: RulesStrategy}
     recover_on_reads = submission_service is None
@@ -352,11 +426,16 @@ def create_app(
         # Server-configured providers and the Schwab link belong to the desk
         # owner until each user links their own accounts.
         owner = db.is_legacy_owner
-        user_sources = sources if owner else {}
+        user_sources = (
+            {k: v for k, v in sources.items() if k != "alpaca"} if owner else {}
+        )
         connections = ConnectionStore(db)
+        paper = PaperConnectionResolver(
+            connections, db.user_id, cipher, paper_provider_factory
+        )
         registry = (
-            ProviderRegistry(connections, user_sources)
-            if user_sources or not owner
+            ProviderRegistry(connections, user_sources, paper)
+            if user_sources or not owner or cipher is not None
             else None
         )
         effective_provider = registry or provider
@@ -401,15 +480,21 @@ def create_app(
                 )
             if route.provider_route == "fixture":
                 return execution
-            alpaca = user_sources.get("alpaca")
-            if (
-                route.provider_route == "alpaca"
-                and route.credential_reference == "server_env:alpaca"
-                and isinstance(alpaca, AlpacaPortfolioProvider)
-                and route.environment == alpaca.trading_environment
-            ):
+            if route.provider_route == "alpaca":
+                try:
+                    alpaca = paper.provider(route)
+                except ProviderError:
+                    raise TradingValidationError(
+                        "account_route_unavailable",
+                        "The account connection requires relinking",
+                    ) from None
 
                 def dispatch_guard(command):
+                    if connections.account_route(account_id) != route:
+                        raise TradingValidationError(
+                            "account_route_unavailable",
+                            "The account connection changed",
+                        )
                     decision = trading_guard.evaluate(
                         TradeIntent(
                             command.account_id,
@@ -438,6 +523,9 @@ def create_app(
                     cancel_dispatch=lambda dispatch: connections.dispatch_cancellation(
                         route, dispatch
                     ),
+                    submit_dispatch=lambda dispatch: connections.dispatch_submission(
+                        route, dispatch
+                    ),
                 )
             raise TradingValidationError(
                 "execution_unsupported", "This account cannot submit orders"
@@ -446,11 +534,12 @@ def create_app(
         async def validate_submission(draft, now):
             route = connections.account_route(draft.account_id)
             if route is not None and route.provider_route == "alpaca":
-                alpaca = user_sources.get("alpaca")
-                if (
-                    not isinstance(alpaca, AlpacaPortfolioProvider)
-                    or route.environment != alpaca.trading_environment
-                    or not isinstance(market_data, AlpacaMarketDataProvider)
+                try:
+                    alpaca = paper.provider(route)
+                except ProviderError:
+                    alpaca = None
+                if alpaca is None or not isinstance(
+                    market_data, AlpacaMarketDataProvider
                 ):
                     raise TradingValidationError(
                         "trading_state_unavailable",
@@ -469,11 +558,8 @@ def create_app(
         order_reader = order_read_provider
         if order_reader is None and type(execution) is FixtureExecutionProvider:
             order_reader = execution
-        alpaca_source = user_sources.get("alpaca")
-        if order_read_provider is None and isinstance(
-            alpaca_source, AlpacaPortfolioProvider
-        ):
-            order_reader = AccountOrderReader(db, alpaca_source, order_reader)
+        if order_read_provider is None and cipher is not None:
+            order_reader = AccountOrderReader(db, paper, order_reader)
         submission = (
             submission_service
             if submission_service is not None
@@ -719,8 +805,6 @@ def create_app(
                         )
         else:
             environment = "fixture" if provider_route == "fixture" else "live"
-            if isinstance(source, AlpacaPortfolioProvider):
-                environment = source.trading_environment
             reference = (
                 "fixture"
                 if provider_route == "fixture"
@@ -738,9 +822,7 @@ def create_app(
                     detail="Connection environment differs; use a separate database",
                 ) from None
             for account in accounts:
-                account_id = (
-                    f"alpaca:{account.id}" if provider_route == "alpaca" else account.id
-                )
+                account_id = account.id
                 if svc().connections.account_route(account_id) is None:
                     svc().connections.save_account_route(
                         account_id, provider_route, account.id
@@ -782,6 +864,94 @@ def create_app(
         )
         return {"status": "connected", "trade_permission": "disabled"}
 
+    async def validated_paper_keys(
+        request: PaperKeysRequest,
+    ) -> tuple[CredentialCipher, PaperCredentials, PaperAccountIdentity]:
+        if cipher is None:
+            raise HTTPException(503, "Account linking is not configured")
+        try:
+            credentials = parse_paper_credentials(request.api_key, request.secret_key)
+            identity = await validate_paper(credentials)
+        except PaperCredentialRejectedError:
+            raise HTTPException(
+                422,
+                "Alpaca rejected these keys. Use keys from a paper trading account.",
+            ) from None
+        except PaperLinkRateLimitedError:
+            raise HTTPException(
+                429, "Alpaca is limiting requests; try again shortly"
+            ) from None
+        except PaperLinkUnavailableError:
+            raise HTTPException(
+                503, "Alpaca paper trading is unavailable; try again later"
+            ) from None
+        return cipher, credentials, identity
+
+    def linked_summary(route: AccountRoute | None) -> dict[str, object]:
+        if route is None:
+            raise HTTPException(404, "Connection not found")
+        stored = load_stored_account(svc().db, route.account_id)
+        label = stored.account.label if stored else "Alpaca paper account"
+        return {"connection": connection_summary(route, label)}
+
+    @app.post(
+        "/api/connections/alpaca/paper",
+        status_code=201,
+        dependencies=[Depends(require_browser)],
+    )
+    async def link_alpaca_paper(request: PaperKeysRequest) -> dict[str, object]:
+        key, credentials, identity = await validated_paper_keys(request)
+        user = svc()
+
+        def encrypt(connection_id: str):
+            binding = credential_binding(
+                user.user_id, connection_id, identity.upstream_account_id
+            )
+            return key.encrypt(binding, credentials)
+
+        try:
+            route = await asyncio.to_thread(
+                user.connections.link_paper_account,
+                identity.upstream_account_id,
+                encrypt,
+            )
+        except CredentialConflictError as error:
+            raise HTTPException(409, str(error)) from None
+        return linked_summary(route)
+
+    @app.put(
+        "/api/connections/{connection_id}/credentials",
+        dependencies=[Depends(require_browser)],
+    )
+    async def replace_connection_credentials(
+        connection_id: str, request: ReplacePaperKeysRequest
+    ) -> dict[str, object]:
+        user = svc()
+        if not any(
+            route.connection_id == connection_id and route.provider_route == "alpaca"
+            for route in user.connections.account_routes()
+        ):
+            raise HTTPException(404, "Connection not found")
+        key, credentials, identity = await validated_paper_keys(request)
+
+        def encrypt(connection_id: str):
+            binding = credential_binding(
+                user.user_id, connection_id, identity.upstream_account_id
+            )
+            return key.encrypt(binding, credentials)
+
+        try:
+            route = await asyncio.to_thread(
+                user.connections.store_credentials,
+                connection_id,
+                request.version,
+                identity.upstream_account_id,
+                encrypt,
+            )
+        except CredentialConflictError as error:
+            raise HTTPException(409, str(error)) from None
+        return linked_summary(route)
+
     @app.post("/api/connections/{connection_id}/disconnect")
     async def disconnect_connection(connection_id: str) -> dict[str, object]:
         if not await asyncio.to_thread(
@@ -795,24 +965,16 @@ def create_app(
         routes = svc().connections.account_routes()
         return {
             "configured": {
-                key: key in svc().sources for key in ("alpaca", "snaptrade", "fixture")
+                "alpaca_paper": cipher is not None,
+                **{key: key in svc().sources for key in ("snaptrade", "fixture")},
             },
             "accounts": [
-                {
-                    "account_id": route.account_id,
-                    "label": (
-                        stored.account.label
-                        if (stored := load_stored_account(svc().db, route.account_id))
-                        else "Account awaiting refresh"
-                    ),
-                    "connection_id": route.connection_id,
-                    "provider_route": route.provider_route,
-                    "environment": route.environment,
-                    "active": route.active,
-                    "included": route.included,
-                    "trade_enabled": route.trade_enabled,
-                    "version": route.version,
-                }
+                connection_summary(
+                    route,
+                    stored.account.label
+                    if (stored := load_stored_account(svc().db, route.account_id))
+                    else "Account awaiting refresh",
+                )
                 for route in routes
             ],
         }
@@ -1512,6 +1674,10 @@ def create_app(
     async def trading_settings_request_error(
         request: Request, error: RequestValidationError
     ) -> JSONResponse:
+        if CREDENTIAL_PATHS.fullmatch(request.url.path):
+            return JSONResponse(
+                status_code=422, content={"detail": "Enter a valid key ID and secret"}
+            )
         if request.url.path != "/api/trading/settings":
             return await request_validation_exception_handler(request, error)
         return JSONResponse(

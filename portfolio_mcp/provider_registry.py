@@ -2,8 +2,9 @@ from dataclasses import replace
 from datetime import date
 from typing import Literal
 
+from portfolio_mcp.alpaca_connections import PaperConnectionResolver
 from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
-from portfolio_mcp.connection_store import AccountRoute, ConnectionStore
+from portfolio_mcp.connection_store import ENCRYPTED, AccountRoute, ConnectionStore
 from portfolio_mcp.models import (
     Account,
     AccountCapabilities,
@@ -18,6 +19,7 @@ from portfolio_mcp.provider import (
     BrokerOrderProvider,
     CapabilityProvider,
     PortfolioProvider,
+    ProviderError,
     ProviderUnavailableError,
 )
 from portfolio_mcp.snaptrade import SnapTradeProvider
@@ -33,10 +35,14 @@ def _matches_environment(route: AccountRoute, provider: PortfolioProvider) -> bo
 
 class ProviderRegistry:
     def __init__(
-        self, repository: ConnectionStore, providers: dict[str, PortfolioProvider]
+        self,
+        repository: ConnectionStore,
+        providers: dict[str, PortfolioProvider],
+        paper: PaperConnectionResolver | None = None,
     ) -> None:
         self._repository = repository
-        self._providers = providers
+        self._providers = {k: v for k, v in providers.items() if k != "alpaca"}
+        self._paper = paper
 
     def _route(self, account_id: str) -> AccountRoute:
         route = self._repository.account_route(account_id)
@@ -44,8 +50,16 @@ class ProviderRegistry:
             raise AccountNotFoundError("Account is not available")
         return route
 
+    def _current(self, route: AccountRoute) -> None:
+        if route.provider_route == "alpaca" and self._paper is not None:
+            self._paper.require_current(route)
+
     def get_portfolio_provider(self, account_id: str) -> PortfolioProvider:
         route = self._route(account_id)
+        if route.provider_route == "alpaca":
+            if self._paper is None:
+                raise ProviderUnavailableError("Alpaca connection requires relinking")
+            return self._paper.provider(route)
         provider = self._providers.get(route.provider_route)
         if provider is None:
             raise ProviderUnavailableError("Account provider is not configured")
@@ -85,12 +99,24 @@ class ProviderRegistry:
                 "No included connected accounts are available"
             )
         result: list[Account] = []
-        provider_routes = sorted({r.provider_route for r in routes})
+        for route in routes:
+            if (
+                route.provider_route != "alpaca"
+                or route.credential_reference != ENCRYPTED
+            ):
+                continue
+            try:
+                result.append(await self._paper_account(route))
+            except ProviderError:
+                result.append(
+                    Account(route.account_id, "alpaca", "Alpaca paper", "", "USD")
+                )
+        provider_routes = sorted(
+            {r.provider_route for r in routes if r.provider_route != "alpaca"}
+        )
         for provider_route in provider_routes:
             provider = self._providers.get(provider_route)
             if provider is None:
-                if provider_route == "alpaca" and len(provider_routes) > 1:
-                    continue
                 raise ProviderUnavailableError("Account provider is not configured")
             matching_routes = [
                 r
@@ -109,8 +135,19 @@ class ProviderRegistry:
                     raise AccountNotFoundError("Mapped account is unavailable")
                 result.append(replace(account, id=route.account_id))
         if not result:
-            raise ProviderUnavailableError("Alpaca connection environment differs")
+            raise ProviderUnavailableError(
+                "No included connected accounts are available"
+            )
         return result
+
+    async def _paper_account(self, route: AccountRoute) -> Account:
+        provider = self.get_portfolio_provider(route.account_id)
+        accounts = {a.id: a for a in await provider.list_accounts()}
+        self._current(route)
+        account = accounts.get(route.upstream_account_id)
+        if account is None:
+            raise AccountNotFoundError("Mapped account is unavailable")
+        return replace(account, id=route.account_id)
 
     async def get_account_capabilities(
         self, account_ids: list[str]
@@ -118,41 +155,23 @@ class ProviderRegistry:
         result: list[AccountCapabilities] = []
         for account_id in account_ids:
             route = await self._verified_route(account_id)
-            provider = self.get_portfolio_provider(account_id)
-            if not isinstance(provider, CapabilityProvider):
-                result.append(
-                    AccountCapabilities(
-                        account_id,
-                        route.provider_route,
-                        (),
-                        (),
-                        (),
-                        (),
-                        (),
-                        False,
-                        False,
-                        None,
-                        None,
-                        "not_observed",
-                        (
-                            CapabilityBlock(
-                                "capability_unknown", "Trading capability is unknown."
-                            ),
-                        ),
-                        True,
-                    )
-                )
-                continue
-            capabilities = await provider.get_account_capabilities(
-                [route.upstream_account_id]
-            )
-            if (
-                len(capabilities) != 1
-                or capabilities[0].account_id != route.upstream_account_id
-            ):
-                raise ProviderUnavailableError("Account capability is unavailable")
-            result.append(replace(capabilities[0], account_id=account_id))
+            result.append(await self._route_capabilities(route))
         return result
+
+    async def _route_capabilities(self, route: AccountRoute) -> AccountCapabilities:
+        provider = self.get_portfolio_provider(route.account_id)
+        if not isinstance(provider, CapabilityProvider):
+            return _unknown_capabilities(route)
+        capabilities = await provider.get_account_capabilities(
+            [route.upstream_account_id]
+        )
+        self._current(route)
+        if (
+            len(capabilities) != 1
+            or capabilities[0].account_id != route.upstream_account_id
+        ):
+            raise ProviderUnavailableError("Account capability is unavailable")
+        return replace(capabilities[0], account_id=route.account_id)
 
     async def get_broker_orders(
         self,
@@ -167,6 +186,7 @@ class ProviderRegistry:
         history = await provider.get_broker_orders(
             route.upstream_account_id, symbol, status
         )
+        self._current(route)
         if history.account.id != route.upstream_account_id or any(
             order.account_id != route.upstream_account_id for order in history.orders
         ):
@@ -184,6 +204,7 @@ class ProviderRegistry:
         snapshot = await self.get_portfolio_provider(account_id).get_holdings(
             route.upstream_account_id
         )
+        self._current(route)
         if snapshot.account.id != route.upstream_account_id or any(
             position.account_id != route.upstream_account_id
             for position in snapshot.positions
@@ -205,6 +226,7 @@ class ProviderRegistry:
         history = await self.get_portfolio_provider(account_id).get_transactions(
             route.upstream_account_id, start_date, end_date
         )
+        self._current(route)
         if history.account.id != route.upstream_account_id or any(
             transaction.account_id != route.upstream_account_id
             for transaction in history.transactions
@@ -239,3 +261,22 @@ class UnavailableMarketDataProvider:
 
     async def get_quote(self, instrument_id: str) -> Quote:
         raise ProviderUnavailableError("Market data provider is not configured")
+
+
+def _unknown_capabilities(route: AccountRoute) -> AccountCapabilities:
+    return AccountCapabilities(
+        route.account_id,
+        route.provider_route,
+        (),
+        (),
+        (),
+        (),
+        (),
+        False,
+        False,
+        None,
+        None,
+        "not_observed",
+        (CapabilityBlock("capability_unknown", "Trading capability is unknown."),),
+        True,
+    )

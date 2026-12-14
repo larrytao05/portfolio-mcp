@@ -1,7 +1,7 @@
 import asyncio
 import json
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Protocol
 from urllib.error import HTTPError, URLError
@@ -10,6 +10,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
 from portfolio_mcp.config import AlpacaMarketDataSettings
+from portfolio_mcp.market_calendar import calendar_path
 from portfolio_mcp.models import Instrument, Quote
 from portfolio_mcp.provider import (
     InstrumentNotFoundError,
@@ -139,6 +140,9 @@ class AlpacaMarketDataProvider:
         if instrument is None:
             raise InstrumentNotFoundError("Instrument not found")
         return instrument
+
+    async def get_calendar(self, start: date, end: date) -> object:
+        return await self._get(f"{self._base_url}/v2/{calendar_path(start, end)}")
 
     async def get_quote(self, instrument_id: str) -> Quote:
         instrument = await self._instrument(instrument_id)

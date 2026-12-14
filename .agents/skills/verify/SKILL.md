@@ -36,7 +36,9 @@ secrets in the shared secret store; never substitute live keys.
 
 `--paper` pins the sole portfolio provider to Alpaca paper at
 `https://paper-api.alpaca.markets`, disables the live opt-in, and sends the keys
-only to FastAPI, not Vite. It connects and refreshes the paper account, verifies
+only to FastAPI, not Vite, with a throwaway `CREDENTIAL_ENCRYPTION_KEY`. It links
+the paper account through `POST /api/connections/alpaca/paper` (keys stored
+encrypted in the scratch database), refreshes it, verifies
 trading capability, enables that account's trading permission, and initializes
 the new database's safeguards for one share and $500 per order. The existing
 `live_trading_enabled` guard (shown as **Enable live trading**) controls order
