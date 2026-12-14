@@ -18,6 +18,7 @@ from portfolio_mcp.auth import (
 from portfolio_mcp.bootstrap import (
     create_dashboard_providers,
     create_database_url,
+    create_market_calendar,
     create_market_data_provider,
 )
 from portfolio_mcp.config import AlpacaMarketDataSettings
@@ -48,6 +49,7 @@ def build_app() -> FastAPI:
             or providers.get("snaptrade")
             or UnavailablePortfolioProvider(),
             market_data_provider=market_data,
+            market_calendar=create_market_calendar(market_data),
             configured_providers=providers,
             database_url=create_database_url(),
             daily_bar_provider=daily_bars,

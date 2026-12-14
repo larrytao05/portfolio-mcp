@@ -48,7 +48,7 @@ def test_cancellation_and_submission_cannot_both_reserve(tmp_path):
     url = f"sqlite:///{tmp_path / 'orders.sqlite'}"
     database = owner_database(url)
     repository = ConnectionStore(database)
-    repository.save_connection("c", "alpaca", "live", "server_env:alpaca", True)
+    repository.save_connection("c", "alpaca", "paper", "encrypted", True)
     repository.save_account_route("a", "c", "upstream", trade_enabled=True)
     now = datetime(2026, 1, 1, tzinfo=UTC)
     from datetime import timedelta
@@ -182,7 +182,7 @@ def test_dispatch_refuses_concurrent_disconnect_without_holding_database_write_l
 
     database = owner_database(f"sqlite:///{tmp_path / 'dispatch.sqlite'}")
     routes = ConnectionStore(database)
-    routes.save_connection("live", "alpaca", "live", "server_env:alpaca", True)
+    routes.save_connection("live", "alpaca", "paper", "encrypted", True)
     routes.save_account_route("account", "live", "upstream", trade_enabled=True)
     route = routes.account_route("account")
     assert route is not None
@@ -232,7 +232,7 @@ def test_connection_dispatch_lock_is_shared_between_processes(tmp_path):
 
     database_url = f"sqlite:///{tmp_path / 'cross-process.sqlite'}"
     routes = ConnectionStore(owner_database(database_url))
-    routes.save_connection("live", "alpaca", "live", "server_env:alpaca", True)
+    routes.save_connection("live", "alpaca", "paper", "encrypted", True)
     routes.save_account_route("account", "live", "upstream", trade_enabled=True)
     route = routes.account_route("account")
     assert route is not None

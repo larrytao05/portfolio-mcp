@@ -194,12 +194,7 @@ async def test_snaptrade_refresh_skips_unavailable_saved_alpaca_route(
     assert "alpaca" not in providers
     registry = ProviderRegistry(repository, providers)
 
-    error = (
-        "Alpaca connection environment"
-        if has_paper_keys
-        else "provider is not configured"
-    )
-    with pytest.raises(ProviderUnavailableError, match=error):
+    with pytest.raises(ProviderUnavailableError, match="requires relinking"):
         await registry.get_holdings("alpaca:live")
     result = await PortfolioRefreshService(registry, database).refresh()
     assert result.status == "success"

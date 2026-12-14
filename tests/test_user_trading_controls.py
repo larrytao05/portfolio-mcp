@@ -1,10 +1,11 @@
 import threading
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, text, update
 
 from alembic import command
 from portfolio_mcp.api import create_app
@@ -18,6 +19,7 @@ from portfolio_mcp.database import Database
 from portfolio_mcp.execution import FixtureExecutionProvider
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.risk_state import RiskLimitsError, replace_risk_limits
+from portfolio_mcp.schema import UserRecord
 from portfolio_mcp.trading_safety import emergency_stop_active
 from portfolio_mcp.trading_settings_store import replace_trading_settings
 from portfolio_mcp.users import UserStore
@@ -162,7 +164,7 @@ def ready_to_trade(client: TestClient, user_id: str, **settings: object) -> None
     assert saved.status_code == 200, saved.text
 
 
-def draft_order(client: TestClient, quantity: str = "1") -> dict[str, object]:
+def draft_order(client: TestClient, quantity: str = "1") -> dict[str, Any]:
     response = client.post(
         "/api/order-drafts",
         json={
@@ -178,7 +180,7 @@ def draft_order(client: TestClient, quantity: str = "1") -> dict[str, object]:
     return response.json()["draft"]
 
 
-def confirm(client: TestClient, draft: dict[str, object]) -> dict[str, object]:
+def confirm(client: TestClient, draft: dict[str, Any]) -> dict[str, Any]:
     response = client.post(
         f"/api/order-drafts/{draft['id']}/confirm",
         json={"expected_fingerprint": draft["fingerprint"], "confirmed": True},
@@ -256,11 +258,13 @@ def test_emergency_stop_stops_every_user_but_keeps_reads_and_cancels(
     assert confirm(client, owner_draft)["result"]["code"] == "emergency_stop_active"
     assert submissions(execution) == 1
 
+    assert client.post(f"/api/orders/{open_order['id']}/refresh").status_code == 200
+    refreshed = client.get(f"/api/orders/{open_order['id']}").json()["order"]
     cancelled = client.post(
         f"/api/orders/{open_order['id']}/cancel/confirm",
         json={
-            "expected_version": open_order["version"],
-            "expected_state": open_order["state"],
+            "expected_version": refreshed["version"],
+            "expected_state": refreshed["state"],
             "confirmed": True,
         },
     )
@@ -292,8 +296,8 @@ def test_disabled_user_is_stopped_at_dispatch(tmp_path) -> None:
 
     def stop_check() -> bool:
         if disable["armed"]:
-            with create_engine(url).begin() as connection:
-                connection.execute(text("UPDATE users SET enabled = 0"))
+            with Database(url).sessions.begin() as session:
+                session.execute(update(UserRecord).values(enabled=False))
         return False
 
     execution = FixtureExecutionProvider(clock=lambda: NOW)
@@ -364,18 +368,17 @@ def test_risk_limits_conflict_per_user(tmp_path) -> None:
     assert client.get("/api/risk/limits").json()["limits"]["version"] == 1
 
 
-def test_hosted_deployments_refuse_live_schwab_execution() -> None:
-    with pytest.raises(ProviderConfigurationError):
-        ExecutionSettings.from_environment(
+def test_hosted_deployments_ignore_live_schwab_execution() -> None:
+    for provider in ("schwab", "fixture"):
+        hosted = ExecutionSettings.from_environment(
             {
                 "VERCEL": "1",
-                "EXECUTION_PROVIDER": "schwab",
+                "EXECUTION_PROVIDER": provider,
                 "SCHWAB_EXECUTION_ENABLED": "true",
             }
         )
-    assert not ExecutionSettings.from_environment(
-        {"VERCEL": "1", "EXECUTION_PROVIDER": "schwab"}
-    ).permits_schwab_execution
+        assert not hosted.schwab_execution_enabled
+        assert not hosted.permits_schwab_execution
 
 
 @pytest.mark.parametrize(

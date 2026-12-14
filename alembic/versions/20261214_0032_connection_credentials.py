@@ -18,7 +18,7 @@ LEGACY_PAPER_ROUTES = (
 )
 
 
-def _reserve_legacy_paper_bindings() -> None:
+def _refuse_ambiguous_legacy_paper_links() -> None:
     bind = op.get_bind()
     ambiguous = bind.scalar(
         sa.text(
@@ -37,6 +37,9 @@ def _reserve_legacy_paper_bindings() -> None:
         raise RuntimeError(
             "Legacy Alpaca paper links are ambiguous; resolve them before upgrading"
         )
+
+
+def _reserve_legacy_paper_bindings() -> None:
     op.execute(
         "UPDATE connections SET upstream_binding = 'alpaca:paper:' || ("
         "SELECT r.upstream_account_id FROM account_routes r "
@@ -49,6 +52,7 @@ def _reserve_legacy_paper_bindings() -> None:
 
 
 def upgrade() -> None:
+    _refuse_ambiguous_legacy_paper_links()
     with op.batch_alter_table("connections") as batch_op:
         batch_op.add_column(
             sa.Column(

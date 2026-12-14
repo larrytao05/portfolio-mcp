@@ -17,6 +17,12 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
 from portfolio_mcp.api.app import create_app  # noqa: E402
+from portfolio_mcp.auth import (  # noqa: E402
+    ClerkClaims,
+    ClerkSessionError,
+    ClerkSettings,
+    ClerkVerifier,
+)
 from portfolio_mcp.connection_store import ConnectionStore  # noqa: E402
 from portfolio_mcp.database import Database  # noqa: E402
 from portfolio_mcp.execution import (  # noqa: E402
@@ -40,6 +46,7 @@ from portfolio_mcp.trading_service import fixture_submission_validator  # noqa: 
 from portfolio_mcp.trading_settings_store import (  # noqa: E402
     replace_trading_settings,
 )
+from portfolio_mcp.users import UserStore  # noqa: E402
 
 NY = ZoneInfo("America/New_York")
 DAY = date(2026, 9, 11)
@@ -191,12 +198,31 @@ def mandate(symbol: str) -> dict:
     }
 
 
+class OwnerSession(ClerkVerifier):
+    token = "eyJreplay.owner.session"
+
+    def __init__(self, issuer: str, subject: str) -> None:
+        super().__init__(
+            ClerkSettings(issuer, frozenset({"http://testserver"}), subject),
+            lambda url: {"keys": []},
+        )
+        self._claims = ClerkClaims(issuer, subject, "sess_replay_owner")
+
+    def verify(self, token: str) -> ClerkClaims:
+        if token != self.token:
+            raise ClerkSessionError("Invalid session token")
+        return self._claims
+
+
 def replay(scratch: Path, kill_switch: bool = False) -> dict:
     clock, calendar = FakeClock(), FakeAlpacaCalendar()
     provider = FixturePortfolioProvider()
     broker = FakeBroker(scenario="accepted_then_unknown", clock=clock)
     sender = FakeSender()
     database_url = f"sqlite:///{scratch / 'desk.sqlite'}"
+    database = fixture_owner(Database(database_url, clock))
+    owner_user = UserStore(database.base).legacy_owner()
+    assert owner_user is not None
     client = TestClient(
         create_app(
             provider,
@@ -206,7 +232,7 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
             order_read_provider=broker,
             database_url=database_url,
             clock=clock,
-            fixture_identity=True,
+            clerk=OwnerSession(owner_user.issuer, owner_user.subject),
             cron_secret="replay-cron-secret",
             market_calendar=AlpacaMarketCalendar(calendar),
             daily_bar_provider=FakeBars(),
@@ -214,8 +240,7 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
             alert_sender=sender,
         )
     )
-    owner = {}
-    database = fixture_owner(Database(database_url, clock))
+    owner = {"Authorization": f"Bearer {OwnerSession.token}"}
     routes = ConnectionStore(database)
     routes.save_connection("fixture", "fixture", "fixture", "fixture", True)
     routes.save_account_route(ACCOUNT, "fixture", ACCOUNT, trade_enabled=True)

@@ -21,7 +21,6 @@ const clerk = vi.hoisted(() => ({
 const api = vi.hoisted(() => ({
   getOwnerSession: vi.fn(),
   setSessionTokenGetter: vi.fn(),
-  signOutOwner: vi.fn(),
 }));
 
 vi.mock("@clerk/react", () => ({
@@ -56,7 +55,6 @@ function Private() {
 beforeEach(() => {
   Object.values(api).forEach((mock) => mock.mockReset());
   privateData.mockReset();
-  api.signOutOwner.mockResolvedValue({ authenticated: false });
   api.getOwnerSession.mockResolvedValue({
     login_required: true,
     authenticated: true,
@@ -75,18 +73,6 @@ test("waits for Clerk and shows sign-in when signed out", () => {
   view.rerender(<ClerkGate>Private portfolio</ClerkGate>);
   expect(screen.getByText("Clerk sign-in")).toBeTruthy();
   expect(api.setSessionTokenGetter).toHaveBeenLastCalledWith(null);
-  expect(api.signOutOwner).toHaveBeenCalled();
-});
-
-test("admitted sessions leave any legacy owner cookie alone until sign-out", async () => {
-  clerk.auth = signedIn("user_a", "sess_1");
-  const view = render(<ClerkGate>Private portfolio</ClerkGate>);
-  expect(await screen.findByText("Private portfolio")).toBeTruthy();
-  expect(api.signOutOwner).not.toHaveBeenCalled();
-  clerk.auth = { ...clerk.auth, isSignedIn: false, userId: null, sessionId: null };
-  view.rerender(<ClerkGate>Private portfolio</ClerkGate>);
-  expect(screen.getByText("Clerk sign-in")).toBeTruthy();
-  expect(api.signOutOwner).toHaveBeenCalledTimes(1);
 });
 
 test("admitted sessions see the dashboard with a session-bound token", async () => {
