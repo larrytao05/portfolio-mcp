@@ -13,6 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from portfolio_mcp.admission import AdmissionPolicy
 from portfolio_mcp.bot_tokens import CRON_ROUTE, BotTokenAuthenticator, bot_may_call
 from portfolio_mcp.owner_login import OPEN_PATHS, OwnerLogin, cross_site
 from portfolio_mcp.users import UserStore
@@ -256,7 +257,9 @@ def install_auth(
     owner_token: str | None = None,
     cron_secret: str | None = None,
     clerk: ClerkVerifier | None = None,
+    admission: AdmissionPolicy | None = None,
 ) -> None:
+    policy = admission or AdmissionPolicy.from_environment()
     sign_in_required = owner_login is not None or clerk is not None
 
     def owner_id() -> str | None:
@@ -275,15 +278,22 @@ def install_auth(
             return _error(503, "auth_unavailable", "Sign-in is temporarily unavailable")
         except ClerkSessionError:
             return _error(401, "invalid_session", "Sign in again")
-        if claims.subject != clerk.settings.owner_subject:
-            return _error(403, "not_invited", "This account has not been invited")
+        if not policy.configured:
+            return _error(503, "admission_not_configured", "Sign-in is closed")
         user = users.find(claims.issuer, claims.subject)
-        if user is None:
+        if user is None and claims.subject == clerk.settings.owner_subject:
             return _error(
                 503, "owner_binding_missing", "The owner account is not bound yet"
             )
-        if not user.enabled or not user.is_legacy_owner:
-            return _error(403, "not_invited", "This account has not been invited")
+        if user is None and policy.creates_on_first_session:
+            user = await run_in_threadpool(
+                users.admit_open, claims.issuer, claims.subject
+            )
+        if user is not None and not user.enabled:
+            return _error(403, "account_disabled", "This account is disabled")
+        if not policy.admits(user):
+            return _error(403, "awaiting_access", "Awaiting access")
+        assert user is not None
         if user.verified_at is None:
             users.mark_verified(user.id)
         principal = Principal("clerk", user_id=user.id, session_id=claims.session_id)
@@ -304,6 +314,9 @@ def install_auth(
             return _error(
                 403, "bot_token_forbidden", "Bot tokens cannot call this endpoint"
             )
+        if not policy.admits(users.get(token.user_id)):
+            bot_tokens.record_call(token, method, path, route, "denied", 403)
+            return _error(403, "account_disabled", "The bot's owner is not admitted")
         request.state.bot_token = token
         principal = Principal(
             "bot", user_id=token.user_id, token_id=token.id, role=token.role

@@ -8,13 +8,13 @@ from portfolio_mcp.admission import AdmissionPolicy
 @dataclass(frozen=True)
 class User:
     enabled: bool = True
-    invited: bool = False
+    admitted_via: str | None = None
     is_legacy_owner: bool = False
 
 
-OWNER = User(invited=True, is_legacy_owner=True)
-INVITEE = User(invited=True)
-SIGNUP = User()
+OWNER = User(is_legacy_owner=True)
+INVITEE = User(admitted_via="invited")
+SIGNUP = User(admitted_via="open")
 
 
 @pytest.mark.parametrize(
@@ -52,7 +52,9 @@ def test_unknown_configuration_admits_nobody(value) -> None:
 def test_disabled_accounts_are_never_admitted(mode) -> None:
     policy = AdmissionPolicy(mode)
 
-    assert not policy.admits(User(enabled=False, invited=True, is_legacy_owner=True))
+    assert not policy.admits(
+        User(enabled=False, admitted_via="invited", is_legacy_owner=True)
+    )
     assert not policy.admits(None)
 
 

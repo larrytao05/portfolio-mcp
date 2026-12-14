@@ -49,6 +49,7 @@ def test_reads_the_verified_primary_address_server_side() -> None:
     contact = asyncio.run(directory(clerk_user(), seen=seen).primary_contact(SUBJECT))
 
     assert contact == VerifiedContact("idn_1", "larry@example.com")
+    assert contact is not None
     assert contact.masked == "l***@example.com"
     assert seen[0].url.path == f"/v1/users/{SUBJECT}"
     assert seen[0].headers["authorization"] == "Bearer sk_test_fake"

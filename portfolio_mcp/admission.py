@@ -15,7 +15,7 @@ class Admittable(Protocol):
     def enabled(self) -> bool: ...
 
     @property
-    def invited(self) -> bool: ...
+    def admitted_via(self) -> str | None: ...
 
     @property
     def is_legacy_owner(self) -> bool: ...
@@ -52,4 +52,6 @@ class AdmissionPolicy:
             return False
         # Open mode admits only accounts that exist: the first verified session
         # created them, and returning to invited mode keeps unmarked ones out.
-        return user.invited or self.mode == "open"
+        if user.admitted_via == "invited":
+            return True
+        return self.mode == "open" and user.admitted_via == "open"
