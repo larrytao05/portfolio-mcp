@@ -19,6 +19,7 @@ from portfolio_mcp.provider import (
     BrokerOrderProvider,
     CapabilityProvider,
     PortfolioProvider,
+    ProviderError,
     ProviderUnavailableError,
 )
 from portfolio_mcp.snaptrade import SnapTradeProvider
@@ -98,20 +99,12 @@ class ProviderRegistry:
                 "No included connected accounts are available"
             )
         result: list[Account] = []
-        paper_routes = [r for r in routes if r.provider_route == "alpaca"]
-        for route in paper_routes:
+        paper_error: ProviderError | None = None
+        for route in (r for r in routes if r.provider_route == "alpaca"):
             try:
-                provider = self.get_portfolio_provider(route.account_id)
-            except ProviderUnavailableError:
-                if len(paper_routes) == len(routes):
-                    raise
-                continue
-            accounts = {a.id: a for a in await provider.list_accounts()}
-            self._current(route)
-            account = accounts.get(route.upstream_account_id)
-            if account is None:
-                raise AccountNotFoundError("Mapped account is unavailable")
-            result.append(replace(account, id=route.account_id))
+                result.append(await self._paper_account(route))
+            except ProviderError as error:
+                paper_error = paper_error or error
         provider_routes = sorted(
             {r.provider_route for r in routes if r.provider_route != "alpaca"}
         )
@@ -135,11 +128,22 @@ class ProviderRegistry:
                 if account is None:
                     raise AccountNotFoundError("Mapped account is unavailable")
                 result.append(replace(account, id=route.account_id))
+        if not result and paper_error is not None:
+            raise paper_error
         if not result:
             raise ProviderUnavailableError(
                 "No included connected accounts are available"
             )
         return result
+
+    async def _paper_account(self, route: AccountRoute) -> Account:
+        provider = self.get_portfolio_provider(route.account_id)
+        accounts = {a.id: a for a in await provider.list_accounts()}
+        self._current(route)
+        account = accounts.get(route.upstream_account_id)
+        if account is None:
+            raise AccountNotFoundError("Mapped account is unavailable")
+        return replace(account, id=route.account_id)
 
     async def get_account_capabilities(
         self, account_ids: list[str]

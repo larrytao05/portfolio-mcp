@@ -57,15 +57,17 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     linked = op.get_bind().scalar(
-        sa.text(
-            "SELECT count(*) FROM connections WHERE credential_reference = 'encrypted'"
-        )
+        sa.text("SELECT count(*) FROM connection_credentials")
     )
     if linked:
         raise RuntimeError(
             "Disconnect linked paper accounts before downgrading; "
             "the previous schema cannot hold per-user credentials"
         )
+    op.execute(
+        "UPDATE connections SET credential_reference = 'server_env:alpaca' "
+        "WHERE provider_route = 'alpaca' AND credential_reference = 'relink_required'"
+    )
     op.drop_index("ix_connection_credentials_user_id", "connection_credentials")
     op.drop_table("connection_credentials")
     with op.batch_alter_table("connections") as batch_op:
