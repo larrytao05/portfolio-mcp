@@ -492,6 +492,8 @@ def test_downgrade_is_refused_only_while_keys_are_stored(tmp_path) -> None:
     config = _alembic_config(database_module.resolve_database_url(desk.url))
     with pytest.raises(RuntimeError):
         command.downgrade(config, "20261214_0031")
+    # SQLite DDL is not transactional: later revisions stay downgraded.
+    command.upgrade(config, "head")
     desk.as_user(desk.user_a).post(f"/api/connections/{a['connection_id']}/disconnect")
     command.downgrade(config, "20261214_0031")
 
