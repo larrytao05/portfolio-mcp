@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({ getStrategies: vi.fn(), getBacktestRuns: vi.fn()
 const client = vi.hoisted(() => ({ getAccounts: vi.fn() }));
 vi.mock("../../api/client", () => client);
 vi.mock("./strategiesApi", () => api);
+vi.mock("../desk/DeskPreferencesPanel", () => ({ DeskPreferencesPanel: () => null }));
 
 const strategies: Strategy[] = [
   {

@@ -14,6 +14,7 @@ import {
   refreshPortfolio,
 } from "./api/client";
 import { ActivitySection } from "./features/activity/ActivitySection";
+import { BotTokensPanel } from "./features/desk/BotTokensPanel";
 import { ConnectionsSection } from "./features/connections/ConnectionsSection";
 import { AccountsSection } from "./features/accounts/AccountsSection";
 import { MarketDataSection } from "./features/market-data/MarketDataSection";
@@ -211,6 +212,7 @@ export function App() {
           <>
             <ExecutionStatus status={tradingStatus.data} loading={tradingStatus.isPending} unavailable={tradingStatus.isError} />
             <TradingSettingsPanel />
+            <BotTokensPanel />
           </>
         ))}
       </main>
