@@ -587,11 +587,15 @@ def _rows_beyond_owner() -> int:
     return total
 
 
-def downgrade() -> None:
+def refuse_downgrade() -> None:
     if _rows_beyond_owner():
         raise OwnershipMigrationError(
             "Refusing to merge other users' desk data into one shared desk"
         )
+
+
+def downgrade() -> None:
+    refuse_downgrade()
     for name, table, _, _ in _GUARDS:
         drop_guard(name, table)
     if is_postgresql():

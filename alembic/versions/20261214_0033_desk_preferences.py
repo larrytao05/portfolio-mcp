@@ -3,8 +3,9 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
+from alembic.script import Script, ScriptDirectory
 
-from alembic import op
+from alembic import context, op
 
 revision: str = "20261214_0033"
 down_revision: str = "20261214_0032"
@@ -73,8 +74,36 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # SQLite commits these drops even if a lower revision then refuses.
+    for script in _revisions_downgraded_below_this_one():
+        refuse = getattr(script.module, "refuse_downgrade", None)
+        if refuse is not None:
+            refuse()
     op.drop_table("desk_dispatch_cursor")
     op.drop_table("desk_preferences")
     with op.batch_alter_table("users") as batch:
         batch.drop_constraint("ck_users_admitted_via", type_="check")
         batch.drop_column("admitted_via")
+
+
+def _revisions_downgraded_below_this_one() -> list[Script]:
+    scripts = ScriptDirectory.from_config(context.config)
+    below = list(scripts.iterate_revisions(down_revision, "base"))
+    target = context.get_revision_argument()
+    if isinstance(target, tuple):
+        target = target[0] if len(target) == 1 else None
+    if target is None:
+        return below
+    if target.startswith("-") and target[1:].isdigit():
+        return below[: int(target[1:]) - 1]
+    try:
+        destination = scripts.get_revision(target)
+    except Exception:
+        return below
+    if destination is None:
+        return below
+    kept = {
+        script.revision
+        for script in scripts.iterate_revisions(destination.revision, "base")
+    }
+    return [script for script in below if script.revision not in kept]

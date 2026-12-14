@@ -96,7 +96,7 @@ def upgrade() -> None:
     )
 
 
-def downgrade() -> None:
+def refuse_downgrade() -> None:
     linked = op.get_bind().scalar(
         sa.text("SELECT count(*) FROM connection_credentials")
     )
@@ -105,6 +105,10 @@ def downgrade() -> None:
             "Disconnect linked paper accounts before downgrading; "
             "the previous schema cannot hold per-user credentials"
         )
+
+
+def downgrade() -> None:
+    refuse_downgrade()
     op.execute(
         "UPDATE connections SET credential_reference = 'server_env:alpaca' "
         "WHERE provider_route = 'alpaca' AND credential_reference = 'relink_required'"
