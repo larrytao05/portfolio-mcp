@@ -63,6 +63,16 @@ python3 .agents/skills/verify/scripts/verify_dashboard.py start --history
 
 This seeds 43 fictional daily snapshots over the preceding 45 days through the repository's normal snapshot persistence. Two missing dates and one partial-coverage date exercise chart breaks. Two fictional accounts hold `VTI` separately. One UI refresh adds the current day, current positions, and fixture activity. Seeding is setup, not evidence that refresh or the UI works. Test the empty state with an unseeded run.
 
+### Simulated Clerk launch
+
+For the dashboard's Clerk session lifecycle (sign out, switch user, late responses), use:
+
+```sh
+python3 .agents/skills/verify/scripts/verify_dashboard.py start --simulated-clerk
+```
+
+The generated Vite config aliases `@clerk/react` to `dashboard/src/testing/simulatedClerk.tsx`, which shows **Sign in as simulated user A/B** buttons and a **Sign out (simulated user …)** button. The bearer `sim:<user>:<session>` reaches `SIM_PROXY_URL`. That proxy sends A to the main fixture API and B to a second fixture API with its own empty SQLite desk. It answers callers without a session with 401 and logs every call as JSON lines to `SIM_REQUEST_LOG`. To delay one of A's responses, run `curl -X POST SIM_PROXY_URL/__sim/delay -d '{"user":"sim_user_a","path_prefix":"/api/refresh","seconds":10}'`; add `"count": N` to delay N calls, and `"error": "invalid_session", "status": 401` to replace the delayed response with that error. This is not a real Clerk sign-in, and the real API would still refuse B; it proves only browser-side session isolation.
+
 Startup failures automatically stop verified child processes, remove scratch data, and retain the failure reason/logs in `EVIDENCE_DIR`. If local port binding or browser access is blocked, record `BLOCKED`; do not substitute a static mock page or report browser verification as passed.
 
 ## Doctor
@@ -140,7 +150,7 @@ The helper checks the saved checkout/run paths and process creation stamps, sign
 
 ## Helpers
 
-- `scripts/verify_dashboard.py`: executable `start [--history | --paper]`, `doctor RUN_DIR`, and `cleanup RUN_DIR` commands above. Requires Python 3.12+, Node, locked project dependencies, and `lsof` on macOS/Linux.
+- `scripts/verify_dashboard.py`: executable `start [--history | --paper | --simulated-clerk]`, `doctor RUN_DIR`, and `cleanup RUN_DIR` commands above. Requires Python 3.12+, Node, locked project dependencies, and `lsof` on macOS/Linux.
 - `scripts/check_mandates.py RUN_DIR`: risk limits and mandates on a fixture run. See [Risk limits and mandates](features/mandates.md).
 - `scripts/postgres_suite.py`: runs `uv run pytest` against a throwaway Postgres container; required for persistence or migration changes. `scripts/hosted_login_check.py URL`: read-only proof that a hosted deployment refuses callers without a Clerk session. See [Hosting](features/hosting.md).
 - `scripts/check_bot_tokens.py`: executable `RUN_DIR` check for [bot tokens](features/bot-tokens.md) against a running fixture run. Creates and revokes its own tokens in the isolated database only.
