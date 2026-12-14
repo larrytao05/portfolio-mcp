@@ -320,6 +320,8 @@ def install_auth(
             and claims.subject != clerk.settings.owner_subject
         ):
             return _error(403, "not_invited", "This account has not been invited")
+        if user is None and policy.mode == "owner_only":
+            return _error(403, "not_invited", "This account has not been invited")
         if not policy.admits(user):
             return _error(403, "awaiting_access", "Awaiting access")
         assert user is not None

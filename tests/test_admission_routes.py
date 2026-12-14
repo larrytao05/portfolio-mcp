@@ -57,6 +57,10 @@ def test_owner_only_admits_only_the_bound_owner(desk) -> None:
     response = client.get("/api/accounts", headers=bearer("user_friend"))
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "awaiting_access"
+    stranger = client.get("/api/accounts", headers=bearer("user_stranger"))
+    assert stranger.status_code == 403
+    assert stranger.json()["error"]["code"] == "not_invited"
+    assert users.find(ISSUER, "user_stranger") is None
 
 
 def test_invited_mode_waits_for_explicit_provisioning(desk) -> None:
