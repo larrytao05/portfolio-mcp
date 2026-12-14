@@ -4,7 +4,7 @@ from typing import Literal
 
 from portfolio_mcp.alpaca_connections import PaperConnectionResolver
 from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
-from portfolio_mcp.connection_store import AccountRoute, ConnectionStore
+from portfolio_mcp.connection_store import ENCRYPTED, AccountRoute, ConnectionStore
 from portfolio_mcp.models import (
     Account,
     AccountCapabilities,
@@ -99,7 +99,12 @@ class ProviderRegistry:
                 "No included connected accounts are available"
             )
         result: list[Account] = []
-        for route in (r for r in routes if r.provider_route == "alpaca"):
+        for route in routes:
+            if (
+                route.provider_route != "alpaca"
+                or route.credential_reference != ENCRYPTED
+            ):
+                continue
             try:
                 result.append(await self._paper_account(route))
             except ProviderError:
@@ -150,42 +155,28 @@ class ProviderRegistry:
         result: list[AccountCapabilities] = []
         for account_id in account_ids:
             route = await self._verified_route(account_id)
-            provider = self.get_portfolio_provider(account_id)
-            if not isinstance(provider, CapabilityProvider):
-                result.append(
-                    AccountCapabilities(
-                        account_id,
-                        route.provider_route,
-                        (),
-                        (),
-                        (),
-                        (),
-                        (),
-                        False,
-                        False,
-                        None,
-                        None,
-                        "not_observed",
-                        (
-                            CapabilityBlock(
-                                "capability_unknown", "Trading capability is unknown."
-                            ),
-                        ),
-                        True,
-                    )
-                )
-                continue
-            capabilities = await provider.get_account_capabilities(
-                [route.upstream_account_id]
-            )
-            self._current(route)
-            if (
-                len(capabilities) != 1
-                or capabilities[0].account_id != route.upstream_account_id
-            ):
-                raise ProviderUnavailableError("Account capability is unavailable")
-            result.append(replace(capabilities[0], account_id=account_id))
+            try:
+                result.append(await self._route_capabilities(route))
+            except ProviderError:
+                if route.provider_route != "alpaca":
+                    raise
+                result.append(_unknown_capabilities(route))
         return result
+
+    async def _route_capabilities(self, route: AccountRoute) -> AccountCapabilities:
+        provider = self.get_portfolio_provider(route.account_id)
+        if not isinstance(provider, CapabilityProvider):
+            return _unknown_capabilities(route)
+        capabilities = await provider.get_account_capabilities(
+            [route.upstream_account_id]
+        )
+        self._current(route)
+        if (
+            len(capabilities) != 1
+            or capabilities[0].account_id != route.upstream_account_id
+        ):
+            raise ProviderUnavailableError("Account capability is unavailable")
+        return replace(capabilities[0], account_id=route.account_id)
 
     async def get_broker_orders(
         self,
@@ -275,3 +266,22 @@ class UnavailableMarketDataProvider:
 
     async def get_quote(self, instrument_id: str) -> Quote:
         raise ProviderUnavailableError("Market data provider is not configured")
+
+
+def _unknown_capabilities(route: AccountRoute) -> AccountCapabilities:
+    return AccountCapabilities(
+        route.account_id,
+        route.provider_route,
+        (),
+        (),
+        (),
+        (),
+        (),
+        False,
+        False,
+        None,
+        None,
+        "not_observed",
+        (CapabilityBlock("capability_unknown", "Trading capability is unknown."),),
+        True,
+    )

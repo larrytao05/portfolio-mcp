@@ -492,6 +492,12 @@ def test_one_revoked_connection_does_not_hide_the_others(tmp_path) -> None:
     asyncio.run(registry.get_holdings(b["account_id"]))
     with pytest.raises(ProviderError):
         asyncio.run(registry.get_holdings(a["account_id"]))
+    capabilities = asyncio.run(
+        registry.get_account_capabilities([a["account_id"], b["account_id"]])
+    )
+    assert [c.account_id for c in capabilities] == [a["account_id"], b["account_id"]]
+    assert capabilities[0].blocks[0].code == "capability_unknown"
+    assert capabilities[1].source != "not_observed"
     refreshed = desk.as_user(desk.user_a).post("/api/refresh").json()["refresh"]
     assert refreshed["status"] == "partial"
 
@@ -648,6 +654,13 @@ def test_migration_refuses_ambiguous_legacy_links(tmp_path, links) -> None:
     _, resolved = _legacy_database(tmp_path, *links)
     with pytest.raises(RuntimeError, match="ambiguous"):
         command.upgrade(_alembic_config(resolved), "head")
+    engine = create_engine(resolved)
+    with engine.begin() as connection:
+        connection.execute(
+            text("DELETE FROM account_routes WHERE account_id = 'alpaca:2'")
+        )
+    engine.dispose()
+    command.upgrade(_alembic_config(resolved), "head")
 
 
 def test_concurrent_links_of_one_upstream_admit_one_owner(tmp_path) -> None:
@@ -750,3 +763,17 @@ def test_calendar_uses_market_data_only_and_fails_closed() -> None:
                 date(2026, 12, 14), date(2026, 12, 15)
             )
         )
+
+
+def test_schwab_quotes_keep_a_market_data_only_calendar() -> None:
+    from portfolio_mcp.bootstrap import create_market_calendar
+    from portfolio_mcp.market_calendar import AlpacaMarketCalendar
+    from portfolio_mcp.provider_registry import UnavailableMarketDataProvider
+
+    quotes = UnavailableMarketDataProvider()
+    environment = {
+        "ALPACA_PAPER_API_KEY": "market-data-key",
+        "ALPACA_PAPER_SECRET_KEY": "market-data-secret",
+    }
+    assert isinstance(create_market_calendar(quotes, environment), AlpacaMarketCalendar)
+    assert create_market_calendar(quotes, {}) is None
