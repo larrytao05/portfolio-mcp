@@ -61,6 +61,21 @@ describe("DeskPreferencesPanel", () => {
   });
 });
 
+describe("DeskPreferencesPanel opt-in", () => {
+  it("explains that a verified paper account comes first and shows the refusal", async () => {
+    api.getDeskPreferences.mockResolvedValue({ preferences: paused });
+    api.saveDeskPreferences.mockRejectedValue(
+      new ApiError(422, "Link a verified paper account before running scheduled jobs"),
+    );
+    wrap(<DeskPreferencesPanel />);
+
+    expect(await screen.findByText(/only after you link a verified paper account/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Run scheduled jobs" }));
+    expect(await screen.findByText(/Link a verified paper account before running/)).toBeTruthy();
+    expect(screen.getByText("Paused")).toBeTruthy();
+  });
+});
+
 describe("BotTokensPanel", () => {
   it("shows a new token once and lists scoped calls", async () => {
     const token = { id: "t1", name: "macro-bot", role: "macro", scopes: [], created_at: "2026-12-14T15:00:00Z", revoked_at: null };
