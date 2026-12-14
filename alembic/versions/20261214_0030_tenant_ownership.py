@@ -210,22 +210,22 @@ def _backfill_owner() -> str | None:
     )
     if len(owners) != 1:
         raise OwnershipMigrationError(
-            "Existing desk data needs exactly one bound owner before migrating"
+            "Existing desk data needs exactly one bound owner before migrating: run "
+            "`python -m portfolio_mcp.database upgrade --to 20261214_0029`, then "
+            "`python -m portfolio_mcp.users bind-owner`"
         )
-    owner_id, issuer, subject, enabled, verified_at = owners[0]
-    if not enabled or verified_at is None:
-        raise OwnershipMigrationError(
-            "The bound owner must be enabled and have signed in before migrating"
-        )
-    expected_issuer = (os.environ.get("CLERK_ISSUER") or "").rstrip("/")
-    expected_subject = os.environ.get("PORTFOLIO_OWNER_CLERK_SUBJECT") or ""
+    owner_id, issuer, subject, enabled, _verified_at = owners[0]
+    if not enabled:
+        raise OwnershipMigrationError("The bound owner must be enabled")
+    expected_issuer = (os.environ.get("CLERK_ISSUER") or "").strip().rstrip("/")
+    expected_subject = (os.environ.get("PORTFOLIO_OWNER_CLERK_SUBJECT") or "").strip()
     if (expected_issuer and expected_issuer != issuer) or (
         expected_subject and expected_subject != subject
     ):
         raise OwnershipMigrationError(
             "The bound owner does not match the configured owner identity"
         )
-    if os.environ.get(BACKFILL_ENV) != owner_id:
+    if (os.environ.get(BACKFILL_ENV) or "").strip() != owner_id:
         raise OwnershipMigrationError(
             f"Set {BACKFILL_ENV} to the bound owner's user id to assign existing "
             "desk data to that owner"

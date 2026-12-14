@@ -55,3 +55,48 @@ def test_both_prior_migration_heads_upgrade_without_losing_cancellation(
                     == "UNKNOWN"
                 )
         engine.dispose()
+
+
+def test_populated_desk_binds_its_owner_at_0029_then_migrates(tmp_path, monkeypatch):
+    import pytest
+
+    from portfolio_mcp import database, users
+
+    url = f"sqlite:///{tmp_path / 'desk.sqlite'}"
+    monkeypatch.setenv("PORTFOLIO_DATABASE_URL", url)
+    config = Config("alembic.ini")
+    config.set_main_option("sqlalchemy.url", url)
+    command.upgrade(config, "20261213_0028")
+    engine = create_engine(url)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO accounts (id, provider, label, account_type, currency, "
+                "refreshed_at, is_stale) VALUES ('acct', 'fixture', 'Desk', "
+                "'Brokerage', 'USD', '2026-01-01T00:00:00+00:00', 0)"
+            )
+        )
+    with pytest.raises(Exception, match="bind-owner"):
+        command.upgrade(config, "head")
+
+    assert database.main(["upgrade", "--to", "20261214_0029"]) == 0
+    assert (
+        users.main(
+            ["bind-owner", "--issuer", "https://clerk.example", "--subject", "user_1"]
+        )
+        == 0
+    )
+    with engine.connect() as connection:
+        owner_id, verified_at = connection.execute(
+            text("SELECT id, verified_at FROM users")
+        ).one()
+    assert verified_at is None
+    monkeypatch.setenv("CLERK_ISSUER", " https://clerk.example/ ")
+    monkeypatch.setenv("PORTFOLIO_OWNER_CLERK_SUBJECT", " user_1 ")
+    monkeypatch.setenv("PORTFOLIO_OWNERSHIP_BACKFILL_USER_ID", f" {owner_id} ")
+    command.upgrade(config, "head")
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT user_id FROM accounts")).scalar() == (
+            owner_id
+        )
+    engine.dispose()

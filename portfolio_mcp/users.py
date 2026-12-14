@@ -158,7 +158,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     commands.add_parser("show-owner")
     args = parser.parse_args(argv)
-    store = UserStore(Database(create_database_url()))
+    store = UserStore(
+        Database(create_database_url(), auto_upgrade=False, require_head=False)
+    )
     if args.command == "bind-owner":
         issuer = (args.issuer or "").strip().rstrip("/")
         subject = (args.subject or "").strip()

@@ -66,11 +66,11 @@ def check_schema(engine: Engine, database_url: str) -> None:
         )
 
 
-def upgrade_database(database_url: str) -> None:
+def upgrade_database(database_url: str, revision: str = "head") -> None:
     database_url = resolve_database_url(database_url)
     config = _alembic_config(database_url)
     if make_url(database_url).get_backend_name() != "postgresql":
-        command.upgrade(config, "head")
+        command.upgrade(config, revision)
         return
     engine = create_engine(database_url)
     try:
@@ -80,7 +80,7 @@ def upgrade_database(database_url: str) -> None:
             )
             connection.commit()
             config.attributes["connection"] = connection
-            command.upgrade(config, "head")
+            command.upgrade(config, revision)
     finally:
         engine.dispose()
 
@@ -92,6 +92,7 @@ class Database:
         clock: Callable[[], datetime] | None = None,
         *,
         auto_upgrade: bool | None = None,
+        require_head: bool = True,
     ) -> None:
         database_url = resolve_database_url(database_url)
         if auto_upgrade is None:
@@ -99,7 +100,7 @@ class Database:
         if auto_upgrade:
             upgrade_database(database_url)
         self.engine = _create_engine(database_url)
-        if not auto_upgrade:
+        if not auto_upgrade and require_head:
             try:
                 check_schema(self.engine, database_url)
             except Exception:
@@ -135,13 +136,16 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(prog="python -m portfolio_mcp.database")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("upgrade", help="Migrate the configured database to head")
+    upgrade = commands.add_parser(
+        "upgrade", help="Migrate the configured database to head"
+    )
+    upgrade.add_argument("--to", default="head", help="Target revision")
     commands.add_parser("check", help="Exit 1 unless the schema is at head")
     args = parser.parse_args(argv)
     database_url = resolve_database_url(create_database_url())
     if args.command == "upgrade":
-        upgrade_database(database_url)
-        print("database schema is at head")
+        upgrade_database(database_url, args.to)
+        print(f"database schema is at {args.to}")
         return 0
     engine = _create_engine(database_url)
     try:
