@@ -82,11 +82,11 @@ class ExecutionSettings:
                 "EXECUTION_PROVIDER must be either 'fixture' or 'schwab'"
             )
         opt_in_raw = source.get("SCHWAB_EXECUTION_ENABLED", "").lower().strip()
-        schwab_execution_enabled = opt_in_raw in ("true", "1", "yes")
-        if source.get("VERCEL") and schwab_execution_enabled:
-            raise ProviderConfigurationError(
-                "Hosted deployments use Alpaca paper trading only"
-            )
+        schwab_execution_enabled = not source.get("VERCEL") and opt_in_raw in (
+            "true",
+            "1",
+            "yes",
+        )
         return cls(
             provider=provider,
             schwab_execution_enabled=schwab_execution_enabled,

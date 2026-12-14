@@ -365,18 +365,17 @@ def test_risk_limits_conflict_per_user(tmp_path) -> None:
     assert client.get("/api/risk/limits").json()["limits"]["version"] == 1
 
 
-def test_hosted_deployments_refuse_live_schwab_execution() -> None:
-    with pytest.raises(ProviderConfigurationError):
-        ExecutionSettings.from_environment(
+def test_hosted_deployments_ignore_live_schwab_execution() -> None:
+    for provider in ("schwab", "fixture"):
+        hosted = ExecutionSettings.from_environment(
             {
                 "VERCEL": "1",
-                "EXECUTION_PROVIDER": "schwab",
+                "EXECUTION_PROVIDER": provider,
                 "SCHWAB_EXECUTION_ENABLED": "true",
             }
         )
-    assert not ExecutionSettings.from_environment(
-        {"VERCEL": "1", "EXECUTION_PROVIDER": "schwab"}
-    ).permits_schwab_execution
+        assert not hosted.schwab_execution_enabled
+        assert not hosted.permits_schwab_execution
 
 
 @pytest.mark.parametrize(
