@@ -445,12 +445,20 @@ def test_a_non_owner_manual_tick_runs_nothing(tmp_path) -> None:
 
     before = count()
     _act_as(client, other)
-    assert client.post("/api/jobs/tick").status_code == 403
+    # Their own desk is paused until they turn on Desk automation.
+    assert client.post("/api/jobs/tick").status_code == 409
     assert count() == before
 
 
-def test_bot_tokens_are_managed_per_user(tmp_path) -> None:
-    client, _, (owner, other, _), _ = _matrix(tmp_path)
+def test_bot_tokens_are_managed_per_user(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("PORTFOLIO_ADMISSION_MODE", "invited")
+    client, url, (owner, other, _), _ = _matrix(tmp_path)
+    with Database(url).unscoped_sessions.begin() as session:
+        session.execute(
+            update(UserRecord)
+            .where(UserRecord.id == other.user_id)
+            .values(admitted_via="invited")
+        )
     _act_as(client, owner)
     mine = client.post("/api/bot-tokens", json={"name": "scout", "role": "macro"})
     _act_as(client, other)
