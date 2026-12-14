@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, inspect, select, text
 
 from alembic import command
 from portfolio_mcp import database as database_module
@@ -511,12 +511,8 @@ def test_one_revoked_connection_does_not_hide_the_others(tmp_path) -> None:
     asyncio.run(registry.get_holdings(b["account_id"]))
     with pytest.raises(ProviderError):
         asyncio.run(registry.get_holdings(a["account_id"]))
-    capabilities = asyncio.run(
-        registry.get_account_capabilities([a["account_id"], b["account_id"]])
-    )
-    assert [c.account_id for c in capabilities] == [a["account_id"], b["account_id"]]
-    assert capabilities[0].blocks[0].code == "capability_unknown"
-    assert capabilities[1].source != "not_observed"
+    with pytest.raises(ProviderError):
+        asyncio.run(registry.get_account_capabilities([a["account_id"]]))
     refreshed = desk.as_user(desk.user_a).post("/api/refresh").json()["refresh"]
     assert refreshed["status"] == "partial"
 
@@ -796,3 +792,30 @@ def test_schwab_quotes_keep_a_market_data_only_calendar() -> None:
     }
     assert isinstance(create_market_calendar(quotes, environment), AlpacaMarketCalendar)
     assert create_market_calendar(quotes, {}) is None
+
+
+def test_revoked_key_keeps_its_capability_history_and_spares_the_others(
+    tmp_path,
+) -> None:
+    from portfolio_mcp.schema import AccountCapabilityRecord
+
+    desk = Desk(tmp_path)
+    a = desk.link(desk.user_a, A_KEY, A_SECRET).json()["connection"]["account_id"]
+    b = desk.link(desk.user_a, B_KEY, B_SECRET).json()["connection"]["account_id"]
+    client = desk.as_user(desk.user_a)
+
+    def stored() -> dict[str, tuple[object, bool]]:
+        with desk.database.for_user(desk.user_a).sessions() as session:
+            return {
+                record.account_id: (record.last_success_at, record.is_stale)
+                for record in session.scalars(select(AccountCapabilityRecord))
+            }
+
+    assert client.post("/api/refresh").json()["refresh"]["status"] == "success"
+    before = stored()
+    assert before[a][1] is False and before[b][1] is False
+    desk.broker.accounts.pop(A_KEY)
+    assert client.post("/api/refresh").json()["refresh"]["status"] == "partial"
+    after = stored()
+    assert after[a] == (before[a][0], True)
+    assert after[b][1] is False

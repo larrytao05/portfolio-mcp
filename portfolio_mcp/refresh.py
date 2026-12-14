@@ -90,19 +90,19 @@ class PortfolioRefreshService:
         provider = self._provider
         if not isinstance(provider, CapabilityProvider):
             return [AccountCapabilities.unknown(account) for account in accounts], []
-        try:
-            capabilities = await provider.get_account_capabilities(
-                [account.id for account in accounts]
-            )
-            expected_ids = {account.id for account in accounts}
-            received_ids = [capability.account_id for capability in capabilities]
-            if set(received_ids) != expected_ids or len(received_ids) != len(
-                expected_ids
-            ):
-                return [], accounts
-            return capabilities, []
-        except Exception:
-            return [], accounts
+        capabilities: list[AccountCapabilities] = []
+        failed: list[Account] = []
+        for account in accounts:
+            try:
+                received = await provider.get_account_capabilities([account.id])
+            except Exception:
+                failed.append(account)
+                continue
+            if [capability.account_id for capability in received] != [account.id]:
+                failed.append(account)
+                continue
+            capabilities.extend(received)
+        return capabilities, failed
 
     def _refresh_error_code(self, error: ProviderError) -> str:
         if isinstance(error, ProviderAuthenticationError):
