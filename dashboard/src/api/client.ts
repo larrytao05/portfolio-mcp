@@ -292,23 +292,54 @@ export const SESSION_REJECTED_EVENT = "session-rejected";
 
 type SessionTokenGetter = () => Promise<string | null>;
 
+const SESSION_ENDING_CODES = new Set([
+  "invalid_session",
+  "not_invited",
+  "owner_binding_missing",
+]);
+
 let sessionTokenGetter: SessionTokenGetter | null = null;
 let sessionGeneration = 0;
+let sessionAbort = new AbortController();
 
 export function setSessionTokenGetter(getter: SessionTokenGetter | null) {
+  sessionAbort.abort();
+  sessionAbort = new AbortController();
   sessionTokenGetter = getter;
   sessionGeneration += 1;
+}
+
+function rejectSession(code: string) {
+  window.dispatchEvent(new CustomEvent(SESSION_REJECTED_EVENT, { detail: code }));
+}
+
+function isApiPath(path: string) {
+  return /^\/api\//.test(path);
+}
+
+function linkedSignal(session: AbortSignal, own?: AbortSignal | null) {
+  if (!own) return session;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (session.aborted || own.aborted) abort();
+  session.addEventListener("abort", abort, { once: true });
+  own.addEventListener("abort", abort, { once: true });
+  return controller.signal;
 }
 
 function staleSession(): ApiError {
   return new ApiError(0, "The session changed; request discarded", "stale_session");
 }
 
-async function sessionHeaders(path: string, init?: RequestInit) {
+async function sessionHeaders(path: string, generation: number, init?: RequestInit) {
   const getter = sessionTokenGetter;
-  if (getter === null || !path.startsWith("/")) return init?.headers;
+  if (getter === null || !isApiPath(path)) return init?.headers;
   const token = await getter();
-  if (!token) throw new ApiError(401, "Sign in again", "invalid_session");
+  if (generation !== sessionGeneration) throw staleSession();
+  if (!token) {
+    rejectSession("invalid_session");
+    throw new ApiError(401, "Sign in again", "invalid_session");
+  }
   const headers = new Headers(init?.headers);
   headers.set("Authorization", `Bearer ${token}`);
   return headers;
@@ -316,12 +347,20 @@ async function sessionHeaders(path: string, init?: RequestInit) {
 
 export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
   const generation = sessionGeneration;
-  const headers = await sessionHeaders(path, init);
-  if (generation !== sessionGeneration) throw staleSession();
-  const response = await fetch(path, { ...init, headers });
+  const clerkSession = sessionTokenGetter !== null;
+  const signal = linkedSignal(sessionAbort.signal, init?.signal);
+  let response: Response;
+  try {
+    const headers = await sessionHeaders(path, generation, init);
+    response = await fetch(path, { ...init, headers, signal });
+  } catch (error) {
+    if (generation !== sessionGeneration) throw staleSession();
+    throw error;
+  }
   if (generation !== sessionGeneration) throw staleSession();
   if (!response.ok) {
     const body = await response.json().catch(() => null);
+    if (generation !== sessionGeneration) throw staleSession();
     const message =
       body?.error?.message ??
       (typeof body?.detail === "string" ? body.detail : undefined);
@@ -329,8 +368,8 @@ export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
     if (response.status === 401 && code === "owner_login_required") {
       window.dispatchEvent(new Event(OWNER_LOGIN_REQUIRED_EVENT));
     }
-    if (response.status === 401 && code === "invalid_session") {
-      window.dispatchEvent(new Event(SESSION_REJECTED_EVENT));
+    if (clerkSession && typeof code === "string" && SESSION_ENDING_CODES.has(code)) {
+      rejectSession(code);
     }
     throw new ApiError(
       response.status,
@@ -341,7 +380,13 @@ export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
     );
   }
 
-  const body = (await response.json()) as T;
+  let body: T;
+  try {
+    body = (await response.json()) as T;
+  } catch (error) {
+    if (generation !== sessionGeneration) throw staleSession();
+    throw error;
+  }
   if (generation !== sessionGeneration) throw staleSession();
   return body;
 }

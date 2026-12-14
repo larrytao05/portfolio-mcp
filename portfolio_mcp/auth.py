@@ -99,8 +99,16 @@ class ClerkSettings:
             parts.port
         except ValueError as error:
             raise AuthConfigurationError("CLERK_ISSUER must be an https URL") from error
-        if parts.scheme != "https" or not parts.hostname or parts.query:
-            raise AuthConfigurationError("CLERK_ISSUER must be an https URL")
+        if (
+            parts.scheme != "https"
+            or not parts.hostname
+            or parts.username is not None
+            or parts.netloc != parts.netloc.lower()
+            or issuer != f"https://{parts.netloc}"
+        ):
+            raise AuthConfigurationError(
+                "CLERK_ISSUER must be a lowercase https origin with no path"
+            )
         parties = [
             item.strip()
             for item in (source.get("CLERK_AUTHORIZED_PARTIES") or "").split(",")
@@ -337,11 +345,16 @@ def install_auth(
                 )
             if request.method not in {"GET", "HEAD"} and cross_site(request):
                 return _error(403, "cross_site_request", "Cross-site request refused")
-        header = request.headers.get("authorization")
-        if header is not None:
-            scheme, _, credential = header.partition(" ")
-            credential = credential.strip()
-            if scheme.lower() != "bearer" or not credential:
+        headers = request.headers.getlist("authorization")
+        if len(headers) > 1:
+            return _error(401, "invalid_token", "Send one Authorization header")
+        if headers:
+            scheme, _, credential = headers[0].partition(" ")
+            if (
+                scheme.lower() != "bearer"
+                or not credential
+                or any(character.isspace() for character in credential)
+            ):
                 return _error(401, "invalid_token", "The token is invalid or revoked")
             if _same_secret(credential, owner_token):
                 principal = Principal("owner_token", user_id=owner_id())

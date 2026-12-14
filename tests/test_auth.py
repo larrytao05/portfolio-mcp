@@ -8,6 +8,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import Depends
 from fastapi.testclient import TestClient
 from jwt.algorithms import RSAAlgorithm
+from sqlalchemy import update
 
 from portfolio_mcp.api import create_app
 from portfolio_mcp.auth import (
@@ -26,6 +27,7 @@ from portfolio_mcp.bot_tokens import BotTokenStore
 from portfolio_mcp.database import Database
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.owner_login import OwnerLogin
+from portfolio_mcp.schema import UserRecord
 from portfolio_mcp.users import (
     FIXTURE_ISSUER,
     OwnerBindingError,
@@ -109,6 +111,12 @@ def test_settings_default_to_legacy_and_validate_dual_mode() -> None:
         {"PORTFOLIO_AUTH_MODE": "open"},
         {"CLERK_ISSUER": "http://clerk.example.test"},
         {"CLERK_ISSUER": "https://[clerk.example.test"},
+        {"CLERK_ISSUER": f"{ISSUER}/tenant"},
+        {"CLERK_ISSUER": f"{ISSUER}?tenant=1"},
+        {"CLERK_ISSUER": f"{ISSUER}#tenant"},
+        {"CLERK_ISSUER": "https://user@clerk.example.test"},
+        {"CLERK_ISSUER": "https://Clerk.Example.test"},
+        {"CLERK_ISSUER": "HTTPS://clerk.example.test"},
         {"CLERK_AUTHORIZED_PARTIES": "https://[desk.example.test"},
         {"CLERK_AUTHORIZED_PARTIES": "https://desk.example.test:99999"},
         {"CLERK_AUTHORIZED_PARTIES": ""},
@@ -350,3 +358,103 @@ def test_bind_owner_command_matches_trimmed_settings(tmp_path, monkeypatch) -> N
     owner = users(tmp_path).legacy_owner()
     assert owner is not None
     assert (owner.issuer, owner.subject) == (ISSUER, OWNER_SUBJECT)
+
+
+def set_enabled(tmp_path, user_id: str, enabled: bool) -> None:
+    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    with database.sessions.begin() as session:
+        session.execute(
+            update(UserRecord).where(UserRecord.id == user_id).values(enabled=enabled)
+        )
+
+
+def test_a_disabled_owner_is_refused_on_the_next_request(tmp_path) -> None:
+    client = clerk_client(tmp_path)
+    owner = users(tmp_path).bind_owner(ISSUER, OWNER_SUBJECT)
+    assert client.get("/api/overview", headers=bearer(token())).status_code == 200
+    set_enabled(tmp_path, owner.id, False)
+    refused = client.get("/api/overview", headers=bearer(token()))
+    assert refused.status_code == 403
+    assert refused.json()["error"]["code"] == "not_invited"
+
+
+def test_same_email_under_another_subject_is_not_the_owner(tmp_path) -> None:
+    client = clerk_client(tmp_path)
+    users(tmp_path).bind_owner(ISSUER, OWNER_SUBJECT)
+    email = "owner@example.test"
+    owner = client.get("/api/overview", headers=bearer(token(email=email)))
+    assert owner.status_code == 200
+    alternate = client.get(
+        "/api/overview", headers=bearer(token(sub="user_alt", email=email))
+    )
+    assert alternate.status_code == 403
+    assert alternate.json()["error"]["code"] == "not_invited"
+
+
+def test_repeat_sign_in_keeps_the_first_verification(tmp_path) -> None:
+    client = clerk_client(tmp_path)
+    owner = users(tmp_path).bind_owner(ISSUER, OWNER_SUBJECT)
+    first = client.get("/api/auth/session", headers=bearer(token(sid="sess_1")))
+    assert first.json()["user_id"] == owner.id
+    verified = users(tmp_path).get(owner.id)
+    assert verified is not None and verified.verified_at is not None
+    second = client.get("/api/auth/session", headers=bearer(token(sid="sess_2")))
+    assert second.json()["user_id"] == owner.id
+    again = users(tmp_path).get(owner.id)
+    assert again is not None and again.verified_at == verified.verified_at
+
+
+def test_dual_mode_bearer_wins_and_ambiguity_is_refused(tmp_path) -> None:
+    client = clerk_client(tmp_path, OwnerLogin(PASSWORD, SECRET))
+    users(tmp_path).bind_owner(ISSUER, OWNER_SUBJECT)
+    assert client.post("/api/auth/login", json={"password": PASSWORD}).is_success
+    assert client.get("/api/auth/session").json()["mode"] == "legacy"
+
+    session = client.get("/api/auth/session", headers=bearer(token()))
+    assert session.json()["mode"] == "clerk"
+    expired = token(exp=int(time.time()) - 120)
+    failed = client.get("/api/overview", headers=bearer(expired))
+    assert failed.status_code == 401
+    assert failed.json()["error"]["code"] == "invalid_session"
+    for headers in (
+        {"Authorization": "Basic b3duZXI6cGFzcw=="},
+        {"Authorization": "Bearer"},
+        {"Authorization": f"Bearer {token()} extra"},
+        {"Authorization": f"Bearer  {token()}"},
+        [("Authorization", f"Bearer {token()}"), ("Authorization", "Bearer x")],
+    ):
+        refused = client.get("/api/overview", headers=headers)
+        assert refused.status_code == 401
+        assert refused.json()["error"]["code"] == "invalid_token"
+
+
+def test_scheduler_browser_and_bot_principals_stay_separate(tmp_path) -> None:
+    cron = "c" * 40
+    app = make_app(tmp_path, clerk=verifier(), cron_secret=cron)
+
+    @app.get("/api/test/me")
+    async def me(user_id: str = Depends(require_user)) -> dict[str, str]:
+        return {"user_id": user_id}
+
+    @app.get("/api/test/browser")
+    async def browser(principal: Principal = Depends(require_browser)) -> dict:
+        return {"kind": principal.kind}
+
+    client = TestClient(app, base_url="https://testserver")
+    owner = users(tmp_path).bind_owner(ISSUER, OWNER_SUBJECT)
+    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    _, bot = BotTokenStore(database).create("scout", "research")
+
+    assert client.get("/api/jobs/tick", headers=bearer(cron)).status_code != 401
+    for method, path in (("GET", "/api/overview"), ("POST", "/api/jobs/tick")):
+        refused = client.request(method, path, headers=bearer(cron))
+        assert refused.status_code == 401
+
+    assert client.get("/api/test/browser", headers=bearer(token())).json() == {
+        "kind": "clerk"
+    }
+    assert client.get("/api/test/me", headers=bearer(token())).json() == {
+        "user_id": owner.id
+    }
+    for path in ("/api/test/browser", "/api/auth/session"):
+        assert client.get(path, headers=bearer(bot)).status_code == 403
