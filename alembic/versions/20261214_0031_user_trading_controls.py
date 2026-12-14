@@ -75,13 +75,19 @@ def _scalar(sql: str, **params: object) -> object:
 def _desk_owner() -> str:
     owners = (
         op.get_bind()
-        .execute(sa.text("SELECT id FROM users WHERE is_legacy_owner"))
+        .execute(
+            sa.text(
+                "SELECT id FROM users WHERE is_legacy_owner AND enabled "
+                "AND verified_at IS NOT NULL"
+            )
+        )
         .scalars()
         .all()
     )
     if len(owners) != 1:
         raise ControlsMigrationError(
-            "Saved trading controls need exactly one bound owner before migrating"
+            "Saved trading controls need exactly one enabled, signed-in owner "
+            "before migrating"
         )
     return str(owners[0])
 
