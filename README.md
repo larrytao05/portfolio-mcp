@@ -144,7 +144,9 @@ Keep the Clerk instance invite-only. Invalid Clerk settings close the API with
 503 `auth_not_configured`. Bot tokens and the scheduler secret keep working.
 The owner password, session secret and owner token are retired:
 `PORTFOLIO_OWNER_PASSWORD`, `PORTFOLIO_SESSION_SECRET` and
-`PORTFOLIO_OWNER_TOKEN` are ignored and old owner cookies are cleared.
+`PORTFOLIO_OWNER_TOKEN` grant nothing, close the API with 503
+`auth_not_configured` while Clerk is not configured, and old owner cookies are
+cleared.
 `PORTFOLIO_FIXTURE_IDENTITY=1` (local only, refused on Vercel) provisions a
 loopback fixture owner for isolated verification.
 

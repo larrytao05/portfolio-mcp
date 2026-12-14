@@ -20,6 +20,11 @@ PrincipalKind = Literal["local", "clerk", "bot", "scheduler"]
 BROWSER_KINDS = frozenset({"local", "clerk"})
 SESSION_PATH = "/api/auth/session"
 RETIRED_SESSION_COOKIE = "portfolio_owner_session"
+RETIRED_CREDENTIALS = (
+    "PORTFOLIO_OWNER_PASSWORD",
+    "PORTFOLIO_SESSION_SECRET",
+    "PORTFOLIO_OWNER_TOKEN",
+)
 JWKS_CACHE_SECONDS = 60 * 60
 JWKS_REFRESH_SECONDS = 30
 JWKS_TIMEOUT_SECONDS = 5.0
@@ -83,6 +88,10 @@ class ClerkSettings:
     ) -> "ClerkSettings | None":
         source = os.environ if environment is None else environment
         issuer = (source.get("CLERK_ISSUER") or "").strip().rstrip("/")
+        if not issuer and any(source.get(name) for name in RETIRED_CREDENTIALS):
+            raise AuthConfigurationError(
+                "Owner password and token sign-in are retired; configure Clerk"
+            )
         if not issuer and not source.get("VERCEL"):
             return None
         parts = urlsplit(issuer)

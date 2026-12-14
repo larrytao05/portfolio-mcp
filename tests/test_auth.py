@@ -93,8 +93,14 @@ def verifier(jwks: Jwks | None = None, clock: Monotonic | None = None):
 def test_settings_are_optional_locally_and_required_when_hosted() -> None:
     assert ClerkSettings.from_environment({}) is None
     assert ClerkSettings.from_environment({"PORTFOLIO_AUTH_MODE": "legacy"}) is None
-    with pytest.raises(AuthConfigurationError):
-        ClerkSettings.from_environment({"VERCEL": "1"})
+    for closed in (
+        {"VERCEL": "1"},
+        {"PORTFOLIO_OWNER_PASSWORD": "correct horse battery"},
+        {"PORTFOLIO_SESSION_SECRET": "s" * 32},
+        {"PORTFOLIO_OWNER_TOKEN": "owner-test-token"},
+    ):
+        with pytest.raises(AuthConfigurationError):
+            ClerkSettings.from_environment(closed)
     environment = {
         "CLERK_ISSUER": f"{ISSUER}/",
         "CLERK_AUTHORIZED_PARTIES": f"{DASHBOARD}, http://localhost:5173",
