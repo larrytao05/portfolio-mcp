@@ -348,22 +348,18 @@ def install_auth(
             if token is not None or audit:
                 bot_tokens.record_call(token, method, path, route, outcome, 401)
             return _error(401, "invalid_token", "The token is invalid or revoked")
-        owner = users.get(token.user_id) if token.user_id else None
-        if owner is None or not owner.enabled:
-            bot_tokens.record_call(token, method, path, route, "disabled_user", 403)
-            return _error(403, "not_invited", "This account is not enabled")
-        if not bot_may_call(token.role, method, route, path_params):
-            bot_tokens.record_call(token, method, path, route, "denied", 403)
-            return _error(
-                403, "bot_token_forbidden", "Bot tokens cannot call this endpoint"
-            )
         if not policy.configured:
             bot_tokens.record_call(token, method, path, route, "denied", 503)
             return _error(503, "admission_not_configured", "Sign-in is closed")
         owner = users.get(token.user_id) if token.user_id else None
         if not policy.admits(owner):
-            bot_tokens.record_call(token, method, path, route, "denied", 403)
+            bot_tokens.record_call(token, method, path, route, "disabled_user", 403)
             return _error(403, "account_disabled", "The bot's owner is not admitted")
+        if not bot_may_call(token.role, method, route, path_params):
+            bot_tokens.record_call(token, method, path, route, "denied", 403)
+            return _error(
+                403, "bot_token_forbidden", "Bot tokens cannot call this endpoint"
+            )
         request.state.bot_token = token
         principal = Principal(
             "bot", user_id=token.user_id, token_id=token.id, role=token.role

@@ -149,6 +149,7 @@ def test_bots_stop_when_their_owner_is_disabled(desk) -> None:
     users.set_enabled(owner.id, False)
     response = client.get("/api/overview", headers=headers)
     assert response.status_code == 403
+    assert response.json()["error"]["code"] == "account_disabled"
 
 
 def test_policy_is_injectable() -> None:
