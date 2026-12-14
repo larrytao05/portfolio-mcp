@@ -27,6 +27,7 @@ from verify_desk_jobs import (  # noqa: E402
 from portfolio_mcp.api.app import create_app  # noqa: E402
 from portfolio_mcp.connection_store import ConnectionStore  # noqa: E402
 from portfolio_mcp.database import Database  # noqa: E402
+from portfolio_mcp.desk_preferences import DeskPreferenceStore  # noqa: E402
 from portfolio_mcp.execution import FixtureExecutionProvider  # noqa: E402
 from portfolio_mcp.fixtures import (  # noqa: E402
     FixtureMarketDataProvider,
@@ -135,6 +136,13 @@ class Desk:
         routes = ConnectionStore(database)
         routes.save_connection("fixture", "fixture", "fixture", "fixture", True)
         routes.save_account_route(ACCOUNT, "fixture", ACCOUNT, trade_enabled=True)
+        # The owner's Desk automation opt-in (the replay desk uses a fixture route).
+        DeskPreferenceStore(database).save(
+            automation_enabled=True,
+            email_alerts_enabled=False,
+            verified_destination_ref=None,
+            version=0,
+        )
         self.settings(
             live_trading_enabled=live,
             kill_switch_active=kill_switch,
