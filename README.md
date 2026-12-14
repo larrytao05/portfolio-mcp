@@ -139,6 +139,21 @@ python -m portfolio_mcp.users bind-owner --issuer "$CLERK_ISSUER" \
 ```
 
 Until bound, the owner's Clerk session gets 503 `owner_binding_missing`.
+
+An existing desk takes per-user ownership at revision `20261214_0030`. Before
+upgrading to it, upgrade to `20261214_0029`, bind the owner and have them sign
+in once so the binding is verified, then authorize the backfill:
+
+```sh
+python -m portfolio_mcp.database upgrade --to 20261214_0029
+# bind-owner as above, then sign in once as the owner
+PORTFOLIO_OWNERSHIP_BACKFILL_USER_ID=<owner id from show-owner> \
+  python -m portfolio_mcp.database upgrade
+```
+
+The upgrade refuses, before changing anything, unless exactly one enabled,
+verified owner matches `CLERK_ISSUER` and `PORTFOLIO_OWNER_CLERK_SUBJECT`, the
+backfill id names that owner, and no row references a missing parent.
 Keep the Clerk instance invite-only. Invalid dual-mode settings close the API
 with 503 `auth_not_configured`. Owner password sessions, the owner token, bot
 tokens and the scheduler secret keep working in both modes.

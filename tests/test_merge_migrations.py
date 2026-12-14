@@ -94,6 +94,13 @@ def test_populated_desk_binds_its_owner_at_0029_then_migrates(tmp_path, monkeypa
     monkeypatch.setenv("CLERK_ISSUER", " https://clerk.example/ ")
     monkeypatch.setenv("PORTFOLIO_OWNER_CLERK_SUBJECT", " user_1 ")
     monkeypatch.setenv("PORTFOLIO_OWNERSHIP_BACKFILL_USER_ID", f" {owner_id} ")
+    with pytest.raises(Exception, match="sign in once"):
+        command.upgrade(config, "head")
+
+    store = users.UserStore(
+        database.Database(url, auto_upgrade=False, require_head=False)
+    )
+    store.mark_verified(owner_id)
     command.upgrade(config, "head")
     with engine.connect() as connection:
         assert connection.execute(text("SELECT user_id FROM accounts")).scalar() == (
