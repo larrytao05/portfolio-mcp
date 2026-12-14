@@ -102,8 +102,11 @@ from `api/index.py` under `/api/*`. A hosted deployment needs:
 
 - `PORTFOLIO_DATABASE_URL` (or Neon's `DATABASE_URL_UNPOOLED`): a direct
   Postgres URL. Do not use a pooled (PgBouncer) URL; submission locks are
-  session advisory locks. Migrations run at startup. Without a database URL
-  the hosted app refuses to start rather than fall back to SQLite.
+  session advisory locks. Hosted startup does not migrate: run
+  `python -m portfolio_mcp.database upgrade` against the database before
+  deploying a release with a new migration, otherwise every request gets 503
+  `schema_not_ready`. Without a database URL the hosted app refuses to start
+  rather than fall back to SQLite.
 - `PORTFOLIO_OWNER_PASSWORD` (12+ characters) and `PORTFOLIO_SESSION_SECRET`
   (32+ random characters). On Vercel every route except the sign-in endpoints
   requires the owner session cookie; if either value is missing or too short,
@@ -112,6 +115,35 @@ from `api/index.py` under `/api/*`. A hosted deployment needs:
   `ALPACA_PAPER_*` keys. Hosted deployments hold paper keys only.
 
 Local runs with none of these set keep using SQLite with no login.
+
+### Clerk sign-in (transition)
+
+`PORTFOLIO_AUTH_MODE` is `legacy` (default, owner password only) or `dual`.
+Dual mode also accepts Clerk session tokens and needs:
+
+- `CLERK_ISSUER`: the instance's HTTPS Frontend API URL; keys come from
+  `<issuer>/.well-known/jwks.json`.
+- `CLERK_AUTHORIZED_PARTIES`: comma-separated dashboard origins, matched
+  exactly against the token's `azp`.
+- `PORTFOLIO_OWNER_CLERK_SUBJECT`: the owner's Clerk user ID. Only this
+  identity is admitted; others get 403 `not_invited`.
+- Optional `CLERK_AUDIENCE`.
+- `VITE_CLERK_PUBLISHABLE_KEY` at dashboard build time switches the dashboard
+  from the password form to Clerk sign-in.
+
+Bind the existing desk to the owner once, explicitly:
+
+```sh
+python -m portfolio_mcp.users bind-owner --issuer "$CLERK_ISSUER" \
+  --subject "$PORTFOLIO_OWNER_CLERK_SUBJECT"
+```
+
+Until bound, the owner's Clerk session gets 503 `owner_binding_missing`.
+Keep the Clerk instance invite-only. Invalid dual-mode settings close the API
+with 503 `auth_not_configured`. Owner password sessions, the owner token, bot
+tokens and the scheduler secret keep working in both modes.
+`PORTFOLIO_FIXTURE_IDENTITY=1` (local only, refused on Vercel) provisions a
+loopback fixture owner for isolated verification.
 
 ## SnapTrade configuration
 
