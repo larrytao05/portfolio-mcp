@@ -4,8 +4,9 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import insert, inspect, select, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import defer
 
 from portfolio_mcp.database import Database
 from portfolio_mcp.schema import UserRecord
@@ -30,7 +31,12 @@ class User:
     admitted_via: str | None = None
 
 
+# Owner lookups skip admitted_via (revision 0033) so bind-owner works at 0029.
+OWNER_ONLY = defer(UserRecord.admitted_via)
+
+
 def _user(record: UserRecord) -> User:
+    loaded = "admitted_via" not in inspect(record).unloaded
     return User(
         record.id,
         record.issuer,
@@ -39,7 +45,7 @@ def _user(record: UserRecord) -> User:
         record.is_legacy_owner,
         record.created_at,
         record.verified_at,
-        record.admitted_via,
+        record.admitted_via if loaded else None,
     )
 
 
@@ -79,7 +85,9 @@ class UserStore:
     def legacy_owner(self) -> User | None:
         with self._db.sessions() as session:
             record = session.scalar(
-                select(UserRecord).where(UserRecord.is_legacy_owner.is_(True))
+                select(UserRecord)
+                .where(UserRecord.is_legacy_owner.is_(True))
+                .options(OWNER_ONLY)
             )
             return _user(record) if record is not None else None
 
@@ -91,6 +99,7 @@ class UserStore:
                 owner = session.scalar(
                     select(UserRecord)
                     .where(UserRecord.is_legacy_owner.is_(True))
+                    .options(OWNER_ONLY)
                     .with_for_update()
                 )
                 if owner is not None:
@@ -100,7 +109,7 @@ class UserStore:
                         )
                     return _user(owner)
                 existing = session.scalar(
-                    select(UserRecord).where(
+                    select(UserRecord.id).where(
                         UserRecord.issuer == issuer, UserRecord.subject == subject
                     )
                 )
@@ -108,18 +117,21 @@ class UserStore:
                     raise OwnerBindingError(
                         "This identity already exists as a non-owner user"
                     )
-                record = UserRecord(
-                    id=str(uuid.uuid4()),
-                    issuer=issuer,
-                    subject=subject,
-                    enabled=True,
-                    is_legacy_owner=True,
-                    created_at=self._db.now(),
-                    verified_at=None,
+                bound = User(
+                    str(uuid.uuid4()), issuer, subject, True, True, self._db.now(), None
                 )
-                session.add(record)
-                session.flush()
-                return _user(record)
+                session.execute(
+                    insert(UserRecord).values(
+                        id=bound.id,
+                        issuer=issuer,
+                        subject=subject,
+                        enabled=True,
+                        is_legacy_owner=True,
+                        created_at=bound.created_at,
+                        verified_at=None,
+                    )
+                )
+                return bound
         except IntegrityError:
             raise OwnerBindingError(
                 "Owner binding conflicted with a concurrent change; retry"
