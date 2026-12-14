@@ -727,22 +727,26 @@ def create_app(
             )
         except Exception as error:
             cursor.release_bar_sync(day.today, previous)
-            await alert_owner(day.today, "sync_bars", type(error).__name__)
+            # Recorded only: the owner's own run delivers it within its budget.
+            alert_owner(day.today, "sync_bars", type(error).__name__)
             raise
         return "ok"
 
-    async def alert_owner(today: date, job: str, code: str) -> None:
+    def alert_owner(today: date, job: str, code: str) -> DeskAlerts | None:
         # Deployment-wide failures go to the owner, if their desk would have run.
         owner = users.legacy_owner()
         eligible = EligibleDeskUsers(database, policy)
         if owner is None or not eligible.still_eligible(owner.id):
-            return
+            return None
         alerts = services_for(owner.id).alerts
         alerts.raise_alert(today, job, "", "failed", code)
-        await alerts.deliver(today)
+        return alerts
 
     async def calendar_outage(today: date) -> None:
-        await alert_owner(today, "tick", CALENDAR_UNAVAILABLE)
+        # No desk runs on this tick, so deliver now.
+        alerts = alert_owner(today, "tick", CALENDAR_UNAVAILABLE)
+        if alerts is not None:
+            await alerts.deliver(today)
 
     dispatcher = DeskDispatcher(
         calendar=calendar,
