@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
 import { ConnectionsSection } from "./ConnectionsSection";
@@ -135,4 +136,16 @@ it("explains when the server cannot store paper keys", async () => {
   render(<QueryClientProvider client={client}><ConnectionsSection /></QueryClientProvider>);
   expect(await screen.findByText("Account linking is not configured on this server.")).toBeTruthy();
   expect(screen.queryByLabelText("API key ID")).toBeNull();
+});
+
+it("reports a rejection under StrictMode remounts", async () => {
+  api.getConnections.mockResolvedValue({ configured: {}, accounts: [] });
+  api.linkAlpacaPaper.mockRejectedValue(new api.ApiError(422, "bad"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<StrictMode><QueryClientProvider client={client}><ConnectionsSection /></QueryClientProvider></StrictMode>);
+  const form = await screen.findByRole("form", { name: "Link Alpaca paper account" });
+  fillKeys(form);
+  fireEvent.click(screen.getByRole("button", { name: "Link paper account" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Alpaca rejected these keys");
+  for (const input of form.querySelectorAll("input")) expect(input.disabled).toBe(false);
 });
