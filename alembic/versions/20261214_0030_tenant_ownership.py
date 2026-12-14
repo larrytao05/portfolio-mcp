@@ -278,8 +278,8 @@ def _backfill_owner() -> str | None:
         raise OwnershipMigrationError("The bound owner must be enabled")
     if verified_at is None:
         raise OwnershipMigrationError(
-            "The bound owner must sign in once on the current release to verify "
-            "the binding before existing desk data is assigned to it"
+            "The bound owner must sign in once on the 20261214_0029 release to "
+            "verify the binding before existing desk data is assigned to it"
         )
     expected_issuer = (os.environ.get("CLERK_ISSUER") or "").strip().rstrip("/")
     expected_subject = (os.environ.get("PORTFOLIO_OWNER_CLERK_SUBJECT") or "").strip()
