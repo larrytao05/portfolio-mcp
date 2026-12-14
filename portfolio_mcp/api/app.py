@@ -657,7 +657,7 @@ def create_app(
             db, mandates, market_data, drafts, submission, service_clock
         )
         desk_jobs = DeskJobStore(db, job_strategies)
-        alerts = DeskAlerts(db, alert_sender_for(db))
+        alerts = DeskAlerts(db, resolve_sender=lambda: alert_sender_for(db))
         scheduler = DeskScheduler(
             db,
             desk_jobs,

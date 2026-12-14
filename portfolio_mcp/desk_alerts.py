@@ -9,7 +9,7 @@ import asyncio
 import os
 import smtplib
 import ssl
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date, timedelta
 from email.message import EmailMessage
 from typing import Protocol
@@ -228,14 +228,24 @@ def _alert(record: DeskAlertRecord) -> Detail:
 
 class DeskAlerts:
     def __init__(
-        self, database: ScopedDatabase, sender: AlertSender | None = None
+        self,
+        database: ScopedDatabase,
+        sender: AlertSender | None = None,
+        *,
+        resolve_sender: Callable[[], AlertSender | None] | None = None,
     ) -> None:
         self._db = database
         self._sender = sender
+        # Re-read per use: a user's destination follows their saved preferences.
+        self._resolve = resolve_sender
+
+    def _current(self) -> AlertSender | None:
+        return self._resolve() if self._resolve is not None else self._sender
 
     @property
     def channel(self) -> str | None:
-        return self._sender.channel if self._sender is not None else None
+        sender = self._current()
+        return sender.channel if sender is not None else None
 
     def raise_for_run(self, run: Detail) -> None:
         detail = run["detail"] if isinstance(run["detail"], dict) else {}
@@ -290,7 +300,8 @@ class DeskAlerts:
         `tried` holds the alerts one tick has already attempted, so a tick that
         runs several jobs spends one attempt on each alert, not one per job.
         """
-        if self._sender is None:
+        sender = self._current()
+        if sender is None:
             return
         tried = set() if tried is None else tried
         with self._db.sessions() as session:
@@ -309,7 +320,7 @@ class DeskAlerts:
                 )
                 .order_by(DeskAlertRecord.id)
             ).all()
-        not_before = getattr(self._sender, "not_before", None)
+        not_before = getattr(sender, "not_before", None)
         for alert_id, attempts, title, body, created_at in pending:
             if alert_id in tried:
                 continue
@@ -327,7 +338,7 @@ class DeskAlerts:
             if claimed.rowcount != 1:  # type: ignore[attr-defined]
                 continue
             try:
-                await self._sender.send(title, body)
+                await sender.send(title, body)
             except AlertSuppressedError:
                 # Retrying cannot help: the address is gone or changed.
                 values: Detail = {"last_error": "suppressed", "attempts": MAX_ATTEMPTS}
@@ -336,7 +347,7 @@ class DeskAlerts:
             else:
                 values = {
                     "sent_at": self._db.now(),
-                    "channel": self._sender.channel,
+                    "channel": sender.channel,
                     "last_error": None,
                 }
             with self._db.sessions.begin() as session:
