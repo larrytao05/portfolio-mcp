@@ -18,7 +18,6 @@ import httpx
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from portfolio_mcp.database import Database
 from portfolio_mcp.portfolio_risk import (
     DAILY_LOSS_LIMIT_REACHED,
     DRAWDOWN_LIMIT_REACHED,
@@ -26,6 +25,7 @@ from portfolio_mcp.portfolio_risk import (
 )
 from portfolio_mcp.provider import ProviderConfigurationError
 from portfolio_mcp.schema import DeskAlertRecord
+from portfolio_mcp.tenancy import ScopedDatabase
 
 BREAKERS = {DAILY_LOSS_LIMIT_REACHED, DRAWDOWN_LIMIT_REACHED, RISK_STATE_UNAVAILABLE}
 JOB_NOT_FINISHED = "job_not_finished"
@@ -221,7 +221,9 @@ def _alert(record: DeskAlertRecord) -> Detail:
 
 
 class DeskAlerts:
-    def __init__(self, database: Database, sender: AlertSender | None = None) -> None:
+    def __init__(
+        self, database: ScopedDatabase, sender: AlertSender | None = None
+    ) -> None:
         self._db = database
         self._sender = sender
 

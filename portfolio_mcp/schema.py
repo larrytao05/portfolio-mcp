@@ -7,6 +7,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -15,7 +16,7 @@ from sqlalchemy import (
     false,
     text,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column
 from sqlalchemy.types import TypeDecorator
 
 
@@ -53,8 +54,31 @@ class ExactDecimal(TypeDecorator[Decimal]):
         return Decimal(value) if value is not None else None
 
 
-class AccountRecord(Base):
+class Owned:
+    """A private row that belongs to exactly one user."""
+
+    @declared_attr
+    def user_id(cls) -> Mapped[str]:
+        return mapped_column(
+            String(36), ForeignKey("users.id"), nullable=False, index=True
+        )
+
+
+def _owner_key(table: str) -> UniqueConstraint:
+    return UniqueConstraint("user_id", "id", name=f"uq_{table}_owner_id")
+
+
+def _owned_ref(columns: list[str], table: str, name: str) -> ForeignKeyConstraint:
+    return ForeignKeyConstraint(
+        ["user_id", *columns],
+        [f"{table}.user_id", f"{table}.id"],
+        name=name,
+    )
+
+
+class AccountRecord(Owned, Base):
     __tablename__ = "accounts"
+    __table_args__ = (_owner_key("accounts"),)
 
     id: Mapped[str] = mapped_column(String(128), primary_key=True)
     provider: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -94,8 +118,9 @@ class DailyAccountValueRecord(Base):
     recorded_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
 
 
-class RefreshRunRecord(Base):
+class RefreshRunRecord(Owned, Base):
     __tablename__ = "refresh_runs"
+    __table_args__ = (_owner_key("refresh_runs"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     started_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
@@ -177,8 +202,9 @@ class TradingSettingsRecord(Base):
     )
 
 
-class OrderDraftRecord(Base):
+class OrderDraftRecord(Owned, Base):
     __tablename__ = "order_drafts"
+    __table_args__ = (_owner_key("order_drafts"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     account_id: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -207,7 +233,7 @@ class OrderDraftRecord(Base):
     expires_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
 
 
-class McpAuthorizationRecord(Base):
+class McpAuthorizationRecord(Owned, Base):
     __tablename__ = "mcp_authorizations"
     __table_args__ = (
         Index(
@@ -220,19 +246,22 @@ class McpAuthorizationRecord(Base):
             "action",
             "target_cancellation_request_id",
         ),
+        _owned_ref(["target_draft_id"], "order_drafts", "fk_mcp_auth_owner_draft"),
+        _owned_ref(
+            ["target_cancellation_request_id"],
+            "cancellation_requests",
+            "fk_mcp_auth_owner_request",
+        ),
+        _owned_ref(["target_order_id"], "orders", "fk_mcp_auth_owner_order"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     action: Mapped[str] = mapped_column(String(32), nullable=False)
-    target_draft_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("order_drafts.id"), nullable=True
-    )
+    target_draft_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     target_cancellation_request_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("cancellation_requests.id"), nullable=True
+        String(36), nullable=True
     )
-    target_order_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("orders.id"), nullable=True
-    )
+    target_order_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     payload_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     account_id: Mapped[str] = mapped_column(String(128), nullable=False)
     salt: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -244,17 +273,16 @@ class McpAuthorizationRecord(Base):
     invalidation_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
-class SchwabAccountMappingRecord(Base):
+class SchwabAccountMappingRecord(Owned, Base):
     __tablename__ = "schwab_account_mappings"
     __table_args__ = (
         Index("ix_schwab_account_mappings_account_id", "account_id", unique=True),
         Index("ix_schwab_account_mappings_hash", "schwab_account_hash", unique=True),
+        _owned_ref(["account_id"], "accounts", "fk_schwab_mappings_owner_account"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    account_id: Mapped[str] = mapped_column(
-        String(128), ForeignKey("accounts.id"), nullable=False, unique=True
-    )
+    account_id: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
     schwab_account_hash: Mapped[str] = mapped_column(
         String(128), nullable=False, unique=True
     )
@@ -263,7 +291,7 @@ class SchwabAccountMappingRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
 
 
-class CancellationRequestRecord(Base):
+class CancellationRequestRecord(Owned, Base):
     __tablename__ = "cancellation_requests"
     __table_args__ = (
         Index(
@@ -271,12 +299,12 @@ class CancellationRequestRecord(Base):
             "order_id",
             "status",
         ),
+        _owner_key("cancellation_requests"),
+        _owned_ref(["order_id"], "orders", "fk_cancellation_requests_owner_order"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    order_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("orders.id"), nullable=False
-    )
+    order_id: Mapped[str] = mapped_column(String(36), nullable=False)
     expected_order_version: Mapped[int] = mapped_column(Integer, nullable=False)
     expected_order_state: Mapped[str] = mapped_column(String(32), nullable=False)
     account_id: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -291,15 +319,17 @@ class CancellationRequestRecord(Base):
     invalidation_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
-class OrderRecord(Base):
+class OrderRecord(Owned, Base):
     __tablename__ = "orders"
     __table_args__ = (
         UniqueConstraint("draft_id"),
         UniqueConstraint("client_order_id"),
+        _owner_key("orders"),
+        _owned_ref(["draft_id"], "order_drafts", "fk_orders_owner_draft"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    draft_id: Mapped[str] = mapped_column(ForeignKey("order_drafts.id"), nullable=False)
+    draft_id: Mapped[str] = mapped_column(String(36), nullable=False)
     client_order_id: Mapped[str] = mapped_column(String(64), nullable=False)
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     account_id: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -328,11 +358,14 @@ class OrderRecord(Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
 
-class OrderAuthorizationRecord(Base):
+class OrderAuthorizationRecord(Owned, Base):
     __tablename__ = "order_authorizations"
+    __table_args__ = (
+        _owned_ref(["draft_id"], "order_drafts", "fk_order_authorizations_owner_draft"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    draft_id: Mapped[str] = mapped_column(ForeignKey("order_drafts.id"), nullable=False)
+    draft_id: Mapped[str] = mapped_column(String(36), nullable=False)
     action: Mapped[str] = mapped_column(String(32), nullable=False)
     expected_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     account_id: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -342,7 +375,7 @@ class OrderAuthorizationRecord(Base):
     created_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
 
 
-class OrderEventRecord(Base):
+class OrderEventRecord(Owned, Base):
     __tablename__ = "order_events"
     __table_args__ = (
         UniqueConstraint("deduplication_key"),
@@ -360,15 +393,13 @@ class OrderEventRecord(Base):
             "'cancellation_request_created', 'cancellation_request_invalidated')",
             name="ck_order_events_type",
         ),
+        _owned_ref(["draft_id"], "order_drafts", "fk_order_events_owner_draft"),
+        _owned_ref(["order_id"], "orders", "fk_order_events_owner_order"),
     )
 
     event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    draft_id: Mapped[str | None] = mapped_column(
-        ForeignKey("order_drafts.id", ondelete="RESTRICT")
-    )
-    order_id: Mapped[str | None] = mapped_column(
-        ForeignKey("orders.id", ondelete="RESTRICT")
-    )
+    draft_id: Mapped[str | None] = mapped_column(String(36))
+    order_id: Mapped[str | None] = mapped_column(String(36))
     account_id: Mapped[str | None] = mapped_column(String(128))
     event_type: Mapped[str] = mapped_column(String(40), nullable=False)
     actor: Mapped[str] = mapped_column(String(16), nullable=False)
@@ -381,9 +412,9 @@ class OrderEventRecord(Base):
     occurred_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
 
 
-class ReconciliationGateRecord(Base):
+class ReconciliationGateRecord(Owned, Base):
     __tablename__ = "order_reconciliation_gates"
-    __table_args__ = (UniqueConstraint("provider", "account_id"),)
+    __table_args__ = (UniqueConstraint("user_id", "provider", "account_id"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     provider: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -391,8 +422,9 @@ class ReconciliationGateRecord(Base):
     last_attempt_at_us: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
-class ConnectionRecord(Base):
+class ConnectionRecord(Owned, Base):
     __tablename__ = "connections"
+    __table_args__ = (_owner_key("connections"),)
 
     id: Mapped[str] = mapped_column(String(128), primary_key=True)
     provider_route: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -401,21 +433,22 @@ class ConnectionRecord(Base):
     active: Mapped[bool] = mapped_column(Boolean, nullable=False)
 
 
-class AccountRouteRecord(Base):
+class AccountRouteRecord(Owned, Base):
     __tablename__ = "account_routes"
-    __table_args__ = (UniqueConstraint("connection_id", "upstream_account_id"),)
+    __table_args__ = (
+        UniqueConstraint("connection_id", "upstream_account_id"),
+        _owned_ref(["connection_id"], "connections", "fk_account_routes_owner_conn"),
+    )
 
     account_id: Mapped[str] = mapped_column(String(128), primary_key=True)
-    connection_id: Mapped[str] = mapped_column(
-        ForeignKey("connections.id"), nullable=False
-    )
+    connection_id: Mapped[str] = mapped_column(String(128), nullable=False)
     upstream_account_id: Mapped[str] = mapped_column(String(128), nullable=False)
     included: Mapped[bool] = mapped_column(Boolean, nullable=False)
     trade_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
-class CancellationAttemptRecord(Base):
+class CancellationAttemptRecord(Owned, Base):
     __tablename__ = "cancellation_attempts"
 
     account_id: Mapped[str] = mapped_column(String(128), primary_key=True)
@@ -425,7 +458,7 @@ class CancellationAttemptRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
 
 
-class ImportedCancellationEventRecord(Base):
+class ImportedCancellationEventRecord(Owned, Base):
     __tablename__ = "imported_cancellation_events"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -436,7 +469,7 @@ class ImportedCancellationEventRecord(Base):
     occurred_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
 
 
-class BotTokenRecord(Base):
+class BotTokenRecord(Owned, Base):
     __tablename__ = "bot_tokens"
     __table_args__ = (
         CheckConstraint(
@@ -445,6 +478,7 @@ class BotTokenRecord(Base):
         ),
         Index(
             "ix_bot_tokens_active_name",
+            "user_id",
             "name",
             unique=True,
             sqlite_where=text("revoked_at IS NULL"),
@@ -465,6 +499,9 @@ class BotTokenCallRecord(Base):
     __table_args__ = (Index("ix_bot_token_calls_token_id", "token_id"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id"), index=True
+    )
     token_id: Mapped[str | None] = mapped_column(String(32))
     token_name: Mapped[str | None] = mapped_column(String(64))
     role: Mapped[str | None] = mapped_column(String(32))
@@ -476,7 +513,7 @@ class BotTokenCallRecord(Base):
     occurred_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
 
 
-class ResearchThesisRecord(Base):
+class ResearchThesisRecord(Owned, Base):
     __tablename__ = "research_theses"
     __table_args__ = (
         CheckConstraint(
@@ -553,15 +590,17 @@ class RiskLimitsRecord(Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
-class StrategyMandateRecord(Base):
+class StrategyMandateRecord(Owned, Base):
     __tablename__ = "strategy_mandates"
     __table_args__ = (
         CheckConstraint(
             "environment IN ('paper', 'fixture')",
             name="ck_strategy_mandates_environment",
         ),
+        _owner_key("strategy_mandates"),
         Index(
             "ix_strategy_mandates_strategy_account",
+            "user_id",
             "strategy_id",
             "account_id",
             unique=True,
@@ -588,19 +627,19 @@ class StrategyMandateRecord(Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
-class MandateOrderRecord(Base):
+class MandateOrderRecord(Owned, Base):
     __tablename__ = "mandate_orders"
     __table_args__ = (
         Index("ix_mandate_orders_mandate_date", "mandate_id", "trading_date"),
+        _owned_ref(["draft_id"], "order_drafts", "fk_mandate_orders_owner_draft"),
+        _owned_ref(
+            ["mandate_id"], "strategy_mandates", "fk_mandate_orders_owner_mandate"
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    draft_id: Mapped[str] = mapped_column(
-        ForeignKey("order_drafts.id"), nullable=False, unique=True
-    )
-    mandate_id: Mapped[str] = mapped_column(
-        ForeignKey("strategy_mandates.id"), nullable=False
-    )
+    draft_id: Mapped[str] = mapped_column(String(36), nullable=False, unique=True)
+    mandate_id: Mapped[str] = mapped_column(String(36), nullable=False)
     mandate_version: Mapped[int] = mapped_column(Integer, nullable=False)
     run_id: Mapped[str] = mapped_column(String(64), nullable=False)
     symbol: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -610,11 +649,14 @@ class MandateOrderRecord(Base):
     created_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
 
 
-class BacktestRunRecord(Base):
+class BacktestRunRecord(Owned, Base):
     __tablename__ = "backtest_runs"
     __table_args__ = (
         UniqueConstraint(
-            "strategy_id", "trial_number", name="uq_backtest_runs_strategy_id_trial"
+            "user_id",
+            "strategy_id",
+            "trial_number",
+            name="uq_backtest_runs_strategy_id_trial",
         ),
     )
 
@@ -667,6 +709,9 @@ class StrategyRevisionRecord(Base):
 
     __tablename__ = "strategy_revisions"
 
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), primary_key=True
+    )
     strategy_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     revision: Mapped[int] = mapped_column(Integer, primary_key=True)
     strategy: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -678,6 +723,9 @@ class StrategyRevisionRecord(Base):
 class StrategyScheduleRecord(Base):
     __tablename__ = "strategy_schedules"
 
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), primary_key=True
+    )
     strategy_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     strategy_revision: Mapped[int] = mapped_column(Integer, nullable=False)
     strategy: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -690,6 +738,9 @@ class StrategyScheduleRecord(Base):
 class PilotScheduleRecord(Base):
     __tablename__ = "pilot_schedules"
 
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), primary_key=True
+    )
     strategy_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     strategy_revision: Mapped[int] = mapped_column(Integer, nullable=False)
     mandate_id: Mapped[str] = mapped_column(String(36), nullable=False)
@@ -699,9 +750,9 @@ class PilotScheduleRecord(Base):
     draft_id: Mapped[str | None] = mapped_column(String(36))
 
 
-class DeskJobRunRecord(Base):
+class DeskJobRunRecord(Owned, Base):
     __tablename__ = "desk_job_runs"
-    __table_args__ = (UniqueConstraint("trading_date", "job", "key"),)
+    __table_args__ = (UniqueConstraint("user_id", "trading_date", "job", "key"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     trading_date: Mapped[date] = mapped_column(Date, nullable=False)
@@ -714,9 +765,11 @@ class DeskJobRunRecord(Base):
     detail_json: Mapped[str] = mapped_column(Text, nullable=False)
 
 
-class DeskAlertRecord(Base):
+class DeskAlertRecord(Owned, Base):
     __tablename__ = "desk_alerts"
-    __table_args__ = (UniqueConstraint("trading_date", "job", "key", "code"),)
+    __table_args__ = (
+        UniqueConstraint("user_id", "trading_date", "job", "key", "code"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     trading_date: Mapped[date] = mapped_column(Date, nullable=False)

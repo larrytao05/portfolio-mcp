@@ -43,6 +43,7 @@ from portfolio_mcp.provider import (
     ProviderError,
 )
 from portfolio_mcp.submission_locks import SubmissionLockError
+from portfolio_mcp.tenancy import ScopedDatabase, local_owner
 from portfolio_mcp.trading_safety import (
     TradingGuard,
     TradingSettingsService,
@@ -66,7 +67,7 @@ def create_server(
     submission_validator: SubmissionValidator | None = None,
     database_url: str = "sqlite:///portfolio.db",
     clock: Callable[[], datetime] | None = None,
-    database: Database | None = None,
+    database: ScopedDatabase | None = None,
     draft_service: OrderDraftService | None = None,
     reconciliation_service: OrderReconciliationService | None = None,
     submission_service: OrderSubmissionService | None = None,
@@ -77,7 +78,7 @@ def create_server(
     mcp = MCPServer("portfolio-mcp")
 
     service_clock = clock or (lambda: datetime.now(UTC))
-    repo = database or Database(database_url, service_clock)
+    repo = database or local_owner(Database(database_url, service_clock))
     market_data = market_data_provider or FixtureMarketDataProvider()
     settings_service = TradingSettingsService(repo, service_clock)
     trading_guard = TradingGuard(repo, settings_service)

@@ -3,7 +3,6 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
-from portfolio_mcp.database import Database
 from portfolio_mcp.mandates import (
     MANDATE_REVISION_CHANGED,
     Mandate,
@@ -24,6 +23,7 @@ from portfolio_mcp.portfolio_risk import (
 )
 from portfolio_mcp.provider import MarketDataProvider
 from portfolio_mcp.risk_state import account_snapshot
+from portfolio_mcp.tenancy import ScopedDatabase
 from portfolio_mcp.trading_service import (
     OrderDraftService,
     OrderSubmissionService,
@@ -38,7 +38,7 @@ class MandateRunner:
 
     def __init__(
         self,
-        database: Database,
+        database: ScopedDatabase,
         mandates: MandateService,
         market_data: MarketDataProvider,
         drafts: OrderDraftService,

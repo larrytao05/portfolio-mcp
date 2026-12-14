@@ -3,6 +3,7 @@ import os
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
@@ -13,6 +14,9 @@ from sqlalchemy.orm import sessionmaker
 
 from alembic import command
 from portfolio_mcp.submission_locks import SubmissionLocks
+
+if TYPE_CHECKING:
+    from portfolio_mcp.tenancy import ScopedDatabase
 
 _MIGRATION_LOCK_ID = 7_216_340_915
 
@@ -106,7 +110,21 @@ class Database:
                 raise
         self.submission_locks = SubmissionLocks.for_engine(self.engine)
         self.sessions = sessionmaker(self.engine, expire_on_commit=False)
+        self.unscoped_sessions = sessionmaker(
+            self.engine, expire_on_commit=False, info={"tenant_unscoped": True}
+        )
         self.clock = clock or (lambda: datetime.now(UTC))
+
+    def for_user(self, user_id: str) -> "ScopedDatabase":
+        from portfolio_mcp.schema import UserRecord
+        from portfolio_mcp.tenancy import ScopedDatabase, TenantScopeError
+
+        with self.sessions() as session:
+            user = session.get(UserRecord, user_id)
+            if user is None or not user.enabled:
+                raise TenantScopeError("Unknown or disabled user")
+            legacy_owner = user.is_legacy_owner
+        return ScopedDatabase(self, user_id, is_legacy_owner=legacy_owner)
 
     def now(self) -> datetime:
         value = self.clock()

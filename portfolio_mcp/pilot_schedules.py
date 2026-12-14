@@ -8,9 +8,9 @@ from typing import cast
 from sqlalchemy import or_, select, update
 from sqlalchemy.engine import CursorResult
 
-from portfolio_mcp.database import Database
 from portfolio_mcp.mandates import MANDATE_ENVIRONMENTS, MandateError, MandateService
 from portfolio_mcp.schema import PilotScheduleRecord
+from portfolio_mcp.tenancy import ScopedDatabase
 
 PILOT_SYMBOL = "SPY"
 PILOT_QUANTITY = Decimal(1)
@@ -58,7 +58,7 @@ def pilot_order_permitted(
 
 
 class PilotScheduleStore:
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: ScopedDatabase) -> None:
         self._db = database
 
     def get(self, strategy_id: str) -> PilotSchedule | None:

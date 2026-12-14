@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 
 from portfolio_mcp.database import Database
 from portfolio_mcp.schema import DailyBarRecord, UniverseSymbolRecord
+from portfolio_mcp.tenancy import ScopedDatabase
 
 ETFS = (
     "SPY", "QQQ", "IWM", "DIA", "VTI", "EFA", "EEM", "VEA", "VWO",
@@ -67,8 +68,11 @@ class BackfillResult:
     missing_symbols: tuple[str, ...]
 
 
+AnyDatabase = Database | ScopedDatabase
+
+
 def backfill_daily_bars(
-    database: Database,
+    database: AnyDatabase,
     provider: DailyBarProvider,
     start: date,
     end: date,
@@ -109,7 +113,7 @@ def backfill_daily_bars(
 
 
 def _anchors(
-    database: Database, symbols: Sequence[str], start: date
+    database: AnyDatabase, symbols: Sequence[str], start: date
 ) -> dict[str, DailyBar]:
     """Latest stored bar before start, used to detect restated adjusted closes."""
     latest = (
@@ -131,7 +135,7 @@ def _anchors(
         }
 
 
-def _first_stored(database: Database, symbol: str) -> date:
+def _first_stored(database: AnyDatabase, symbol: str) -> date:
     with database.sessions() as session:
         return session.scalars(
             select(func.min(DailyBarRecord.bar_date)).where(
@@ -147,7 +151,7 @@ def _restated(anchor: DailyBar, fetched: DailyBar) -> bool:
     )
 
 
-def sync_universe(database: Database) -> None:
+def sync_universe(database: AnyDatabase) -> None:
     now = database.now()
     with database.sessions.begin() as session:
         records = {
@@ -177,7 +181,7 @@ def sync_universe(database: Database) -> None:
 
 
 def upsert_daily_bars(
-    database: Database, symbol: str, bars: Sequence[DailyBar]
+    database: AnyDatabase, symbol: str, bars: Sequence[DailyBar]
 ) -> tuple[int, int, int]:
     if any(bar.symbol != symbol for bar in bars):
         raise ValueError("Bars must belong to the requested symbol")
@@ -224,7 +228,7 @@ def upsert_daily_bars(
 
 
 def read_daily_bars(
-    database: Database,
+    database: AnyDatabase,
     symbol: str,
     start: date | None = None,
     end: date | None = None,

@@ -12,7 +12,6 @@ from portfolio_mcp.authorization_records import (
     McpAuthorizationError,
     StoredCancellationRequest,
 )
-from portfolio_mcp.database import Database
 from portfolio_mcp.order_authorization_store import (
     active_mcp_authorization,
     create_mcp_authorization,
@@ -21,6 +20,7 @@ from portfolio_mcp.order_authorization_store import (
 )
 from portfolio_mcp.order_cancellation_store import authorize_cancellation_request
 from portfolio_mcp.order_query_store import order_draft
+from portfolio_mcp.tenancy import ScopedDatabase
 
 
 def _utc_now(dt: datetime) -> datetime:
@@ -59,7 +59,7 @@ class StoredMcpAuthorization:
 class McpAuthorizationService:
     def __init__(
         self,
-        database: Database,
+        database: ScopedDatabase,
         clock: Callable[[], datetime] | None = None,
         code_generator: Callable[[], str] | None = None,
         scrypt_n: int = 16384,

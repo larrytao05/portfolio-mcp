@@ -3,6 +3,7 @@ from collections import defaultdict
 from collections.abc import Callable, Mapping
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
@@ -25,7 +26,6 @@ from portfolio_mcp.backtest import (
 )
 from portfolio_mcp.backtest.rules import describe, parse_rules, rule_menu
 from portfolio_mcp.backtest.runs import HOLDOUT_START, get_backtest_run
-from portfolio_mcp.database import Database
 from portfolio_mcp.mandates import MandateService
 from portfolio_mcp.price_store import UNIVERSE
 from portfolio_mcp.schema import (
@@ -37,6 +37,11 @@ from portfolio_mcp.schema import (
     OrderRecord,
     StrategyRevisionRecord,
 )
+from portfolio_mcp.tenancy import ScopedDatabase
+
+if TYPE_CHECKING:
+    from portfolio_mcp.api.services import UserServices
+
 
 _PERCENT = Decimal("0.01")
 _BPS = Decimal("0.1")
@@ -105,7 +110,7 @@ def _build_strategy(registry: Registry, name: str, params: dict[str, str]) -> St
 
 
 def _run_backtest(
-    database: Database, registry: Registry, request: RunBacktestRequest
+    database: ScopedDatabase, registry: Registry, request: RunBacktestRequest
 ) -> BacktestRun:
     authored = None
     if request.strategy not in registry:
@@ -189,7 +194,7 @@ def _run(run: BacktestRun, *, curve: bool = False) -> dict[str, object]:
 
 
 def _strategies(
-    database: Database, mandates: MandateService, registry: Registry
+    database: ScopedDatabase, mandates: MandateService, registry: Registry
 ) -> list[dict]:
     with database.sessions() as session:
         labels = {
@@ -289,7 +294,7 @@ def _slippage(session, account_ids: set[str]) -> dict[str, object]:
     }
 
 
-def _performance(database: Database) -> list[dict[str, object]]:
+def _performance(database: ScopedDatabase) -> list[dict[str, object]]:
     with database.sessions() as session:
         accounts = session.execute(
             select(
@@ -377,14 +382,14 @@ def _environment(session, environment, currency, accounts, values) -> dict[str, 
 
 
 def register_desk_view_routes(
-    app: FastAPI, database: Database, mandates: MandateService, registry: Registry
+    app: FastAPI, services: Callable[[], "UserServices"], registry: Registry
 ) -> None:
     """Owner-only routes: none is in the bot-token allowlist."""
 
     @app.get("/api/strategies")
     async def list_strategies() -> dict[str, object]:
         return {
-            "strategies": _strategies(database, mandates, registry),
+            "strategies": _strategies(services().db, services().mandates, registry),
             "backtest_limits": _BACKTEST_LIMITS,
             "rule_menu": {**rule_menu(), "max_description": MAX_DESCRIPTION},
         }
@@ -403,7 +408,7 @@ def register_desk_view_routes(
         """Saves rules as a new revision. It activates nothing and places no orders."""
         try:
             saved = save_authored(
-                database,
+                services().db,
                 request.id,
                 request.description,
                 request.rules,
@@ -418,7 +423,7 @@ def register_desk_view_routes(
     def create_backtest_run(request: RunBacktestRequest) -> dict[str, object]:
         """Simulation only: it reads stored bars and never reaches a broker."""
         try:
-            run = _run_backtest(database, registry, request)
+            run = _run_backtest(services().db, registry, request)
         except BacktestError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         return {"run": _run(run)}
@@ -427,15 +432,17 @@ def register_desk_view_routes(
     async def backtest_runs(
         strategy: str | None = Query(default=None, min_length=1, max_length=64),
     ) -> dict[str, object]:
-        return {"runs": [_run(run) for run in list_backtest_runs(database, strategy)]}
+        return {
+            "runs": [_run(run) for run in list_backtest_runs(services().db, strategy)]
+        }
 
     @app.get("/api/backtest-runs/{run_id}")
     async def backtest_run(run_id: int) -> dict[str, object]:
-        run = get_backtest_run(database, run_id)
+        run = get_backtest_run(services().db, run_id)
         if run is None:
             raise HTTPException(status_code=404, detail="Backtest run not found")
         return {"run": _run(run, curve=True)}
 
     @app.get("/api/performance")
     async def performance() -> dict[str, object]:
-        return {"environments": _performance(database)}
+        return {"environments": _performance(services().db)}

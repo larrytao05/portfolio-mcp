@@ -3,7 +3,6 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
-from portfolio_mcp.database import Database
 from portfolio_mcp.models import Account, AccountCapabilities
 from portfolio_mcp.portfolio_records import RefreshResult
 from portfolio_mcp.portfolio_store import save_failed_refresh, save_refresh
@@ -14,13 +13,14 @@ from portfolio_mcp.provider import (
     ProviderAuthorizationError,
     ProviderError,
 )
+from portfolio_mcp.tenancy import ScopedDatabase
 
 
 class PortfolioRefreshService:
     def __init__(
         self,
         provider: PortfolioProvider,
-        database: Database,
+        database: ScopedDatabase,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._provider = provider

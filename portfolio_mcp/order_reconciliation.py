@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import (
     BrokerOrderSearch,
     BrokerOrderSnapshot,
@@ -32,6 +31,7 @@ from portfolio_mcp.reconciliation_store import (
     order_refresh_plans,
 )
 from portfolio_mcp.stored_orders import StoredOrder
+from portfolio_mcp.tenancy import ScopedDatabase
 
 _MATCH_BEFORE = timedelta(seconds=30)
 _MATCH_AFTER = timedelta(minutes=2)
@@ -77,7 +77,7 @@ class OrderRefreshResult:
 class OrderReconciliationService:
     def __init__(
         self,
-        database: Database,
+        database: ScopedDatabase,
         provider: OrderReadProvider,
         clock: Callable[[], datetime],
         minimum_interval: timedelta = timedelta(seconds=30),

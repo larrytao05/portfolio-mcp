@@ -11,7 +11,6 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.order_history import OrderEventActor, OrderEventType
 from portfolio_mcp.order_record_ops import _append_order_event
 from portfolio_mcp.portfolio_risk import (
@@ -36,6 +35,7 @@ from portfolio_mcp.schema import (
 )
 from portfolio_mcp.stored_orders import OrderDraft
 from portfolio_mcp.strategy_revisions import latest_revision, revision_exists
+from portfolio_mcp.tenancy import ScopedDatabase
 
 MANDATE_ENVIRONMENTS = frozenset({"paper", "fixture"})
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
@@ -185,7 +185,7 @@ def within_market_hours(now: datetime) -> bool:
 class MandateService:
     """Mandates are created and changed only through the owner-only API."""
 
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: ScopedDatabase) -> None:
         self._database = database
         self._connections = ConnectionStore(database)
 

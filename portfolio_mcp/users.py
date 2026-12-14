@@ -59,6 +59,12 @@ class UserStore:
             )
             return _user(record) if record is not None else None
 
+    def enabled_ids(self) -> list[str]:
+        with self._db.sessions() as session:
+            return list(
+                session.scalars(select(UserRecord.id).where(UserRecord.enabled))
+            )
+
     def legacy_owner(self) -> User | None:
         with self._db.sessions() as session:
             record = session.scalar(

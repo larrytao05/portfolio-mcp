@@ -9,7 +9,6 @@ from enum import StrEnum
 from typing import Any
 
 from portfolio_mcp.config import ExecutionSettings, SchwabSettings
-from portfolio_mcp.database import Database
 from portfolio_mcp.models import (
     Account,
     is_schwab_account_eligible,
@@ -36,6 +35,7 @@ from portfolio_mcp.schwab_transport import (
     SchwabOAuthTransport,
     raise_for_status,
 )
+from portfolio_mcp.tenancy import ScopedDatabase
 
 _PROCESS_HMAC_KEY: bytes = secrets.token_bytes(32)
 _SCHWAB_ACCOUNT_NUMBER = re.compile(r"[0-9]{5,}\Z")
@@ -118,7 +118,7 @@ class SchwabReadinessService:
 
     def __init__(
         self,
-        database: Database,
+        database: ScopedDatabase,
         transport: SchwabOAuthTransport | None = None,
         execution_settings: ExecutionSettings | None = None,
         schwab_settings: SchwabSettings | None = None,

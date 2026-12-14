@@ -17,7 +17,6 @@ from portfolio_mcp.backtest.engine import (
     simulate,
 )
 from portfolio_mcp.backtest.strategies import BuyAndHold
-from portfolio_mcp.database import Database
 from portfolio_mcp.price_store import DEFAULT_START, DailyBar, read_daily_bars
 from portfolio_mcp.schema import BacktestRunRecord, DailyBarRecord
 from portfolio_mcp.strategy_revisions import (
@@ -25,6 +24,7 @@ from portfolio_mcp.strategy_revisions import (
     params_json,
     resolve_revision,
 )
+from portfolio_mcp.tenancy import ScopedDatabase
 
 BENCHMARK_SYMBOL = "SPY"
 # Sessions from this date on are the holdout: closed to ordinary runs.
@@ -60,7 +60,7 @@ class BacktestRun:
 
 
 def run_backtest(
-    database: Database,
+    database: ScopedDatabase,
     strategy: Strategy,
     start: date,
     end: date,
@@ -142,7 +142,7 @@ def run_backtest(
 
 
 def load_history(
-    database: Database, symbols: Sequence[str], end: date
+    database: ScopedDatabase, symbols: Sequence[str], end: date
 ) -> dict[str, list[DailyBar]]:
     """Every stored bar through `end` that all the symbols share.
 
@@ -163,7 +163,7 @@ def load_history(
 
 
 def list_backtest_runs(
-    database: Database, strategy_id: str | None = None
+    database: ScopedDatabase, strategy_id: str | None = None
 ) -> list[BacktestRun]:
     query = select(BacktestRunRecord).order_by(BacktestRunRecord.id.desc())
     if strategy_id is not None:
@@ -172,13 +172,13 @@ def list_backtest_runs(
         return [_run(record) for record in session.scalars(query)]
 
 
-def get_backtest_run(database: Database, run_id: int) -> BacktestRun | None:
+def get_backtest_run(database: ScopedDatabase, run_id: int) -> BacktestRun | None:
     with database.sessions() as session:
         record = session.get(BacktestRunRecord, run_id)
         return _run(record) if record is not None else None
 
 
-def trial_count(database: Database, strategy_id: str) -> int:
+def trial_count(database: ScopedDatabase, strategy_id: str) -> int:
     with database.sessions() as session:
         return (
             session.scalar(
@@ -191,7 +191,7 @@ def trial_count(database: Database, strategy_id: str) -> int:
 
 
 def _require_every_stored_session(
-    database: Database,
+    database: ScopedDatabase,
     bars: Mapping[str, Sequence[DailyBar]],
     start: date,
     end: date,

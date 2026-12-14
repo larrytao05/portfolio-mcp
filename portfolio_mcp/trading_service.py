@@ -18,7 +18,6 @@ from portfolio_mcp.authorization_records import (
     StoredCancellationRequest,
 )
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import (
     CapabilityState,
     ExecutionCapability,
@@ -76,6 +75,7 @@ from portfolio_mcp.stored_orders import (
     StoredOrderAuthorization,
 )
 from portfolio_mcp.submission_locks import SubmissionLockError
+from portfolio_mcp.tenancy import ScopedDatabase
 from portfolio_mcp.trading_safety import (
     RISK_MESSAGES,
     GuardDecision,
@@ -121,7 +121,7 @@ def _mandate_failure_code(value: str) -> OrderEventCode:
 class OrderDraftService:
     def __init__(
         self,
-        database: Database,
+        database: ScopedDatabase,
         market_data_provider: MarketDataProvider,
         clock: Callable[[], datetime],
         trading_guard: TradingGuard | None = None,
@@ -250,7 +250,7 @@ class OrderDraftService:
 class OrderSubmissionService:
     def __init__(
         self,
-        database: Database,
+        database: ScopedDatabase,
         execution_provider: ExecutionProvider,
         clock: Callable[[], datetime],
         validator: SubmissionValidator,
@@ -968,7 +968,7 @@ def _classify_cancel_result(
 class OrderCancellationService:
     def __init__(
         self,
-        database: Database,
+        database: ScopedDatabase,
         execution_provider: ExecutionProvider | None = None,
         clock: Callable[[], datetime] | None = None,
         mcp_auth_service: McpAuthorizationService | None = None,

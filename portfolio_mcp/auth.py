@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from portfolio_mcp.bot_tokens import CRON_ROUTE, BotTokenStore, bot_may_call
+from portfolio_mcp.bot_tokens import CRON_ROUTE, BotTokenAuthenticator, bot_may_call
 from portfolio_mcp.owner_login import OPEN_PATHS, OwnerLogin, cross_site
 from portfolio_mcp.users import UserStore
 
@@ -251,7 +251,7 @@ def install_auth(
     app: FastAPI,
     *,
     users: UserStore,
-    bot_tokens: BotTokenStore,
+    bot_tokens: BotTokenAuthenticator,
     owner_login: OwnerLogin | None = None,
     owner_token: str | None = None,
     cron_secret: str | None = None,
@@ -306,7 +306,7 @@ def install_auth(
             )
         request.state.bot_token = token
         principal = Principal(
-            "bot", user_id=owner_id(), token_id=token.id, role=token.role
+            "bot", user_id=token.user_id, token_id=token.id, role=token.role
         )
         status_code = 500
         try:

@@ -1,0 +1,591 @@
+import os
+import warnings
+from collections.abc import Sequence
+
+import sqlalchemy as sa
+from sqlalchemy.exc import SAWarning
+
+from alembic import op
+from portfolio_mcp.migration_guards import (
+    ORDER_EVENT_GUARDS,
+    create_postgresql_guard,
+    create_postgresql_order_event_guards,
+    drop_guard,
+    is_postgresql,
+)
+
+revision: str = "20261214_0030"
+down_revision: str = "20261214_0029"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+BACKFILL_ENV = "PORTFOLIO_OWNERSHIP_BACKFILL_USER_ID"
+_UNNAMED = {"uq": "uq_%(table_name)s_%(column_0_N_name)s"}
+
+# Parents first: composite references need the parent's (user_id, id) key.
+OWNED = (
+    "accounts",
+    "connections",
+    "refresh_runs",
+    "order_drafts",
+    "orders",
+    "cancellation_requests",
+    "strategy_mandates",
+    "account_routes",
+    "schwab_account_mappings",
+    "mcp_authorizations",
+    "order_authorizations",
+    "order_events",
+    "order_reconciliation_gates",
+    "cancellation_attempts",
+    "imported_cancellation_events",
+    "bot_tokens",
+    "research_theses",
+    "mandate_orders",
+    "backtest_runs",
+    "strategy_revisions",
+    "strategy_schedules",
+    "pilot_schedules",
+    "desk_job_runs",
+    "desk_alerts",
+)
+NULLABLE_OWNED = ("bot_token_calls",)
+INHERITED = (
+    "positions",
+    "daily_account_values",
+    "activities",
+    "account_capabilities",
+    "refresh_provider_outcomes",
+)
+OWNER_KEYS = (
+    "accounts",
+    "connections",
+    "refresh_runs",
+    "order_drafts",
+    "orders",
+    "cancellation_requests",
+    "strategy_mandates",
+)
+# (table, columns, parent, name)
+OWNED_REFS = (
+    ("orders", ("draft_id",), "order_drafts", "fk_orders_owner_draft"),
+    (
+        "cancellation_requests",
+        ("order_id",),
+        "orders",
+        "fk_cancellation_requests_owner_order",
+    ),
+    (
+        "account_routes",
+        ("connection_id",),
+        "connections",
+        "fk_account_routes_owner_conn",
+    ),
+    (
+        "schwab_account_mappings",
+        ("account_id",),
+        "accounts",
+        "fk_schwab_mappings_owner_account",
+    ),
+    (
+        "mcp_authorizations",
+        ("target_draft_id",),
+        "order_drafts",
+        "fk_mcp_auth_owner_draft",
+    ),
+    (
+        "mcp_authorizations",
+        ("target_cancellation_request_id",),
+        "cancellation_requests",
+        "fk_mcp_auth_owner_request",
+    ),
+    ("mcp_authorizations", ("target_order_id",), "orders", "fk_mcp_auth_owner_order"),
+    (
+        "order_authorizations",
+        ("draft_id",),
+        "order_drafts",
+        "fk_order_authorizations_owner_draft",
+    ),
+    ("order_events", ("draft_id",), "order_drafts", "fk_order_events_owner_draft"),
+    ("order_events", ("order_id",), "orders", "fk_order_events_owner_order"),
+    ("mandate_orders", ("draft_id",), "order_drafts", "fk_mandate_orders_owner_draft"),
+    (
+        "mandate_orders",
+        ("mandate_id",),
+        "strategy_mandates",
+        "fk_mandate_orders_owner_mandate",
+    ),
+)
+# (table, old sqlite name, old postgres name, new name, new columns)
+TENANT_UNIQUES = (
+    (
+        "order_reconciliation_gates",
+        "uq_order_reconciliation_gates_provider_account_id",
+        "order_reconciliation_gates_provider_account_id_key",
+        "uq_order_reconciliation_gates_owner",
+        ("user_id", "provider", "account_id"),
+    ),
+    (
+        "backtest_runs",
+        "uq_backtest_runs_strategy_id_trial",
+        "uq_backtest_runs_strategy_id_trial",
+        "uq_backtest_runs_strategy_id_trial",
+        ("user_id", "strategy_id", "trial_number"),
+    ),
+    (
+        "desk_job_runs",
+        "uq_desk_job_runs_trading_date_job_key",
+        "desk_job_runs_trading_date_job_key_key",
+        "uq_desk_job_runs_owner",
+        ("user_id", "trading_date", "job", "key"),
+    ),
+    (
+        "desk_alerts",
+        "uq_desk_alerts_trading_date_job_key_code",
+        "desk_alerts_trading_date_job_key_code_key",
+        "uq_desk_alerts_owner",
+        ("user_id", "trading_date", "job", "key", "code"),
+    ),
+)
+TENANT_PRIMARY_KEYS = {
+    "strategy_revisions": ("user_id", "strategy_id", "revision"),
+    "strategy_schedules": ("user_id", "strategy_id"),
+    "pilot_schedules": ("user_id", "strategy_id"),
+}
+OLD_PRIMARY_KEYS = {
+    "strategy_revisions": ("strategy_id", "revision"),
+    "strategy_schedules": ("strategy_id",),
+    "pilot_schedules": ("strategy_id",),
+}
+# (index, table, old columns, new columns, partial where)
+TENANT_INDEXES = (
+    (
+        "ix_bot_tokens_active_name",
+        "bot_tokens",
+        ("name",),
+        ("user_id", "name"),
+        "revoked_at IS NULL",
+    ),
+    (
+        "ix_strategy_mandates_strategy_account",
+        "strategy_mandates",
+        ("strategy_id", "account_id"),
+        ("user_id", "strategy_id", "account_id"),
+        None,
+    ),
+)
+IMPORTED_GUARDS = (
+    ("imported_cancellation_events_no_update", "imported_cancellation_events"),
+    ("imported_cancellation_events_no_delete", "imported_cancellation_events"),
+    ("imported_cancellation_events_validate_refs", "imported_cancellation_events"),
+    ("cancellation_attempts_restrict_identity_change", "cancellation_attempts"),
+    ("cancellation_attempts_restrict_delete", "cancellation_attempts"),
+)
+
+
+class OwnershipMigrationError(RuntimeError):
+    pass
+
+
+def _count(table: str) -> int:
+    return op.get_bind().execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one()
+
+
+def _has_private_rows() -> bool:
+    return any(_count(table) for table in (*OWNED, *NULLABLE_OWNED, *INHERITED))
+
+
+def _backfill_owner() -> str | None:
+    if not _has_private_rows():
+        return None
+    owners = (
+        op.get_bind()
+        .execute(
+            sa.text(
+                "SELECT id, issuer, subject, enabled, verified_at FROM users "
+                "WHERE is_legacy_owner"
+            )
+        )
+        .all()
+    )
+    if len(owners) != 1:
+        raise OwnershipMigrationError(
+            "Existing desk data needs exactly one bound owner before migrating"
+        )
+    owner_id, issuer, subject, enabled, verified_at = owners[0]
+    if not enabled or verified_at is None:
+        raise OwnershipMigrationError(
+            "The bound owner must be enabled and have signed in before migrating"
+        )
+    expected_issuer = (os.environ.get("CLERK_ISSUER") or "").rstrip("/")
+    expected_subject = os.environ.get("PORTFOLIO_OWNER_CLERK_SUBJECT") or ""
+    if (expected_issuer and expected_issuer != issuer) or (
+        expected_subject and expected_subject != subject
+    ):
+        raise OwnershipMigrationError(
+            "The bound owner does not match the configured owner identity"
+        )
+    if os.environ.get(BACKFILL_ENV) != owner_id:
+        raise OwnershipMigrationError(
+            f"Set {BACKFILL_ENV} to the bound owner's user id to assign existing "
+            "desk data to that owner"
+        )
+    return str(owner_id)
+
+
+def _backfill(owner_id: str) -> None:
+    bind = op.get_bind()
+    for table in OWNED:
+        bind.execute(
+            sa.text(f"UPDATE {table} SET user_id = :owner"), {"owner": owner_id}
+        )
+    bind.execute(
+        sa.text(
+            "UPDATE bot_token_calls SET user_id = :owner "
+            "WHERE token_id IN (SELECT id FROM bot_tokens)"
+        ),
+        {"owner": owner_id},
+    )
+    for table in OWNED:
+        missing = bind.execute(
+            sa.text(f"SELECT count(*) FROM {table} WHERE user_id IS NULL")
+        ).scalar()
+        if missing:
+            raise OwnershipMigrationError(f"{table} has rows without an owner")
+
+
+def _drop_guards() -> None:
+    for name, table in ORDER_EVENT_GUARDS:
+        drop_guard(name, table)
+    for name, table in IMPORTED_GUARDS:
+        drop_guard(name, table)
+
+
+def _owner_column(table: str, nullable: bool) -> None:
+    op.add_column(table, sa.Column("user_id", sa.String(36), nullable=True))
+
+
+def upgrade() -> None:
+    owner_id = _backfill_owner()
+    _drop_guards()
+    for table in (*OWNED, *NULLABLE_OWNED):
+        op.add_column(table, sa.Column("user_id", sa.String(36), nullable=True))
+    if owner_id is not None:
+        _backfill(owner_id)
+    if is_postgresql():
+        _constrain_postgresql()
+    else:
+        _constrain_sqlite()
+    _create_owned_guards()
+
+
+def _refs_for(table: str) -> list[tuple[tuple[str, ...], str, str]]:
+    return [(cols, parent, name) for t, cols, parent, name in OWNED_REFS if t == table]
+
+
+def _constrain_postgresql() -> None:
+    for table in (*OWNED, *NULLABLE_OWNED):
+        if table in OWNED:
+            op.alter_column(table, "user_id", nullable=False)
+        op.create_foreign_key(f"fk_{table}_user", table, "users", ["user_id"], ["id"])
+        op.create_index(f"ix_{table}_user_id", table, ["user_id"])
+    for table in OWNER_KEYS:
+        op.create_unique_constraint(f"uq_{table}_owner_id", table, ["user_id", "id"])
+    for table, columns, parent, name in OWNED_REFS:
+        op.create_foreign_key(
+            name, table, parent, ["user_id", *columns], ["user_id", "id"]
+        )
+    for table, _, old, new, columns in TENANT_UNIQUES:
+        op.drop_constraint(old, table, type_="unique")
+        op.create_unique_constraint(new, table, list(columns))
+    for table, columns in TENANT_PRIMARY_KEYS.items():
+        op.drop_constraint(f"{table}_pkey", table, type_="primary")
+        op.create_primary_key(f"{table}_pkey", table, list(columns))
+    for name, table, _, columns, where in TENANT_INDEXES:
+        op.drop_index(name, table_name=table)
+        _create_index(name, table, columns, where)
+
+
+def _create_index(
+    name: str, table: str, columns: Sequence[str], where: str | None
+) -> None:
+    op.create_index(
+        name,
+        table,
+        list(columns),
+        unique=True,
+        sqlite_where=sa.text(where) if where else None,
+        postgresql_where=sa.text(where) if where else None,
+    )
+
+
+def _constrain_sqlite() -> None:
+    uniques = {table: (old, new, cols) for table, old, _, new, cols in TENANT_UNIQUES}
+    indexes = {
+        table: (name, cols, where) for name, table, _, cols, where in TENANT_INDEXES
+    }
+    for table in (*OWNED, *NULLABLE_OWNED):
+        if table in indexes:
+            op.drop_index(indexes[table][0], table_name=table)
+        with (
+            warnings.catch_warnings(),
+            op.batch_alter_table(
+                table, recreate="always", naming_convention=_UNNAMED
+            ) as batch_op,
+        ):
+            warnings.simplefilter("ignore", SAWarning)
+            batch_op.alter_column(
+                "user_id",
+                existing_type=sa.String(36),
+                nullable=table in NULLABLE_OWNED,
+            )
+            batch_op.create_foreign_key(
+                f"fk_{table}_user", "users", ["user_id"], ["id"]
+            )
+            batch_op.create_index(f"ix_{table}_user_id", ["user_id"])
+            if table in OWNER_KEYS:
+                batch_op.create_unique_constraint(
+                    f"uq_{table}_owner_id", ["user_id", "id"]
+                )
+            for columns, parent, name in _refs_for(table):
+                batch_op.create_foreign_key(
+                    name, parent, ["user_id", *columns], ["user_id", "id"]
+                )
+            if table in uniques:
+                old, new, columns = uniques[table]
+                batch_op.drop_constraint(old, type_="unique")
+                batch_op.create_unique_constraint(new, list(columns))
+            if table in TENANT_PRIMARY_KEYS:
+                for column in OLD_PRIMARY_KEYS[table]:
+                    batch_op.alter_column(
+                        column, existing_type=sa.String(64), nullable=False
+                    )
+                batch_op.create_primary_key(
+                    f"pk_{table}", list(TENANT_PRIMARY_KEYS[table])
+                )
+        if table in indexes:
+            name, columns, where = indexes[table]
+            _create_index(name, table, columns, where)
+
+
+_SAME_OWNER_EVENT_CHECKS = (
+    (
+        "invalid order event draft reference",
+        "NEW.draft_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM order_drafts "
+        "WHERE id = NEW.draft_id AND user_id = NEW.user_id)",
+    ),
+    (
+        "invalid order event account reference",
+        "NEW.draft_id IS NOT NULL AND NEW.account_id IS NOT NULL "
+        "AND NOT EXISTS (SELECT 1 FROM order_drafts "
+        "WHERE id = NEW.draft_id AND account_id = NEW.account_id)",
+    ),
+    (
+        "invalid order event order reference",
+        "NEW.order_id IS NOT NULL AND NOT EXISTS ("
+        "SELECT 1 FROM orders WHERE id = NEW.order_id AND user_id = NEW.user_id "
+        "AND (NEW.draft_id IS NULL OR draft_id = NEW.draft_id) "
+        "AND (NEW.account_id IS NULL OR account_id = NEW.account_id))",
+    ),
+)
+_SAME_OWNER_IMPORT_CHECK = (
+    "invalid cancellation attempt reference",
+    "NOT EXISTS (SELECT 1 FROM cancellation_attempts "
+    "WHERE account_id = NEW.account_id AND broker_order_id = NEW.broker_order_id "
+    "AND user_id = NEW.user_id)",
+)
+_EVENTS_EXIST = (
+    "EXISTS (SELECT 1 FROM imported_cancellation_events "
+    "WHERE account_id = OLD.account_id AND broker_order_id = OLD.broker_order_id)"
+)
+# (name, table, event, checks); a None condition always raises.
+_GUARDS: tuple[tuple[str, str, str, tuple[tuple[str, str | None], ...]], ...] = (
+    (
+        "order_events_no_update",
+        "order_events",
+        "BEFORE UPDATE",
+        (("order_events are append-only", None),),
+    ),
+    (
+        "order_events_no_delete",
+        "order_events",
+        "BEFORE DELETE",
+        (("order_events are append-only", None),),
+    ),
+    (
+        "order_events_validate_refs",
+        "order_events",
+        "BEFORE INSERT",
+        _SAME_OWNER_EVENT_CHECKS,
+    ),
+    (
+        "order_events_restrict_draft_delete",
+        "order_drafts",
+        "BEFORE DELETE",
+        (
+            (
+                "draft has append-only order events",
+                "EXISTS (SELECT 1 FROM order_events WHERE draft_id = OLD.id)",
+            ),
+        ),
+    ),
+    (
+        "order_events_restrict_order_delete",
+        "orders",
+        "BEFORE DELETE",
+        (
+            (
+                "order has append-only order events",
+                "EXISTS (SELECT 1 FROM order_events WHERE order_id = OLD.id)",
+            ),
+        ),
+    ),
+    (
+        "imported_cancellation_events_no_update",
+        "imported_cancellation_events",
+        "BEFORE UPDATE",
+        (("imported cancellation events are append-only", None),),
+    ),
+    (
+        "imported_cancellation_events_no_delete",
+        "imported_cancellation_events",
+        "BEFORE DELETE",
+        (("imported cancellation events are append-only", None),),
+    ),
+    (
+        "imported_cancellation_events_validate_refs",
+        "imported_cancellation_events",
+        "BEFORE INSERT",
+        (_SAME_OWNER_IMPORT_CHECK,),
+    ),
+    (
+        "cancellation_attempts_restrict_identity_change",
+        "cancellation_attempts",
+        "BEFORE UPDATE OF account_id, broker_order_id, user_id",
+        (("cancellation attempt has append-only events", _EVENTS_EXIST),),
+    ),
+    (
+        "cancellation_attempts_restrict_delete",
+        "cancellation_attempts",
+        "BEFORE DELETE",
+        (("cancellation attempt has append-only events", _EVENTS_EXIST),),
+    ),
+)
+
+
+def _create_owned_guards() -> None:
+    for name, table, event, checks in _GUARDS:
+        if is_postgresql():
+            create_postgresql_guard(name, table, event, list(checks))
+            continue
+        _create_sqlite_guard(name, table, event, checks)
+
+
+def _create_sqlite_guard(
+    name: str, table: str, event: str, checks: Sequence[tuple[str, str | None]]
+) -> None:
+    timing, _, operation = event.partition(" ")
+    body = " ".join(
+        f"SELECT RAISE(ABORT, '{message}')"
+        + (f" WHERE {condition};" if condition else ";")
+        for message, condition in checks
+    )
+    op.execute(
+        f"CREATE TRIGGER {name} {timing} {operation} ON {table} BEGIN {body} END"
+    )
+
+
+def downgrade() -> None:
+    if _has_private_rows():
+        raise OwnershipMigrationError(
+            "Refusing to drop ownership from existing desk data"
+        )
+    for name, table, _, _ in _GUARDS:
+        drop_guard(name, table)
+    if is_postgresql():
+        _unconstrain_postgresql()
+    else:
+        _unconstrain_sqlite()
+    _restore_original_guards()
+
+
+def _unconstrain_postgresql() -> None:
+    for name, table, columns, _, where in TENANT_INDEXES:
+        op.drop_index(name, table_name=table)
+        _create_index(name, table, columns, where)
+    for table, columns in OLD_PRIMARY_KEYS.items():
+        op.drop_constraint(f"{table}_pkey", table, type_="primary")
+        op.create_primary_key(f"{table}_pkey", table, list(columns))
+    for table, _, old, new, columns in TENANT_UNIQUES:
+        op.drop_constraint(new, table, type_="unique")
+        op.create_unique_constraint(old, table, [c for c in columns if c != "user_id"])
+    for table, _, _, name in reversed(OWNED_REFS):
+        op.drop_constraint(name, table, type_="foreignkey")
+    for table in OWNER_KEYS:
+        op.drop_constraint(f"uq_{table}_owner_id", table, type_="unique")
+    for table in (*OWNED, *NULLABLE_OWNED):
+        op.drop_index(f"ix_{table}_user_id", table_name=table)
+        op.drop_constraint(f"fk_{table}_user", table, type_="foreignkey")
+        op.drop_column(table, "user_id")
+
+
+def _unconstrain_sqlite() -> None:
+    uniques = {table: (old, new, cols) for table, old, _, new, cols in TENANT_UNIQUES}
+    indexes = {
+        table: (name, cols, where) for name, table, cols, _, where in TENANT_INDEXES
+    }
+    for table in reversed((*OWNED, *NULLABLE_OWNED)):
+        if table in indexes:
+            op.drop_index(indexes[table][0], table_name=table)
+        with (
+            warnings.catch_warnings(),
+            op.batch_alter_table(table, recreate="always") as batch_op,
+        ):
+            warnings.simplefilter("ignore", SAWarning)
+            for _, _, name in _refs_for(table):
+                batch_op.drop_constraint(name, type_="foreignkey")
+            if table in OWNER_KEYS:
+                batch_op.drop_constraint(f"uq_{table}_owner_id", type_="unique")
+            if table in uniques:
+                old, new, columns = uniques[table]
+                batch_op.drop_constraint(new, type_="unique")
+                batch_op.create_unique_constraint(
+                    old, [c for c in columns if c != "user_id"]
+                )
+            if table in OLD_PRIMARY_KEYS:
+                batch_op.create_primary_key(
+                    f"pk_{table}", list(OLD_PRIMARY_KEYS[table])
+                )
+            batch_op.drop_index(f"ix_{table}_user_id")
+            batch_op.drop_constraint(f"fk_{table}_user", type_="foreignkey")
+            batch_op.drop_column("user_id")
+        if table in indexes:
+            name, columns, where = indexes[table]
+            _create_index(name, table, columns, where)
+
+
+def _restore_original_guards() -> None:
+    if is_postgresql():
+        create_postgresql_order_event_guards()
+    for name, table, event, checks in _GUARDS:
+        if name in dict(ORDER_EVENT_GUARDS) and is_postgresql():
+            continue
+        original = _original_checks(name, checks)
+        if is_postgresql():
+            create_postgresql_guard(
+                name, table, event.replace(", user_id", ""), original
+            )
+        else:
+            _create_sqlite_guard(name, table, event.replace(", user_id", ""), original)
+
+
+def _original_checks(
+    name: str, checks: Sequence[tuple[str, str | None]]
+) -> list[tuple[str, str | None]]:
+    return [
+        (
+            message,
+            condition.replace(" AND user_id = NEW.user_id", "") if condition else None,
+        )
+        for message, condition in checks
+    ]

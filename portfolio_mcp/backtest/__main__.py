@@ -7,6 +7,7 @@ from portfolio_mcp.backtest.runs import run_backtest
 from portfolio_mcp.backtest.strategies import STRATEGIES
 from portfolio_mcp.bootstrap import create_database_url
 from portfolio_mcp.database import Database
+from portfolio_mcp.tenancy import local_owner
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -32,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     params = dict(item.split("=", 1) for item in args.param)
     try:
         run = run_backtest(
-            Database(create_database_url()),
+            local_owner(Database(create_database_url())),
             STRATEGIES[args.strategy](**params),
             args.start,
             args.end,

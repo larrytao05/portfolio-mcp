@@ -6,7 +6,6 @@ from sqlalchemy import select
 from portfolio_mcp.alpaca_orders import AlpacaOrder
 from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import (
     BrokerOrderSearch,
     BrokerOrderSnapshot,
@@ -18,6 +17,7 @@ from portfolio_mcp.execution import (
     OrderState,
 )
 from portfolio_mcp.schema import OrderRecord
+from portfolio_mcp.tenancy import ScopedDatabase
 
 _STATES = {
     "new": (OrderState.ACCEPTED, "OPEN"),
@@ -38,7 +38,7 @@ class AccountOrderReader:
 
     def __init__(
         self,
-        database: Database,
+        database: ScopedDatabase,
         alpaca: AlpacaPortfolioProvider,
         fallback: OrderReadProvider | None,
     ):

@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
-from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,6 +15,7 @@ from portfolio_mcp.account_order_reader import AccountOrderReader
 from portfolio_mcp.alpaca_market_data import AlpacaMarketDataProvider
 from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
 from portfolio_mcp.alpaca_trading_policy import AlpacaTradingPolicy
+from portfolio_mcp.api.services import UserServices, bind_request, current_services
 from portfolio_mcp.auth import AuthConfigurationError, ClerkVerifier, install_auth
 from portfolio_mcp.authorization_records import McpAuthorizationError
 from portfolio_mcp.backtest.engine import Strategy
@@ -26,6 +27,7 @@ from portfolio_mcp.bootstrap import (
     resolve_submission_validator,
 )
 from portfolio_mcp.bot_tokens import (
+    BotTokenAuthenticator,
     BotTokenStore,
     register_bot_token_routes,
 )
@@ -83,6 +85,7 @@ from portfolio_mcp.order_reconciliation import (
 from portfolio_mcp.order_submission_store import recover_stranded_submissions
 from portfolio_mcp.overview import OverviewService
 from portfolio_mcp.owner_login import OwnerLogin, install_owner_login
+from portfolio_mcp.pilot_schedules import PilotScheduleStore
 from portfolio_mcp.portfolio_store import (
     account_capability,
     account_detail,
@@ -130,6 +133,7 @@ from portfolio_mcp.schwab_transport import SchwabOAuthTransport
 from portfolio_mcp.snaptrade import SnapTradeProvider
 from portfolio_mcp.stored_orders import OrderDraft
 from portfolio_mcp.submission_locks import SubmissionLockError
+from portfolio_mcp.tenancy import ScopedDatabase
 from portfolio_mcp.trading_safety import (
     TradeIntent,
     TradingGuard,
@@ -310,12 +314,9 @@ def create_app(
     users = UserStore(database)
     if fixture_identity:
         users.provision_fixture_user()
-    repository = ConnectionStore(database)
     sources = dict(configured_providers or {})
     if type(provider) is FixturePortfolioProvider:
         sources.setdefault("fixture", provider)
-    registry = ProviderRegistry(repository, sources) if sources else None
-    effective_provider = registry or provider
     exec_settings = (
         execution_settings
         if execution_settings is not None
@@ -330,253 +331,300 @@ def create_app(
         if schwab_conf is not None
         else None
     )
-    readiness_service = (
-        schwab_readiness_service
-        if schwab_readiness_service is not None
-        else SchwabReadinessService(
-            database,
-            schwab_transport,
-            exec_settings,
-            schwab_conf,
-        )
-    )
-    refresh_service = PortfolioRefreshService(
-        effective_provider, database, service_clock
-    )
     market_data = market_data_provider or FixtureMarketDataProvider()
     execution = (
         execution_provider
         if execution_provider is not None
         else FixtureExecutionProvider(clock=service_clock)
     )
-    validator = resolve_submission_validator(
-        effective_provider, execution, submission_validator
+    owner_alpaca = sources.get("alpaca")
+    calendar = market_calendar or (
+        AlpacaMarketCalendar(owner_alpaca)
+        if isinstance(owner_alpaca, AlpacaPortfolioProvider)
+        else WeekdayMarketCalendar()
     )
-    settings_service = TradingSettingsService(database, service_clock)
-    trading_guard = TradingGuard(database, settings_service)
-    active_mcp_auth = (
-        mcp_auth_service
-        if mcp_auth_service is not None
-        else McpAuthorizationService(database, clock=service_clock)
-    )
-    draft_service = (
-        draft_service
-        if draft_service is not None
-        else OrderDraftService(database, market_data, service_clock, trading_guard)
-    )
+    # Schedules may also run a saved rule set through the one rules engine.
+    job_strategies = {**strategies, RULES_STRATEGY: RulesStrategy}
+    recover_on_reads = submission_service is None
 
-    def execution_for_account(account_id: str) -> ExecutionProvider:
-        route = repository.account_route(account_id)
-        if (
-            route is None
-            or not route.active
-            or not route.included
-            or not route.trade_enabled
-        ):
-            raise TradingValidationError(
-                "account_route_unavailable", "The account is not enabled for trading"
+    def build_services(db: ScopedDatabase) -> UserServices:
+        # Server-configured providers and the Schwab link belong to the desk
+        # owner until each user links their own accounts.
+        owner = db.is_legacy_owner
+        user_sources = sources if owner else {}
+        connections = ConnectionStore(db)
+        registry = (
+            ProviderRegistry(connections, user_sources)
+            if user_sources or not owner
+            else None
+        )
+        effective_provider = registry or provider
+        readiness = (
+            schwab_readiness_service
+            if schwab_readiness_service is not None and owner
+            else SchwabReadinessService(
+                db,
+                schwab_transport if owner else None,
+                exec_settings,
+                schwab_conf if owner else None,
             )
-        if route.provider_route == "fixture":
-            return execution
-        alpaca = sources.get("alpaca")
-        if (
-            route.provider_route == "alpaca"
-            and route.credential_reference == "server_env:alpaca"
-            and isinstance(alpaca, AlpacaPortfolioProvider)
-            and route.environment == alpaca.trading_environment
-        ):
-
-            def dispatch_guard(command):
-                decision = trading_guard.evaluate(
-                    TradeIntent(
-                        command.account_id,
-                        command.symbol,
-                        command.asset_class,
-                        command.side,
-                        command.order_type,
-                        command.quantity,
-                        command.limit_price,
-                        command.guard_bid_price,
-                        command.guard_ask_price,
-                        command.guard_last_price,
-                    )
-                )
-                if not decision.allowed:
-                    raise TradingValidationError(
-                        decision.violations[0].code, decision.violations[0].message
-                    )
-
-            return alpaca.execution_provider(
-                account_id,
-                route.upstream_account_id,
-                dispatch_guard=dispatch_guard,
-                clock=service_clock,
-                cancel_dispatch=lambda dispatch: repository.dispatch_cancellation(
-                    route, dispatch
-                ),
-            )
-        raise TradingValidationError(
-            "execution_unsupported", "This account cannot submit orders"
+        )
+        refresh = PortfolioRefreshService(effective_provider, db, service_clock)
+        validator = resolve_submission_validator(
+            effective_provider, execution, submission_validator
+        )
+        settings = TradingSettingsService(db, service_clock)
+        trading_guard = TradingGuard(db, settings)
+        mcp_auth = (
+            mcp_auth_service
+            if mcp_auth_service is not None
+            else McpAuthorizationService(db, clock=service_clock)
+        )
+        drafts = (
+            draft_service
+            if draft_service is not None
+            else OrderDraftService(db, market_data, service_clock, trading_guard)
         )
 
-    fallback_validator = validator
+        def execution_for_account(account_id: str) -> ExecutionProvider:
+            route = connections.account_route(account_id)
+            if (
+                route is None
+                or not route.active
+                or not route.included
+                or not route.trade_enabled
+            ):
+                raise TradingValidationError(
+                    "account_route_unavailable",
+                    "The account is not enabled for trading",
+                )
+            if route.provider_route == "fixture":
+                return execution
+            alpaca = user_sources.get("alpaca")
+            if (
+                route.provider_route == "alpaca"
+                and route.credential_reference == "server_env:alpaca"
+                and isinstance(alpaca, AlpacaPortfolioProvider)
+                and route.environment == alpaca.trading_environment
+            ):
+
+                def dispatch_guard(command):
+                    decision = trading_guard.evaluate(
+                        TradeIntent(
+                            command.account_id,
+                            command.symbol,
+                            command.asset_class,
+                            command.side,
+                            command.order_type,
+                            command.quantity,
+                            command.limit_price,
+                            command.guard_bid_price,
+                            command.guard_ask_price,
+                            command.guard_last_price,
+                        )
+                    )
+                    if not decision.allowed:
+                        raise TradingValidationError(
+                            decision.violations[0].code,
+                            decision.violations[0].message,
+                        )
+
+                return alpaca.execution_provider(
+                    account_id,
+                    route.upstream_account_id,
+                    dispatch_guard=dispatch_guard,
+                    clock=service_clock,
+                    cancel_dispatch=lambda dispatch: connections.dispatch_cancellation(
+                        route, dispatch
+                    ),
+                )
+            raise TradingValidationError(
+                "execution_unsupported", "This account cannot submit orders"
+            )
+
+        async def validate_submission(draft, now):
+            route = connections.account_route(draft.account_id)
+            if route is not None and route.provider_route == "alpaca":
+                alpaca = user_sources.get("alpaca")
+                if (
+                    not isinstance(alpaca, AlpacaPortfolioProvider)
+                    or route.environment != alpaca.trading_environment
+                    or not isinstance(market_data, AlpacaMarketDataProvider)
+                ):
+                    raise TradingValidationError(
+                        "trading_state_unavailable",
+                        "Current trading state is unavailable",
+                    )
+                return await AlpacaTradingPolicy(
+                    connections, alpaca, market_data, trading_guard, service_clock
+                )(draft, now)
+            return await validator(draft, now)
+
+        direct_schwab = None
+        if owner:
+            direct_schwab = direct_schwab_orders
+            if direct_schwab is None and schwab_transport is not None:
+                direct_schwab = DirectSchwabOrders(db, schwab_transport)
+        order_reader = order_read_provider
+        if order_reader is None and type(execution) is FixtureExecutionProvider:
+            order_reader = execution
+        alpaca_source = user_sources.get("alpaca")
+        if order_read_provider is None and isinstance(
+            alpaca_source, AlpacaPortfolioProvider
+        ):
+            order_reader = AccountOrderReader(db, alpaca_source, order_reader)
+        submission = (
+            submission_service
+            if submission_service is not None
+            else OrderSubmissionService(
+                db,
+                execution,
+                service_clock,
+                validate_submission,
+                trading_guard,
+                mcp_auth_service=mcp_auth,
+                provider_for_account=execution_for_account,
+                open_order_reader=(
+                    order_reader if isinstance(order_reader, OpenOrderReader) else None
+                ),
+            )
+        )
+        cancellation = (
+            cancellation_service
+            if cancellation_service is not None
+            else OrderCancellationService(
+                db,
+                execution,
+                service_clock,
+                provider_for_account=execution_for_account,
+            )
+        )
+        cancellation_requests = (
+            cancellation_request_service
+            if cancellation_request_service is not None
+            else OrderCancellationRequestService(
+                db,
+                execution,
+                service_clock,
+                provider_for_account=execution_for_account,
+            )
+        )
+        reconciliation = (
+            OrderReconciliationService(db, order_reader, service_clock)
+            if order_reader is not None
+            else None
+        )
+
+        def recover_orders() -> None:
+            if not recover_on_reads:
+                return
+            try:
+                recover_stranded_submissions(db, service_clock())
+            except SubmissionLockError as error:
+                raise HTTPException(
+                    status_code=503, detail="Order recovery is unavailable"
+                ) from error
+
+        mandates = MandateService(db)
+        runner = MandateRunner(
+            db, mandates, market_data, drafts, submission, service_clock
+        )
+        desk_jobs = DeskJobStore(db, job_strategies)
+        alerts = DeskAlerts(db, alert_sender if owner else None)
+        scheduler = DeskScheduler(
+            db,
+            desk_jobs,
+            calendar,
+            service_clock,
+            refresh=refresh,
+            mandates=mandates,
+            runner=runner,
+            reconciliation=reconciliation,
+            bar_provider=daily_bar_provider if owner else None,
+            alerts=alerts,
+        )
+        return UserServices(
+            db=db,
+            sources=user_sources,
+            provider=effective_provider,
+            connections=connections,
+            registry=registry,
+            refresh=refresh,
+            overview=OverviewService(db),
+            readiness=readiness,
+            direct_schwab=direct_schwab,
+            settings=settings,
+            drafts=drafts,
+            submission=submission,
+            cancellation=cancellation,
+            cancellation_requests=cancellation_requests,
+            imported_cancellations=CancellationService(
+                connections, execution_for_account, service_clock
+            ),
+            mcp_auth=mcp_auth,
+            reconciliation=reconciliation,
+            recover_orders=recover_orders,
+            mandates=mandates,
+            runner=runner,
+            pilots=PilotScheduleStore(db),
+            desk_jobs=desk_jobs,
+            alerts=alerts,
+            scheduler=scheduler,
+            bots=BotTokenStore(db),
+            memos=MemoStore(db),
+        )
+
+    def services_for(user_id: str) -> UserServices:
+        return build_services(database.for_user(user_id))
+
+    def owner_services() -> UserServices | None:
+        owner = users.legacy_owner()
+        if owner is None or not owner.enabled:
+            return None
+        return services_for(owner.id)
+
+    if recover_on_reads:
+        for user_id in users.enabled_ids():
+            recover_stranded_submissions(database.for_user(user_id), service_clock())
+
+    svc = current_services
 
     def draft_response(draft: OrderDraft) -> dict[str, object]:
         result = draft.to_dict()
-        route = repository.account_route(draft.account_id)
+        route = svc().connections.account_route(draft.account_id)
         if route is not None and route.provider_route == "alpaca":
             result["execution_environment"] = route.environment
         return result
 
-    async def validate_submission(draft, now):
-        route = repository.account_route(draft.account_id)
-        if route is not None and route.provider_route == "alpaca":
-            alpaca = sources.get("alpaca")
-            if (
-                not isinstance(alpaca, AlpacaPortfolioProvider)
-                or route.environment != alpaca.trading_environment
-                or not isinstance(market_data, AlpacaMarketDataProvider)
-            ):
-                raise TradingValidationError(
-                    "trading_state_unavailable", "Current trading state is unavailable"
-                )
-            return await AlpacaTradingPolicy(
-                repository, alpaca, market_data, trading_guard, service_clock
-            )(draft, now)
-        return await fallback_validator(draft, now)
-
-    imported_cancellation_service = CancellationService(
-        repository, execution_for_account, service_clock
-    )
-    if direct_schwab_orders is None and schwab_transport is not None:
-        direct_schwab_orders = DirectSchwabOrders(database, schwab_transport)
-
-    order_reader = order_read_provider
-    if order_reader is None and type(execution) is FixtureExecutionProvider:
-        order_reader = execution
-    alpaca_source = sources.get("alpaca")
-    if order_read_provider is None and isinstance(
-        alpaca_source, AlpacaPortfolioProvider
-    ):
-        order_reader = AccountOrderReader(database, alpaca_source, order_reader)
-    recover_on_reads = submission_service is None
-    submission_service = (
-        submission_service
-        if submission_service is not None
-        else OrderSubmissionService(
-            database,
-            execution,
-            service_clock,
-            validate_submission,
-            trading_guard,
-            mcp_auth_service=active_mcp_auth,
-            provider_for_account=execution_for_account,
-            open_order_reader=(
-                order_reader if isinstance(order_reader, OpenOrderReader) else None
-            ),
-        )
-    )
-    active_cancellation_service = (
-        cancellation_service
-        if cancellation_service is not None
-        else OrderCancellationService(
-            database,
-            execution,
-            service_clock,
-            provider_for_account=execution_for_account,
-        )
-    )
-    active_cancellation_request_service = (
-        cancellation_request_service
-        if cancellation_request_service is not None
-        else OrderCancellationRequestService(
-            database,
-            execution,
-            service_clock,
-            provider_for_account=execution_for_account,
-        )
-    )
-    reconciliation = (
-        OrderReconciliationService(database, order_reader, service_clock)
-        if order_reader is not None
-        else None
-    )
-    if recover_on_reads:
-        recover_stranded_submissions(database, service_clock())
-
-    def recover_before_order_read() -> None:
-        if not recover_on_reads:
-            return
-        try:
-            recover_stranded_submissions(database, service_clock())
-        except SubmissionLockError as error:
-            raise HTTPException(
-                status_code=503, detail="Order recovery is unavailable"
-            ) from error
-
-    overview_service = OverviewService(database)
-    app = FastAPI(title="Portfolio Dashboard API")
+    app = FastAPI(title="Portfolio Dashboard API", dependencies=[Depends(bind_request)])
+    app.state.services_for = services_for
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173"],
         allow_methods=["GET", "POST"],
         allow_headers=["Authorization", "Content-Type"],
     )
-    bot_tokens = BotTokenStore(database)
     install_auth(
         app,
         users=users,
-        bot_tokens=bot_tokens,
+        bot_tokens=BotTokenAuthenticator(database),
         owner_login=owner_login,
         owner_token=owner_token,
         cron_secret=cron_secret,
         clerk=clerk,
     )
-    register_bot_token_routes(app, bot_tokens)
-    register_memo_routes(app, MemoStore(database))
+    register_bot_token_routes(app, lambda: svc().bots)
+    register_memo_routes(app, lambda: svc().memos)
     install_owner_login(app, owner_login, clerk_enabled=clerk is not None)
-    mandate_service = MandateService(database)
-    mandate_runner = MandateRunner(
-        database,
-        mandate_service,
-        market_data,
-        draft_service,
-        submission_service,
-        service_clock,
-    )
-    register_mandate_routes(app, database, mandate_service, mandate_runner)
-    # Schedules may also run a saved rule set through the one rules engine.
-    desk_jobs = DeskJobStore(database, {**strategies, RULES_STRATEGY: RulesStrategy})
-    desk_alerts = DeskAlerts(database, alert_sender)
-    register_desk_job_routes(
-        app,
-        desk_jobs,
-        DeskScheduler(
-            database,
-            desk_jobs,
-            market_calendar
-            or (
-                AlpacaMarketCalendar(alpaca_source)
-                if isinstance(alpaca_source, AlpacaPortfolioProvider)
-                else WeekdayMarketCalendar()
-            ),
-            service_clock,
-            refresh=refresh_service,
-            mandates=mandate_service,
-            runner=mandate_runner,
-            reconciliation=reconciliation,
-            bar_provider=daily_bar_provider,
-            alerts=desk_alerts,
-        ),
-        desk_alerts,
-    )
-    register_desk_view_routes(app, database, mandate_service, strategies)
+    register_mandate_routes(app, svc)
+    register_desk_job_routes(app, svc, owner_services)
+    register_desk_view_routes(app, svc, strategies)
 
     @app.post("/api/connections/snaptrade/portal")
     async def snaptrade_portal(
         broker: str | None = None, reconnect: str | None = None
     ) -> dict[str, str]:
-        source = sources.get("snaptrade")
+        source = svc().sources.get("snaptrade")
         if not isinstance(source, SnapTradeProvider):
             raise HTTPException(status_code=503, detail="SnapTrade is not configured")
         if broker not in (None, "SCHWAB", "FIDELITY"):
@@ -592,7 +640,7 @@ def create_app(
 
     @app.post("/api/connections/{provider_route}")
     async def connect_provider(provider_route: str) -> dict[str, object]:
-        source = sources.get(provider_route)
+        source = svc().sources.get(provider_route)
         if source is None:
             raise HTTPException(status_code=503, detail="Provider is not configured")
         try:
@@ -608,18 +656,20 @@ def create_app(
                 f"snaptrade:{external_id}": active
                 for external_id, active, _ in discovered
             }
-            for route in repository.account_routes():
+            for route in svc().connections.account_routes():
                 if (
                     route.provider_route == "snaptrade"
                     and route.active
                     and not known_status.get(route.connection_id, False)
                 ):
                     await asyncio.to_thread(
-                        repository.disconnect_connection, route.connection_id
+                        svc().connections.disconnect_connection, route.connection_id
                     )
             account_ids = {account.id for account in accounts}
             seen: set[str] = set()
-            existing = {route.connection_id for route in repository.account_routes()}
+            existing = {
+                route.connection_id for route in svc().connections.account_routes()
+            }
             for external_id, active, ids in discovered:
                 connection_id = f"snaptrade:{external_id}"
                 selected = account_ids.intersection(ids)
@@ -629,7 +679,7 @@ def create_app(
                     )
                 seen.update(selected)
                 if connection_id not in existing:
-                    repository.save_connection(
+                    svc().connections.save_connection(
                         connection_id,
                         "snaptrade",
                         "live",
@@ -637,8 +687,8 @@ def create_app(
                         active,
                     )
                 for account_id in selected:
-                    if repository.account_route(account_id) is None:
-                        repository.save_account_route(
+                    if svc().connections.account_route(account_id) is None:
+                        svc().connections.save_account_route(
                             account_id, connection_id, account_id
                         )
         else:
@@ -651,7 +701,7 @@ def create_app(
                 else f"server_env:{provider_route}"
             )
             try:
-                repository.save_connection(
+                svc().connections.save_connection(
                     provider_route, provider_route, environment, reference, True
                 )
             except ConnectionBusyError:
@@ -665,8 +715,8 @@ def create_app(
                 account_id = (
                     f"alpaca:{account.id}" if provider_route == "alpaca" else account.id
                 )
-                if repository.account_route(account_id) is None:
-                    repository.save_account_route(
+                if svc().connections.account_route(account_id) is None:
+                    svc().connections.save_account_route(
                         account_id, provider_route, account.id
                     )
         return {"accounts": [account.to_dict() for account in accounts]}
@@ -675,12 +725,12 @@ def create_app(
     async def reactivate_connection(connection_id: str) -> dict[str, object]:
         routes = [
             route
-            for route in repository.account_routes()
+            for route in svc().connections.account_routes()
             if route.connection_id == connection_id
         ]
         if not routes or not connection_id.startswith("snaptrade:"):
             raise HTTPException(status_code=404, detail="Connection not found")
-        source = sources.get("snaptrade")
+        source = svc().sources.get("snaptrade")
         if not isinstance(source, SnapTradeProvider):
             raise HTTPException(status_code=503, detail="SnapTrade is not configured")
         try:
@@ -701,30 +751,32 @@ def create_app(
                 status_code=409,
                 detail="Connection is not authorized or its accounts have changed",
             )
-        repository.save_connection(
+        svc().connections.save_connection(
             connection_id, "snaptrade", "live", "server_env:snaptrade", True
         )
         return {"status": "connected", "trade_permission": "disabled"}
 
     @app.post("/api/connections/{connection_id}/disconnect")
     async def disconnect_connection(connection_id: str) -> dict[str, object]:
-        if not await asyncio.to_thread(repository.disconnect_connection, connection_id):
+        if not await asyncio.to_thread(
+            svc().connections.disconnect_connection, connection_id
+        ):
             raise HTTPException(status_code=404, detail="Connection not found")
         return {"status": "disconnected", "remote_revoked": False}
 
     @app.get("/api/connections")
     async def list_connections() -> dict[str, object]:
-        routes = repository.account_routes()
+        routes = svc().connections.account_routes()
         return {
             "configured": {
-                key: key in sources for key in ("alpaca", "snaptrade", "fixture")
+                key: key in svc().sources for key in ("alpaca", "snaptrade", "fixture")
             },
             "accounts": [
                 {
                     "account_id": route.account_id,
                     "label": (
                         stored.account.label
-                        if (stored := load_stored_account(database, route.account_id))
+                        if (stored := load_stored_account(svc().db, route.account_id))
                         else "Account awaiting refresh"
                     ),
                     "connection_id": route.connection_id,
@@ -746,7 +798,7 @@ def create_app(
         if (request.included is None) == (request.trade_enabled is None):
             raise HTTPException(status_code=422, detail="Change exactly one setting")
         changed = await asyncio.to_thread(
-            repository.change_account_settings,
+            svc().connections.change_account_settings,
             account_id,
             request.version,
             included=request.included,
@@ -764,37 +816,37 @@ def create_app(
 
     @app.get("/api/overview")
     async def get_overview() -> dict[str, object]:
-        overview = overview_service.get_overview()
+        overview = svc().overview.get_overview()
         return {"overview": overview.to_dict()}
 
     @app.get("/api/overview/history")
     async def get_overview_history() -> dict[str, object]:
-        history = overview_service.get_history()
+        history = svc().overview.get_history()
         return {"history": [point.to_dict() for point in history.points]}
 
     @app.get("/api/accounts")
     async def list_accounts() -> dict[str, list[dict[str, str | bool]]]:
-        accounts = list(read_portfolio_view(database, included_only=True).accounts)
+        accounts = list(read_portfolio_view(svc().db, included_only=True).accounts)
 
         return {"accounts": [account.to_dict() for account in accounts]}
 
     @app.get("/api/accounts/{account_id}/positions")
     async def list_positions(account_id: str) -> dict[str, object]:
-        positions = load_positions(database, account_id)
+        positions = load_positions(svc().db, account_id)
         if positions is None:
             raise HTTPException(status_code=404, detail="Account not found")
         return {"positions": [position.to_dict() for position in positions]}
 
     @app.get("/api/accounts/{account_id}")
     async def get_account(account_id: str) -> dict[str, object]:
-        account = account_detail(database, account_id)
+        account = account_detail(svc().db, account_id)
         if account is None:
             raise HTTPException(status_code=404, detail="Account not found")
         return {"account": account.to_dict()}
 
     @app.get("/api/accounts/{account_id}/daily-values")
     async def list_daily_values(account_id: str) -> dict[str, object]:
-        values = daily_values(database, account_id)
+        values = daily_values(svc().db, account_id)
         if values is None:
             raise HTTPException(status_code=404, detail="Account not found")
         return {"daily_values": [value.to_dict() for value in values]}
@@ -802,26 +854,26 @@ def create_app(
     @app.get("/api/trading/status")
     async def trading_status() -> dict[str, object]:
         return {
-            "providers": [health.to_dict() for health in provider_health(database)],
+            "providers": [health.to_dict() for health in provider_health(svc().db)],
             "accounts": [
-                capability.to_dict() for capability in current_capabilities(database)
+                capability.to_dict() for capability in current_capabilities(svc().db)
             ],
         }
 
     @app.get("/api/trading/settings")
     async def trading_settings() -> dict[str, object]:
-        return {"settings": settings_dict(settings_service.get())}
+        return {"settings": settings_dict(svc().settings.get())}
 
     @app.put("/api/trading/settings")
     async def update_trading_settings(
         request: UpdateTradingSettingsRequest,
     ) -> dict[str, object]:
-        settings = settings_service.replace(**request.model_dump())
+        settings = svc().settings.replace(**request.model_dump())
         return {"settings": settings_dict(settings)}
 
     @app.get("/api/accounts/{account_id}/capabilities")
     async def account_capabilities(account_id: str) -> dict[str, object]:
-        capability = account_capability(database, account_id)
+        capability = account_capability(svc().db, account_id)
         if capability is None:
             raise HTTPException(
                 status_code=404,
@@ -833,7 +885,7 @@ def create_app(
     async def list_schwab_mappings() -> dict[str, object]:
         return {
             "mappings": [
-                mapping.to_dict() for mapping in list_schwab_account_mappings(database)
+                mapping.to_dict() for mapping in list_schwab_account_mappings(svc().db)
             ]
         }
 
@@ -842,7 +894,7 @@ def create_app(
         account_id: Annotated[str, Query(min_length=1)],
     ) -> dict[str, object]:
         try:
-            candidates = await readiness_service.list_candidates_for_account(account_id)
+            candidates = await svc().readiness.list_candidates_for_account(account_id)
             return {
                 "account_id": account_id,
                 "candidates": [candidate.to_dict() for candidate in candidates],
@@ -852,7 +904,7 @@ def create_app(
 
     @app.get("/api/schwab/mapping/{account_id}")
     async def get_schwab_mapping(account_id: str) -> dict[str, object]:
-        mapping = get_schwab_account_mapping(database, account_id)
+        mapping = get_schwab_account_mapping(svc().db, account_id)
         if mapping is None:
             raise HTTPException(
                 status_code=404,
@@ -865,7 +917,7 @@ def create_app(
         account_id: str, request: SaveSchwabMappingRequest
     ) -> dict[str, object]:
         try:
-            mapping = await readiness_service.save_verified_mapping(
+            mapping = await svc().readiness.save_verified_mapping(
                 account_id=account_id,
                 candidate_id=request.candidate_id,
                 confirmed=request.confirmed,
@@ -876,7 +928,7 @@ def create_app(
 
     @app.delete("/api/schwab/mapping/{account_id}")
     async def delete_schwab_mapping(account_id: str) -> dict[str, object]:
-        deleted = delete_schwab_account_mapping(database, account_id)
+        deleted = delete_schwab_account_mapping(svc().db, account_id)
         if not deleted:
             raise HTTPException(
                 status_code=404,
@@ -886,17 +938,17 @@ def create_app(
 
     @app.get("/api/schwab/readiness")
     async def all_schwab_readiness() -> dict[str, object]:
-        readiness_list = await readiness_service.check_all_readiness()
+        readiness_list = await svc().readiness.check_all_readiness()
         return {"readiness": [r.to_dict() for r in readiness_list]}
 
     @app.get("/api/schwab/readiness/{account_id}")
     async def account_schwab_readiness(account_id: str) -> dict[str, object]:
-        readiness = await readiness_service.check_account_readiness(account_id)
+        readiness = await svc().readiness.check_account_readiness(account_id)
         return {"readiness": readiness.to_dict()}
 
     @app.get("/api/refreshes/latest")
     async def latest_refresh() -> dict[str, object]:
-        result = load_latest_refresh(database)
+        result = load_latest_refresh(svc().db)
         return {"refresh": result.to_dict() if result is not None else None}
 
     @app.get("/api/activity")
@@ -915,7 +967,7 @@ def create_app(
                 status_code=422, detail="start_date must be on or before end_date"
             )
         activities, total = list_activities(
-            database,
+            svc().db,
             account_id=account_id,
             provider=provider,
             transaction_type=transaction_type,
@@ -942,7 +994,7 @@ def create_app(
 
     @app.post("/api/order-drafts")
     async def create_order_draft(request: CreateOrderDraftRequest) -> dict[str, object]:
-        draft = await draft_service.create(**request.model_dump())
+        draft = await svc().drafts.create(**request.model_dump())
         return {"draft": draft_response(draft)}
 
     @app.get("/api/instruments/{instrument_id}/intraday")
@@ -963,9 +1015,15 @@ def create_app(
         symbol: str = Query(min_length=1, max_length=32),
         status: Literal["open", "closed", "all"] = "all",
     ) -> dict[str, object]:
-        if direct_schwab_orders and direct_schwab_orders.has_account(account_id):
-            route = await registry._verified_route(account_id) if registry else None
-            stored = load_stored_account(database, account_id)
+        user = svc()
+        direct_schwab = user.direct_schwab
+        if direct_schwab and direct_schwab.has_account(account_id):
+            route = (
+                await user.registry._verified_route(account_id)
+                if user.registry
+                else None
+            )
+            stored = load_stored_account(user.db, account_id)
             if (
                 route is None
                 or route.provider_route != "snaptrade"
@@ -976,33 +1034,32 @@ def create_app(
                 raise HTTPException(404, "Account is unavailable")
             return {
                 "history": (
-                    await direct_schwab_orders.get_orders(
-                        stored.account, symbol, status
-                    )
+                    await direct_schwab.get_orders(stored.account, symbol, status)
                 ).to_dict()
             }
-        if not isinstance(effective_provider, BrokerOrderProvider):
+        broker_orders = user.provider
+        if not isinstance(broker_orders, BrokerOrderProvider):
             raise HTTPException(
                 501, "Broker order history is not supported by this provider"
             )
         history = (
-            await effective_provider.get_broker_orders(account_id, symbol, status)
+            await broker_orders.get_broker_orders(account_id, symbol, status)
         ).to_dict()
-        route = repository.account_route(account_id)
+        route = user.connections.account_route(account_id)
         if route is not None and route.provider_route == "alpaca":
             history["execution_environment"] = route.environment
         return {"history": history}
 
     @app.get("/api/accounts/{account_id}/unresolved-orders")
     async def unresolved_orders(account_id: str) -> dict[str, object]:
-        route = repository.account_route(account_id)
+        route = svc().connections.account_route(account_id)
         if route is None or not route.active or not route.included:
             raise HTTPException(404, "Account is unavailable")
         return {
             "orders": [
                 order.to_dict()
                 for order in query_orders(
-                    database,
+                    svc().db,
                     account_id=account_id,
                     states=(
                         OrderState.UNKNOWN,
@@ -1015,19 +1072,19 @@ def create_app(
 
     @app.get("/api/accounts/{account_id}/cancellations")
     async def unresolved_cancellations(account_id: str) -> dict[str, object]:
-        route = repository.account_route(account_id)
+        route = svc().connections.account_route(account_id)
         if route is None or not route.active or not route.included:
             raise HTTPException(404, "Account is unavailable")
-        return {"cancellations": repository.unresolved_cancellations(account_id)}
+        return {"cancellations": svc().connections.unresolved_cancellations(account_id)}
 
     @app.get("/api/accounts/{account_id}/cancellation-attempts")
     async def cancellation_attempts(account_id: str) -> dict[str, object]:
-        route = repository.account_route(account_id)
+        route = svc().connections.account_route(account_id)
         if route is None or not route.active or not route.included:
             raise HTTPException(404, "Account is unavailable")
         return {
-            "attempts": repository.cancellation_attempts(account_id),
-            "events": repository.cancellation_events(account_id),
+            "attempts": svc().connections.cancellation_attempts(account_id),
+            "events": svc().connections.cancellation_events(account_id),
         }
 
     @app.post("/api/accounts/{account_id}/broker-orders/{broker_order_id}/cancel")
@@ -1035,7 +1092,7 @@ def create_app(
         account_id: str, broker_order_id: str, request: ConfirmCancellationRequest
     ) -> dict[str, str]:
         return {
-            "state": await imported_cancellation_service.cancel(
+            "state": await svc().imported_cancellations.cancel(
                 account_id, broker_order_id, request.confirmed
             )
         }
@@ -1047,14 +1104,14 @@ def create_app(
         account_id: str, broker_order_id: str
     ) -> dict[str, str]:
         return {
-            "state": await imported_cancellation_service.reconcile(
+            "state": await svc().imported_cancellations.reconcile(
                 account_id, broker_order_id
             )
         }
 
     @app.get("/api/order-drafts/{draft_id}")
     async def get_order_draft(draft_id: str) -> dict[str, object]:
-        draft = order_draft(database, draft_id)
+        draft = order_draft(svc().db, draft_id)
         if draft is None:
             raise HTTPException(status_code=404, detail="Order draft not found")
         return {"draft": draft_response(draft)}
@@ -1063,7 +1120,7 @@ def create_app(
     async def confirm_order_draft(
         draft_id: str, request: ConfirmOrderDraftRequest
     ) -> dict[str, object]:
-        order = await submission_service.confirm(
+        order = await svc().submission.confirm(
             draft_id, request.expected_fingerprint, request.confirmed
         )
         return {"order": order.to_dict()}
@@ -1077,7 +1134,7 @@ def create_app(
                 status_code=422,
                 detail="Explicit confirmation is required",
             )
-        draft = order_draft(database, draft_id)
+        draft = order_draft(svc().db, draft_id)
         if draft is None:
             raise HTTPException(status_code=404, detail="Order draft not found")
         if draft.fingerprint != request.expected_fingerprint:
@@ -1088,14 +1145,14 @@ def create_app(
         now = service_clock()
         if now > draft.expires_at:
             raise HTTPException(status_code=409, detail="Order draft has expired")
-        existing = order_for_draft(database, draft_id)
+        existing = order_for_draft(svc().db, draft_id)
         if existing is not None:
             raise HTTPException(
                 status_code=409,
                 detail="An order has already been created for this draft",
             )
         try:
-            created = active_mcp_auth.create_authorization(
+            created = svc().mcp_auth.create_authorization(
                 action="submit", target_draft_id=draft_id
             )
         except McpAuthorizationError as error:
@@ -1119,7 +1176,7 @@ def create_app(
 
     @app.get("/api/cancellation-requests/{request_id}")
     async def get_cancellation_request(request_id: str) -> dict[str, object]:
-        req = active_cancellation_request_service.get_request(request_id)
+        req = svc().cancellation_requests.get_request(request_id)
         if req is None:
             raise HTTPException(
                 status_code=404, detail="Cancellation request not found"
@@ -1136,7 +1193,7 @@ def create_app(
                 detail="Explicit confirmation is required",
             )
         try:
-            stored_req, created = active_mcp_auth.authorize_cancellation_request(
+            stored_req, created = svc().mcp_auth.authorize_cancellation_request(
                 request_id=request_id,
                 expected_fingerprint=request.expected_fingerprint,
                 now=service_clock(),
@@ -1165,12 +1222,12 @@ def create_app(
         limit: Annotated[int, Query(ge=1, le=100)] = 50,
         cursor: Annotated[str | None, Query(max_length=2048)] = None,
     ) -> dict[str, object]:
-        recover_before_order_read()
+        svc().recover_orders()
         if start_date is not None and end_date is not None and start_date > end_date:
             raise HTTPException(
                 status_code=422, detail="start_date must be on or before end_date"
             )
-        if account_id is not None and not account_exists(database, account_id):
+        if account_id is not None and not account_exists(svc().db, account_id):
             raise HTTPException(status_code=404, detail="Account not found")
         normalized_provider = provider.strip() if provider is not None else None
         normalized_symbol = symbol.strip().upper() if symbol is not None else None
@@ -1189,7 +1246,7 @@ def create_app(
                 status_code=422, detail="Invalid order cursor"
             ) from error
         page = query_orders(
-            database,
+            svc().db,
             limit=limit,
             after=after,
             account_id=account_id,
@@ -1199,7 +1256,7 @@ def create_app(
             start_date=start_date,
             end_date=end_date,
         )
-        return format_order_page_response(page, reconciliation, service_clock())
+        return format_order_page_response(page, svc().reconciliation, service_clock())
 
     @app.get("/api/order-audit")
     async def list_order_audit(
@@ -1220,11 +1277,11 @@ def create_app(
             raise HTTPException(
                 status_code=422, detail="start_date must be on or before end_date"
             )
-        if order_id is not None and not order_exists(database, order_id):
+        if order_id is not None and not order_exists(svc().db, order_id):
             raise HTTPException(status_code=404, detail="Order not found")
-        if draft_id is not None and not order_draft_exists(database, draft_id):
+        if draft_id is not None and not order_draft_exists(svc().db, draft_id):
             raise HTTPException(status_code=404, detail="Order draft not found")
-        if account_id is not None and not account_exists(database, account_id):
+        if account_id is not None and not account_exists(svc().db, account_id):
             raise HTTPException(status_code=404, detail="Account not found")
         normalized_provider = provider.strip() if provider is not None else None
         normalized_symbol = symbol.strip().upper() if symbol is not None else None
@@ -1246,7 +1303,7 @@ def create_app(
             ) from error
         try:
             page = list_order_events(
-                database,
+                svc().db,
                 limit=limit,
                 after=after,
                 order_id=order_id,
@@ -1274,9 +1331,11 @@ def create_app(
         order_id: str,
         request: RefreshOrderRequest = Body(default=RefreshOrderRequest()),
     ) -> dict[str, object]:
-        recover_before_order_read()
+        user = svc()
+        user.recover_orders()
+        reconciliation = user.reconciliation
         if reconciliation is None:
-            if load_order(database, order_id) is None:
+            if load_order(user.db, order_id) is None:
                 raise HTTPException(status_code=404, detail="Order not found")
             raise HTTPException(
                 status_code=503, detail="Order reconciliation is unavailable"
@@ -1308,7 +1367,7 @@ def create_app(
     async def confirm_order_cancellation(
         order_id: str, request: ConfirmOrderCancellationRequest
     ) -> dict[str, object]:
-        order = await active_cancellation_service.cancel(
+        order = await svc().cancellation.cancel(
             order_id=order_id,
             expected_version=request.expected_version,
             expected_state=request.expected_state,
@@ -1318,14 +1377,15 @@ def create_app(
 
     @app.get("/api/orders/{order_id}")
     async def get_order(order_id: str) -> dict[str, object]:
-        recover_before_order_read()
-        order = load_order(database, order_id)
+        svc().recover_orders()
+        order = load_order(svc().db, order_id)
         if order is None:
             raise HTTPException(status_code=404, detail="Order not found")
         return {"order": order.to_dict()}
 
     @app.post("/api/orders/{order_id}/reconcile")
     async def reconcile_order(order_id: str) -> dict[str, object]:
+        reconciliation = svc().reconciliation
         if reconciliation is None:
             raise HTTPException(
                 status_code=503, detail="Order reconciliation is unavailable"
@@ -1344,11 +1404,12 @@ def create_app(
     @app.post("/api/refresh")
     async def refresh_portfolio() -> dict[str, dict[str, object]]:
         if (
-            type(provider) is FixturePortfolioProvider
-            and not repository.account_routes()
+            svc().db.is_legacy_owner
+            and type(provider) is FixturePortfolioProvider
+            and not svc().connections.account_routes()
         ):
             await connect_provider("fixture")
-        result = await refresh_service.refresh()
+        result = await svc().refresh.refresh()
         return {"refresh": result.to_dict()}
 
     @app.exception_handler(ConnectionBusyError)

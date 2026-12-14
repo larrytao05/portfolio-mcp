@@ -8,7 +8,6 @@ from sqlalchemy import select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import ExecutionPreflightError, OrderState
 from portfolio_mcp.schema import (
     AccountRouteRecord,
@@ -17,6 +16,7 @@ from portfolio_mcp.schema import (
     ImportedCancellationEventRecord,
     OrderRecord,
 )
+from portfolio_mcp.tenancy import ScopedDatabase
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,7 @@ class ConnectionBusyError(ValueError):
 
 
 class ConnectionStore:
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: ScopedDatabase) -> None:
         self._sessions = database.sessions
         self._locks = database.submission_locks
 

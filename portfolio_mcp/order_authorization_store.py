@@ -13,7 +13,6 @@ from portfolio_mcp.authorization_records import (
     ActiveMcpAuthorization,
     _active_mcp_authorization,
 )
-from portfolio_mcp.database import Database
 from portfolio_mcp.order_history import (
     OrderEventActor,
     OrderEventCode,
@@ -29,10 +28,11 @@ from portfolio_mcp.schema import (
     OrderRecord,
 )
 from portfolio_mcp.stored_orders import StoredOrderAuthorization, _stored_authorization
+from portfolio_mcp.tenancy import ScopedDatabase
 
 
 def create_mcp_authorization(
-    db: Database,
+    db: ScopedDatabase,
     *,
     authorization_id: str,
     action: str,
@@ -95,7 +95,7 @@ def create_mcp_authorization(
 
 
 def active_mcp_authorization(
-    db: Database,
+    db: ScopedDatabase,
     *,
     action: str,
     target_draft_id: str | None = None,
@@ -123,7 +123,7 @@ def active_mcp_authorization(
 
 
 def record_mcp_authorization_failure(
-    db: Database,
+    db: ScopedDatabase,
     *,
     action: str,
     reason: str,
@@ -221,7 +221,7 @@ def record_mcp_authorization_failure(
 
 
 def mark_mcp_authorization_consumed(
-    db: Database, *, authorization_id: str, now: datetime
+    db: ScopedDatabase, *, authorization_id: str, now: datetime
 ) -> bool:
     with db.sessions.begin() as session:
         record = session.get(McpAuthorizationRecord, authorization_id)
@@ -255,7 +255,7 @@ def mark_mcp_authorization_consumed(
 
 
 def authorization_for_draft(
-    db: Database, draft_id: str
+    db: ScopedDatabase, draft_id: str
 ) -> "StoredOrderAuthorization | None":
     with db.sessions() as session:
         record = session.scalar(
