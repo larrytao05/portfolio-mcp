@@ -277,15 +277,23 @@ class SchwabAccountMappingRecord(Owned, Base):
     __tablename__ = "schwab_account_mappings"
     __table_args__ = (
         Index("ix_schwab_account_mappings_account_id", "account_id", unique=True),
-        Index("ix_schwab_account_mappings_hash", "schwab_account_hash", unique=True),
+        Index(
+            "ix_schwab_account_mappings_hash",
+            "user_id",
+            "schwab_account_hash",
+            unique=True,
+        ),
+        UniqueConstraint(
+            "user_id",
+            "schwab_account_hash",
+            name="uq_schwab_account_mappings_owner_hash",
+        ),
         _owned_ref(["account_id"], "accounts", "fk_schwab_mappings_owner_account"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     account_id: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
-    schwab_account_hash: Mapped[str] = mapped_column(
-        String(128), nullable=False, unique=True
-    )
+    schwab_account_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     masked_account_number: Mapped[str] = mapped_column(String(32), nullable=False)
     created_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)

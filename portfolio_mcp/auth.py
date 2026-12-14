@@ -315,6 +315,10 @@ def install_auth(
             if token is not None or audit:
                 bot_tokens.record_call(token, method, path, route, outcome, 401)
             return _error(401, "invalid_token", "The token is invalid or revoked")
+        owner = users.get(token.user_id) if token.user_id else None
+        if owner is None or not owner.enabled:
+            bot_tokens.record_call(token, method, path, route, "disabled_user", 403)
+            return _error(403, "not_invited", "This account is not enabled")
         if not bot_may_call(token.role, method, route, path_params):
             bot_tokens.record_call(token, method, path, route, "denied", 403)
             return _error(

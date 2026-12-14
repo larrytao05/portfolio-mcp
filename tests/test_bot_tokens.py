@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 
 from portfolio_mcp import bot_tokens
 from portfolio_mcp.bot_tokens import ROLES, BotTokenError, BotTokenStore
+from portfolio_mcp.database import Database
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.schema import BotTokenCallRecord, BotTokenRecord
 from tests.tenant_support import create_app, owner_database
@@ -110,8 +111,8 @@ def concrete(path):
 
 
 def call_count(app_db_path):
-    database = owner_database(f"sqlite:///{app_db_path}")
-    with database.sessions() as session:
+    database = Database(f"sqlite:///{app_db_path}")
+    with database.unscoped_sessions() as session:
         return session.scalar(select(func.count()).select_from(BotTokenCallRecord))
 
 
@@ -142,11 +143,11 @@ def test_every_endpoint_against_every_token_role(tmp_path) -> None:
 
     assert call_count(tmp_path / "portfolio.db") == calls
     audit = client.get("/api/bot-token-calls?limit=500").json()["calls"]
+    # Calls with an unknown token have no owner, so no tenant sees them.
     assert {call["outcome"] for call in audit} == {
         "allowed",
         "denied",
         "revoked_token",
-        "unknown_token",
     }
     assert all("pmcp_" not in str(call) for call in audit)
 

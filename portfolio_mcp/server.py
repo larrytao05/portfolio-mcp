@@ -309,7 +309,11 @@ def create_server(
             end_date=end,
         )
         try:
-            after = decode_order_cursor(cursor, filters, limit) if cursor else None
+            after = (
+                decode_order_cursor(cursor, filters, limit, repo.user_id)
+                if cursor
+                else None
+            )
         except ValueError as error:
             raise ToolError("invalid_cursor: Invalid order cursor") from error
 

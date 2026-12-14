@@ -20,7 +20,10 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 BACKFILL_ENV = "PORTFOLIO_OWNERSHIP_BACKFILL_USER_ID"
-_UNNAMED = {"uq": "uq_%(table_name)s_%(column_0_N_name)s"}
+_UNNAMED = {
+    "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s",
+}
 
 # Parents first: composite references need the parent's (user_id, id) key.
 OWNED = (
@@ -116,6 +119,46 @@ OWNED_REFS = (
         "fk_mandate_orders_owner_mandate",
     ),
 )
+# Single-owner references the composite ones replace:
+# (table, columns, parent, parent columns, ondelete, name).
+LEGACY_FKS: tuple[
+    tuple[str, tuple[str, ...], str, tuple[str, ...], str | None, str | None], ...
+] = (
+    ("orders", ("draft_id",), "order_drafts", ("id",), None, None),
+    ("cancellation_requests", ("order_id",), "orders", ("id",), None, None),
+    ("account_routes", ("connection_id",), "connections", ("id",), None, None),
+    ("schwab_account_mappings", ("account_id",), "accounts", ("id",), None, None),
+    ("mcp_authorizations", ("target_draft_id",), "order_drafts", ("id",), None, None),
+    (
+        "mcp_authorizations",
+        ("target_cancellation_request_id",),
+        "cancellation_requests",
+        ("id",),
+        None,
+        "fk_mcp_authorizations_target_cancellation_request_id",
+    ),
+    (
+        "mcp_authorizations",
+        ("target_order_id",),
+        "orders",
+        ("id",),
+        None,
+        "fk_mcp_authorizations_target_order_id",
+    ),
+    ("order_authorizations", ("draft_id",), "order_drafts", ("id",), None, None),
+    ("order_events", ("draft_id",), "order_drafts", ("id",), "RESTRICT", None),
+    ("order_events", ("order_id",), "orders", ("id",), "RESTRICT", None),
+    ("mandate_orders", ("draft_id",), "order_drafts", ("id",), None, None),
+    ("mandate_orders", ("mandate_id",), "strategy_mandates", ("id",), None, None),
+    (
+        "imported_cancellation_events",
+        ("account_id", "broker_order_id"),
+        "cancellation_attempts",
+        ("account_id", "broker_order_id"),
+        None,
+        None,
+    ),
+)
 # (table, old sqlite name, old postgres name, new name, new columns)
 TENANT_UNIQUES = (
     (
@@ -147,6 +190,15 @@ TENANT_UNIQUES = (
         ("user_id", "trading_date", "job", "key", "code"),
     ),
 )
+TENANT_UNIQUES += (
+    (
+        "schwab_account_mappings",
+        "uq_schwab_account_mappings_schwab_account_hash",
+        "schwab_account_mappings_schwab_account_hash_key",
+        "uq_schwab_account_mappings_owner_hash",
+        ("user_id", "schwab_account_hash"),
+    ),
+)
 TENANT_PRIMARY_KEYS = {
     "strategy_revisions": ("user_id", "strategy_id", "revision"),
     "strategy_schedules": ("user_id", "strategy_id"),
@@ -165,6 +217,13 @@ TENANT_INDEXES = (
         ("name",),
         ("user_id", "name"),
         "revoked_at IS NULL",
+    ),
+    (
+        "ix_schwab_account_mappings_hash",
+        "schwab_account_mappings",
+        ("schwab_account_hash",),
+        ("user_id", "schwab_account_hash"),
+        None,
     ),
     (
         "ix_strategy_mandates_strategy_account",
@@ -283,7 +342,19 @@ def _refs_for(table: str) -> list[tuple[tuple[str, ...], str, str]]:
     return [(cols, parent, name) for t, cols, parent, name in OWNED_REFS if t == table]
 
 
+def _legacy_fk_names(table: str) -> list[str]:
+    wanted = {(cols, parent) for t, cols, parent, *_ in LEGACY_FKS if t == table}
+    return [
+        fk["name"] or f"fk_{table}_{fk['constrained_columns'][0]}"
+        for fk in sa.inspect(op.get_bind()).get_foreign_keys(table)
+        if (tuple(fk["constrained_columns"]), fk["referred_table"]) in wanted
+    ]
+
+
 def _constrain_postgresql() -> None:
+    for table in dict.fromkeys(t for t, *_ in LEGACY_FKS):
+        for name in _legacy_fk_names(table):
+            op.drop_constraint(name, table, type_="foreignkey")
     for table in (*OWNED, *NULLABLE_OWNED):
         if table in OWNED:
             op.alter_column(table, "user_id", nullable=False)
@@ -327,6 +398,7 @@ def _constrain_sqlite() -> None:
     for table in (*OWNED, *NULLABLE_OWNED):
         if table in indexes:
             op.drop_index(indexes[table][0], table_name=table)
+        legacy = _legacy_fk_names(table)
         with (
             warnings.catch_warnings(),
             op.batch_alter_table(
@@ -334,6 +406,8 @@ def _constrain_sqlite() -> None:
             ) as batch_op,
         ):
             warnings.simplefilter("ignore", SAWarning)
+            for name in legacy:
+                batch_op.drop_constraint(name, type_="foreignkey")
             batch_op.alter_column(
                 "user_id",
                 existing_type=sa.String(36),
@@ -358,7 +432,11 @@ def _constrain_sqlite() -> None:
             if table in TENANT_PRIMARY_KEYS:
                 for column in OLD_PRIMARY_KEYS[table]:
                     batch_op.alter_column(
-                        column, existing_type=sa.String(64), nullable=False
+                        column,
+                        existing_type=sa.Integer()
+                        if column == "revision"
+                        else sa.String(64),
+                        nullable=False,
                     )
                 batch_op.create_primary_key(
                     f"pk_{table}", list(TENANT_PRIMARY_KEYS[table])
@@ -535,6 +613,10 @@ def _unconstrain_postgresql() -> None:
         op.create_unique_constraint(old, table, [c for c in columns if c != "user_id"])
     for table, _, _, name in reversed(OWNED_REFS):
         op.drop_constraint(name, table, type_="foreignkey")
+    for table, columns, parent, parent_columns, ondelete, name in LEGACY_FKS:
+        op.create_foreign_key(
+            name, table, parent, list(columns), list(parent_columns), ondelete=ondelete
+        )
     for table in OWNER_KEYS:
         op.drop_constraint(f"uq_{table}_owner_id", table, type_="unique")
     for table in (*OWNED, *NULLABLE_OWNED):
@@ -558,6 +640,15 @@ def _unconstrain_sqlite() -> None:
             warnings.simplefilter("ignore", SAWarning)
             for _, _, name in _refs_for(table):
                 batch_op.drop_constraint(name, type_="foreignkey")
+            for t, columns, parent, parent_columns, ondelete, name in LEGACY_FKS:
+                if t == table:
+                    batch_op.create_foreign_key(
+                        name or f"fk_{table}_{columns[0]}",
+                        parent,
+                        list(columns),
+                        list(parent_columns),
+                        ondelete=ondelete,
+                    )
             if table in OWNER_KEYS:
                 batch_op.drop_constraint(f"uq_{table}_owner_id", type_="unique")
             if table in uniques:
