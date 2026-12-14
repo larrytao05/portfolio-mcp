@@ -133,7 +133,12 @@ def alert_sender_from_environment(
         "ALERT_SMTP_PASSWORD",
         "ALERT_EMAIL_TO",
     )
-    chosen = [names for names in (pushover, email) if any(source.get(n) for n in names)]
+    # SMTP without ALERT_EMAIL_TO is only the per-user mail transport.
+    configured = {
+        pushover: any(source.get(n) for n in pushover),
+        email: bool(source.get("ALERT_EMAIL_TO")),
+    }
+    chosen = [names for names in (pushover, email) if configured[names]]
     if not chosen:
         return None
     if len(chosen) > 1:
