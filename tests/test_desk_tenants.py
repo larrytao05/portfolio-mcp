@@ -416,12 +416,11 @@ def test_a_sync_outage_blocks_trading_but_not_other_work(tmp_path, monkeypatch) 
     assert strategy_runs(client, "user_friend") == []
     assert pilots(client, "user_friend")[0]["attempted_at"] is None
 
-    # Bars come back only after the close: the dated pilot is missed, never replayed.
-    bars.down = False
+    # Still no bars at the close: the dated pilot is recorded missed, never replayed.
     world["now"]["at"] = datetime.combine(desk.DAY, time(16, 10), MARKET_TIME_ZONE)
     later = client.get("/api/jobs/tick", headers=CRON).json()
 
-    assert later["jobs"]["sync_bars"] == {"ok": 1}
+    assert later["jobs"]["sync_bars"] == {"failed": 1}
     assert [r["status"] for r in strategy_runs(client, "user_friend")] == ["missed"]
     assert pilots(client, "user_friend")[0]["attempted_at"] is None
 

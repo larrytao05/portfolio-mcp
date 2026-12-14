@@ -473,7 +473,7 @@ class DeskScheduler:
             due = datetime.combine(
                 today, time.fromisoformat(schedule.run_at), MARKET_TIME_ZONE
             )
-            if not trading:
+            if not trading and now < session.close_at:
                 # No usable bars yet: leave it and any pilot unclaimed.
                 if now >= due:
                     blocked.append(schedule.strategy_id)
