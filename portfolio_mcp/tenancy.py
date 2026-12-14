@@ -18,6 +18,7 @@ from portfolio_mcp.schema import (
     Base,
     DailyAccountValueRecord,
     DailyBarRecord,
+    DeskDispatchCursorRecord,
     PositionRecord,
     RefreshProviderOutcomeRecord,
     RefreshRunRecord,
@@ -38,6 +39,7 @@ SHARED_TABLES = frozenset(
     {
         UserRecord.__tablename__,
         DailyBarRecord.__tablename__,
+        DeskDispatchCursorRecord.__tablename__,
         UniverseSymbolRecord.__tablename__,
     }
 )

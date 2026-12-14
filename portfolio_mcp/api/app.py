@@ -19,6 +19,10 @@ from portfolio_mcp.alpaca_connections import (
     credential_binding,
     paper_provider,
 )
+from portfolio_mcp.alert_recipients import (
+    ContactDirectory,
+    contact_directory_from_environment,
+)
 from portfolio_mcp.alpaca_market_data import AlpacaMarketDataProvider
 from portfolio_mcp.alpaca_paper_link import (
     PaperAccountIdentity,
@@ -70,6 +74,9 @@ from portfolio_mcp.desk_jobs import (
     DeskJobStore,
     DeskScheduler,
     register_desk_job_routes,
+)
+from portfolio_mcp.desk_preferences import (
+    register_desk_preference_routes,
 )
 from portfolio_mcp.desk_views import register_desk_view_routes
 from portfolio_mcp.direct_schwab_orders import DirectSchwabOrders
@@ -371,6 +378,7 @@ def create_app(
     paper_validator: Callable[[PaperCredentials], Awaitable[PaperAccountIdentity]]
     | None = None,
     paper_provider_factory: PaperProviderFactory = paper_provider,
+    contact_directory: ContactDirectory | None = None,
 ) -> FastAPI:
     if fixture_identity and os.environ.get("VERCEL"):
         raise AuthConfigurationError("Fixture identity is refused when hosted")
@@ -712,6 +720,12 @@ def create_app(
         clerk=clerk,
     )
     register_bot_token_routes(app, lambda: svc().bots)
+    register_desk_preference_routes(
+        app,
+        lambda: svc().db,
+        users,
+        contact_directory or contact_directory_from_environment(),
+    )
     register_memo_routes(app, lambda: svc().memos)
     install_owner_login(app, owner_login, clerk_enabled=clerk is not None)
     register_mandate_routes(app, svc)
