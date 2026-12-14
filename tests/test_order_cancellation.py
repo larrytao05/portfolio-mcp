@@ -64,6 +64,7 @@ def _client(
             "max_order_shares": "10",
             "max_order_notional_usd": "10000",
             "version": 0,
+            "pilot_only": False,
         },
     )
     assert settings.status_code == 200
@@ -461,6 +462,7 @@ async def test_concurrent_cancellations_call_provider_at_most_once(tmp_path) -> 
             "max_order_shares": "10",
             "max_order_notional_usd": "10000",
             "version": 0,
+            "pilot_only": False,
         },
     )
     assert settings.status_code == 200

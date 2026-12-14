@@ -147,11 +147,15 @@ export type AccountCapability = {
 export type TradingSettings = {
   live_trading_enabled: boolean;
   kill_switch_active: boolean;
+  pilot_only: boolean;
   max_order_shares: string | null;
   max_order_notional_usd: string | null;
   updated_at: string | null;
   version: number;
   effective_state: string;
+  emergency_stop_active: boolean;
+  block_reasons: { code: string; message: string }[];
+  orders_environment: "live" | "paper";
 };
 
 export type OrderDraft = {
@@ -339,7 +343,7 @@ export function getTradingSettings(): Promise<{ settings: TradingSettings }> {
   return getJson("/api/trading/settings");
 }
 
-export function updateTradingSettings(input: Omit<TradingSettings, "updated_at" | "effective_state">): Promise<{ settings: TradingSettings }> {
+export function updateTradingSettings(input: Pick<TradingSettings, "live_trading_enabled" | "kill_switch_active" | "pilot_only" | "max_order_shares" | "max_order_notional_usd" | "version">): Promise<{ settings: TradingSettings }> {
   return getJson("/api/trading/settings", {
     method: "PUT",
     headers: { "content-type": "application/json" },

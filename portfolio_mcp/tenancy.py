@@ -21,8 +21,6 @@ from portfolio_mcp.schema import (
     PositionRecord,
     RefreshProviderOutcomeRecord,
     RefreshRunRecord,
-    RiskLimitsRecord,
-    TradingSettingsRecord,
     UniverseSymbolRecord,
     UserRecord,
 )
@@ -43,7 +41,6 @@ SHARED_TABLES = frozenset(
         UniverseSymbolRecord.__tablename__,
     }
 )
-LEGACY_SINGLETONS: tuple[type[Base], ...] = (TradingSettingsRecord, RiskLimitsRecord)
 INHERITED_PARENTS: dict[type[Base], tuple[str, type[Base]]] = {
     PositionRecord: ("account_id", AccountRecord),
     DailyAccountValueRecord: ("account_id", AccountRecord),
@@ -72,7 +69,6 @@ def private_classes() -> list[type[Base]]:
 
 def unclassified_tables() -> set[str]:
     classified = {cls.__tablename__ for cls in private_classes()}  # type: ignore[attr-defined]
-    classified |= {cls.__tablename__ for cls in LEGACY_SINGLETONS}  # type: ignore[attr-defined]
     classified |= SHARED_TABLES
     return set(Base.metadata.tables) - classified
 
@@ -95,11 +91,6 @@ def _owner_criteria(user_id: str, legacy_owner: bool) -> list[Any]:
                 include_aliases=True,
             )
         )
-    if not legacy_owner:
-        options.extend(
-            with_loader_criteria(cls, cls.id.is_(None), include_aliases=True)  # type: ignore[attr-defined]
-            for cls in LEGACY_SINGLETONS
-        )
     return options
 
 
@@ -117,12 +108,6 @@ def _scope_statement(state: ORMExecuteState) -> None:
             raise TenantScopeError("Private data requires a user scope")
         return
     legacy_owner = bool(info.get(LEGACY_OWNER_KEY))
-    if (
-        not legacy_owner
-        and not (state.is_select)
-        and _touches(state, set(LEGACY_SINGLETONS))
-    ):
-        raise TenantScopeError("Only the desk owner may change shared settings")
     if state.is_insert:
         if _touches(state, set(owned_classes())):
             _require_owned_insert(state, user_id)
@@ -157,10 +142,6 @@ def _stamp_owner(session: Session, flush_context: object, instances: object) -> 
             raise TenantScopeError("Private data requires a user scope")
         return
     owned = tuple(owned_classes())
-    legacy_owner = bool(session.info.get(LEGACY_OWNER_KEY))
-    for instance in [*session.new, *session.dirty, *session.deleted]:
-        if not legacy_owner and isinstance(instance, LEGACY_SINGLETONS):
-            raise TenantScopeError("Only the desk owner may change shared settings")
     for instance in session.dirty:
         if isinstance(instance, owned) and instance.user_id != user_id:  # type: ignore[attr-defined]
             raise TenantScopeError("Rows cannot change owner")

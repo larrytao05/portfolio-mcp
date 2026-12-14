@@ -115,6 +115,10 @@ class AlpacaMarketDataSettings:
         source = os.environ if environment is None else environment
         base_url = source.get("ALPACA_TRADING_BASE_URL", ALPACA_PAPER_URL).rstrip("/")
         allow_live = source.get("ALPACA_ALLOW_LIVE", "").lower() == "true"
+        if source.get("VERCEL") and base_url != ALPACA_PAPER_URL:
+            raise ProviderConfigurationError(
+                "Hosted deployments use Alpaca paper trading only"
+            )
         key, secret = (
             ("ALPACA_PAPER_API_KEY", "ALPACA_PAPER_SECRET_KEY")
             if base_url == ALPACA_PAPER_URL

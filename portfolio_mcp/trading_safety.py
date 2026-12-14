@@ -1,4 +1,5 @@
-from collections.abc import Callable, Iterator
+import os
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -23,6 +24,21 @@ from portfolio_mcp.trading_settings_store import (
     replace_trading_settings,
     trading_settings,
 )
+
+EMERGENCY_STOP_ENV = "PORTFOLIO_EMERGENCY_STOP"
+_STOP_VALUES = {"on", "true", "1"}
+_RUN_VALUES = {"off", "false", "0"}
+
+
+def emergency_stop_active(environment: Mapping[str, str] | None = None) -> bool:
+    """Deployment-wide stop; hosted deployments stay stopped unless it is set off."""
+    source = os.environ if environment is None else environment
+    raw = source.get(EMERGENCY_STOP_ENV)
+    if raw is None or not raw.strip():
+        return bool(source.get("VERCEL"))
+    value = raw.strip().lower()
+    return value in _STOP_VALUES or value not in _RUN_VALUES
+
 
 _pilot_submission: ContextVar[tuple[str, str] | None] = ContextVar(
     "pilot_submission", default=None
@@ -92,8 +108,12 @@ class TradingSettingsService:
         return saved
 
 
-def settings_dict(settings: StoredTradingSettings) -> dict[str, object]:
-    if not settings.live_trading_enabled:
+def settings_dict(
+    settings: StoredTradingSettings, *, emergency_stop: bool = False
+) -> dict[str, object]:
+    if emergency_stop:
+        state = "Emergency stop active"
+    elif not settings.live_trading_enabled:
         state = "Trading blocked"
     elif settings.kill_switch_active:
         state = "Enabled but kill switch active"
@@ -118,7 +138,39 @@ def settings_dict(settings: StoredTradingSettings) -> dict[str, object]:
         "updated_at": settings.updated_at.isoformat() if settings.updated_at else None,
         "version": settings.version,
         "effective_state": state,
+        "emergency_stop_active": emergency_stop,
+        "block_reasons": [
+            {"code": violation.code, "message": violation.message}
+            for violation in settings_violations(settings, emergency_stop)
+        ],
     }
+
+
+def settings_violations(
+    settings: StoredTradingSettings, emergency_stop: bool
+) -> list["GuardViolation"]:
+    violations = []
+    if emergency_stop:
+        violations.append(
+            GuardViolation(
+                "emergency_stop_active", "Trading is stopped for this deployment."
+            )
+        )
+    if not settings.live_trading_enabled:
+        violations.append(
+            GuardViolation("trading_disabled", "Order submission is disabled.")
+        )
+    if settings.kill_switch_active:
+        violations.append(
+            GuardViolation("kill_switch_active", "The kill switch is active.")
+        )
+    if settings.pilot_only:
+        violations.append(
+            GuardViolation(
+                "pilot_only", "Trading is limited to the approved pilot order."
+            )
+        )
+    return violations
 
 
 def _limit(value: str | None, field: str) -> Decimal | None:
@@ -195,8 +247,10 @@ class TradingGuard:
         self,
         database: ScopedDatabase,
         settings_service: TradingSettingsService,
+        emergency_stop: Callable[[], bool] = emergency_stop_active,
     ) -> None:
         self._database = database
+        self._emergency_stop = emergency_stop
         self._connections = ConnectionStore(database)
         self._settings_service = settings_service
         self._pilots = PilotScheduleStore(database)
@@ -208,7 +262,11 @@ class TradingGuard:
             intent = replace(intent, pilot_id=submitting[0], draft_id=submitting[1])
         settings = self._settings_service.get()
         violations = [
-            *self._settings_violations(settings),
+            *(
+                violation
+                for violation in settings_violations(settings, self._emergency_stop())
+                if violation.code != "pilot_only"
+            ),
             *self._route_violations(intent),
             *self._capability_violations(intent),
             *self._quantity_violations(intent),
@@ -312,20 +370,6 @@ class TradingGuard:
                 "account_route_unavailable", "The account is not enabled for trading."
             )
         ]
-
-    def _settings_violations(
-        self, settings: StoredTradingSettings
-    ) -> list[GuardViolation]:
-        violations = []
-        if not settings.live_trading_enabled:
-            violations.append(
-                GuardViolation("trading_disabled", "Live trading is disabled.")
-            )
-        if settings.kill_switch_active:
-            violations.append(
-                GuardViolation("kill_switch_active", "The kill switch is active.")
-            )
-        return violations
 
     def _capability_violations(self, intent: TradeIntent) -> list[GuardViolation]:
         capability = account_capability(self._database, intent.account_id)

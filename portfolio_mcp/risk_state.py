@@ -64,7 +64,7 @@ def parse_bound(
 
 def risk_limits(db: ScopedDatabase) -> tuple[RiskLimits, int, datetime | None]:
     with db.sessions() as session:
-        record = session.get(RiskLimitsRecord, 1)
+        record = session.get(RiskLimitsRecord, db.user_id)
         if record is None:
             return RiskLimits(), 0, None
         return (
@@ -105,8 +105,8 @@ def replace_risk_limits(
                 CursorResult[object],
                 session.execute(
                     upsert_insert(session, RiskLimitsRecord)
-                    .values(id=1, **values)
-                    .on_conflict_do_nothing(index_elements=("id",))
+                    .values(user_id=db.user_id, **values)
+                    .on_conflict_do_nothing(index_elements=("user_id",))
                 ),
             )
             if inserted.rowcount == 1:
@@ -115,7 +115,10 @@ def replace_risk_limits(
             CursorResult[object],
             session.execute(
                 update(RiskLimitsRecord)
-                .where(RiskLimitsRecord.id == 1, RiskLimitsRecord.version == version)
+                .where(
+                    RiskLimitsRecord.user_id == db.user_id,
+                    RiskLimitsRecord.version == version,
+                )
                 .values(**values)
             ),
         )

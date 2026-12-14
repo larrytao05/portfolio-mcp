@@ -139,6 +139,7 @@ from portfolio_mcp.trading_safety import (
     TradingGuard,
     TradingSettingsError,
     TradingSettingsService,
+    emergency_stop_active,
     settings_dict,
 )
 from portfolio_mcp.trading_service import (
@@ -305,6 +306,7 @@ def create_app(
     alert_sender: AlertSender | None = None,
     clerk: ClerkVerifier | None = None,
     fixture_identity: bool = False,
+    emergency_stop: Callable[[], bool] = emergency_stop_active,
 ) -> FastAPI:
     if fixture_identity and os.environ.get("VERCEL"):
         raise AuthConfigurationError("Fixture identity is refused when hosted")
@@ -374,7 +376,7 @@ def create_app(
             effective_provider, execution, submission_validator
         )
         settings = TradingSettingsService(db, service_clock)
-        trading_guard = TradingGuard(db, settings)
+        trading_guard = TradingGuard(db, settings, emergency_stop)
         mcp_auth = (
             mcp_auth_service
             if mcp_auth_service is not None
@@ -588,6 +590,22 @@ def create_app(
             recover_stranded_submissions(database.for_user(user_id), service_clock())
 
     svc = current_services
+    owner_orders_environment = (
+        "live"
+        if any(
+            getattr(source, "trading_environment", None) == "live"
+            for source in sources.values()
+        )
+        else "paper"
+    )
+
+    def trading_settings_view(services: UserServices) -> dict[str, object]:
+        return {
+            **settings_dict(services.settings.get(), emergency_stop=emergency_stop()),
+            "orders_environment": (
+                owner_orders_environment if services.db.is_legacy_owner else "paper"
+            ),
+        }
 
     def draft_response(draft: OrderDraft) -> dict[str, object]:
         result = draft.to_dict()
@@ -862,14 +880,14 @@ def create_app(
 
     @app.get("/api/trading/settings")
     async def trading_settings() -> dict[str, object]:
-        return {"settings": settings_dict(svc().settings.get())}
+        return {"settings": trading_settings_view(svc())}
 
     @app.put("/api/trading/settings")
     async def update_trading_settings(
         request: UpdateTradingSettingsRequest,
     ) -> dict[str, object]:
-        settings = svc().settings.replace(**request.model_dump())
-        return {"settings": settings_dict(settings)}
+        svc().settings.replace(**request.model_dump())
+        return {"settings": trading_settings_view(svc())}
 
     @app.get("/api/accounts/{account_id}/capabilities")
     async def account_capabilities(account_id: str) -> dict[str, object]:

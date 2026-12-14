@@ -28,9 +28,11 @@ class StoredTradingSettings:
 
 def trading_settings(db: ScopedDatabase) -> StoredTradingSettings:
     with db.sessions() as session:
-        record = session.get(TradingSettingsRecord, 1)
+        record = session.get(TradingSettingsRecord, db.user_id)
         if record is None:
-            return StoredTradingSettings(False, True, None, None, None, 0)
+            return StoredTradingSettings(
+                False, True, None, None, None, 0, pilot_only=True
+            )
         return _stored_trading_settings(record)
 
 
@@ -60,12 +62,12 @@ def replace_trading_settings(
                 CursorResult[object],
                 session.execute(
                     upsert_insert(session, TradingSettingsRecord)
-                    .values(id=1, **values)
-                    .on_conflict_do_nothing(index_elements=("id",))
+                    .values(user_id=db.user_id, **values)
+                    .on_conflict_do_nothing(index_elements=("user_id",))
                 ),
             )
             if inserted.rowcount == 1:
-                record = session.get(TradingSettingsRecord, 1)
+                record = session.get(TradingSettingsRecord, db.user_id)
                 assert record is not None
                 return _stored_trading_settings(record)
         updated = cast(
@@ -73,7 +75,7 @@ def replace_trading_settings(
             session.execute(
                 update(TradingSettingsRecord)
                 .where(
-                    TradingSettingsRecord.id == 1,
+                    TradingSettingsRecord.user_id == db.user_id,
                     TradingSettingsRecord.version == expected_version,
                 )
                 .values(**values)
@@ -81,7 +83,7 @@ def replace_trading_settings(
         )
         if updated.rowcount != 1:
             return None
-        record = session.get(TradingSettingsRecord, 1)
+        record = session.get(TradingSettingsRecord, db.user_id)
         assert record is not None
         return _stored_trading_settings(record)
 

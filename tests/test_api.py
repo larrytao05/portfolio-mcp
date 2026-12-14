@@ -93,12 +93,22 @@ def test_trading_settings_default_to_blocking_and_use_optimistic_concurrency(
     assert default.json()["settings"] == {
         "live_trading_enabled": False,
         "kill_switch_active": True,
-        "pilot_only": False,
+        "pilot_only": True,
         "max_order_shares": None,
         "max_order_notional_usd": None,
         "updated_at": None,
         "version": 0,
         "effective_state": "Trading blocked",
+        "emergency_stop_active": False,
+        "block_reasons": [
+            {"code": "trading_disabled", "message": "Order submission is disabled."},
+            {"code": "kill_switch_active", "message": "The kill switch is active."},
+            {
+                "code": "pilot_only",
+                "message": "Trading is limited to the approved pilot order.",
+            },
+        ],
+        "orders_environment": "paper",
     }
 
     invalid = client.put(
@@ -109,6 +119,7 @@ def test_trading_settings_default_to_blocking_and_use_optimistic_concurrency(
             "max_order_shares": None,
             "max_order_notional_usd": None,
             "version": 0,
+            "pilot_only": False,
         },
     )
     assert invalid.status_code == 422
@@ -122,6 +133,7 @@ def test_trading_settings_default_to_blocking_and_use_optimistic_concurrency(
             "max_order_shares": "10",
             "max_order_notional_usd": "1000.50",
             "version": 0,
+            "pilot_only": False,
         },
     )
     assert saved.status_code == 200

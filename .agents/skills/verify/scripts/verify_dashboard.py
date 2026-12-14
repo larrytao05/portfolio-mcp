@@ -173,6 +173,7 @@ def prepare_paper(api):
             "live_trading_enabled": True,
             "kill_switch_active": False,
             "version": 0,
+            "pilot_only": False,
             **PAPER_LIMITS,
         },
     )
