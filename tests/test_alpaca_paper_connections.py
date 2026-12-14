@@ -1,3 +1,4 @@
+import asyncio
 import sqlite3
 from datetime import UTC, datetime
 
@@ -22,7 +23,8 @@ from portfolio_mcp.connection_store import (
 from portfolio_mcp.credential_crypto import CredentialCipher, PaperCredentials
 from portfolio_mcp.database import Database, _alembic_config
 from portfolio_mcp.fixtures import FixturePortfolioProvider
-from portfolio_mcp.provider import ProviderUnavailableError
+from portfolio_mcp.provider import ProviderError, ProviderUnavailableError
+from portfolio_mcp.provider_registry import ProviderRegistry
 from portfolio_mcp.schema import ConnectionCredentialRecord
 from portfolio_mcp.users import UserStore
 
@@ -434,4 +436,33 @@ def test_migration_requires_legacy_alpaca_relink(tmp_path) -> None:
             "ORDER BY account_id"
         ).fetchall() == [("alpaca:x", 0, 4), ("f", 1, 0)]
     command.downgrade(config, "20261214_0031")
+    with sqlite3.connect(tmp_path / "legacy.sqlite") as connection:
+        assert connection.execute(
+            "SELECT active, credential_reference FROM connections WHERE id = 'alpaca'"
+        ).fetchone() == (0, "server_env:alpaca")
     command.upgrade(config, "head")
+
+
+@pytest.mark.sqlite_only
+def test_downgrade_is_refused_only_while_keys_are_stored(tmp_path) -> None:
+    desk = Desk(tmp_path)
+    a = desk.link(desk.user_a, A_KEY, A_SECRET).json()["connection"]
+    config = _alembic_config(desk.url)
+    with pytest.raises(RuntimeError):
+        command.downgrade(config, "20261214_0031")
+    desk.as_user(desk.user_a).post(f"/api/connections/{a['connection_id']}/disconnect")
+    command.downgrade(config, "20261214_0031")
+
+
+def test_one_revoked_connection_does_not_hide_the_others(tmp_path) -> None:
+    desk = Desk(tmp_path)
+    desk.link(desk.user_a, A_KEY, A_SECRET)
+    b = desk.link(desk.user_a, B_KEY, B_SECRET).json()["connection"]
+    desk.broker.accounts.pop(A_KEY)
+    store, resolver = _resolver(desk, _cipher(1), desk.user_a)
+    accounts = asyncio.run(ProviderRegistry(store, {}, resolver).list_accounts())
+    assert [account.id for account in accounts] == [b["account_id"]]
+    desk.broker.accounts.pop(B_KEY)
+    _, fresh = _resolver(desk, _cipher(1), desk.user_a)
+    with pytest.raises(ProviderError):
+        asyncio.run(ProviderRegistry(store, {}, fresh).list_accounts())
