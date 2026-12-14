@@ -308,6 +308,7 @@ def test_store_rejects_unknown_roles_and_bad_names(tmp_path) -> None:
 
 
 def test_cli_creates_lists_and_revokes(tmp_path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("PORTFOLIO_FIXTURE_IDENTITY", "1")
     monkeypatch.setenv(
         "PORTFOLIO_DATABASE_URL", f"sqlite:///{tmp_path / 'portfolio.db'}"
     )

@@ -206,7 +206,8 @@ class DeskJobStore:
         """The schedule with the factory and params of the revision it names."""
         with self._db.sessions() as session:
             pinned = session.get(
-                StrategyRevisionRecord, (schedule.strategy_id, schedule.revision)
+                StrategyRevisionRecord,
+                (self._db.user_id, schedule.strategy_id, schedule.revision),
             )
         if pinned is None:
             raise DeskJobError("validation_error", "strategy_revision does not exist")

@@ -1,5 +1,6 @@
 import asyncio
 import os
+import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
@@ -575,8 +576,17 @@ def create_app(
             memos=MemoStore(db),
         )
 
+    built: dict[tuple[str, bool], UserServices] = {}
+    building = threading.Lock()
+
     def services_for(user_id: str) -> UserServices:
-        return build_services(database.for_user(user_id))
+        # One bundle per user, so in-process order locks are shared by requests.
+        db = database.for_user(user_id)
+        with building:
+            key = (db.user_id, db.is_legacy_owner)
+            if key not in built:
+                built[key] = build_services(db)
+            return built[key]
 
     def owner_services() -> UserServices | None:
         owner = users.legacy_owner()

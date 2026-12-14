@@ -44,7 +44,12 @@ def sign_in(client: TestClient) -> None:
 
 def test_local_runs_without_login_configuration_stay_open(tmp_path) -> None:
     assert OwnerLogin.from_environment({}) is None
-    client = make_client(tmp_path, None)
+    app = create_app(
+        FixturePortfolioProvider(),
+        database_url=f"sqlite:///{tmp_path / 'portfolio.db'}",
+        fixture_identity=False,
+    )
+    client = TestClient(app, base_url="https://testserver")
 
     assert client.get("/api/health").status_code == 200
     assert client.get("/api/auth/session").json() == {

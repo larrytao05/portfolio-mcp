@@ -31,6 +31,7 @@ from portfolio_mcp.users import (
     OwnerBindingError,
     UserStore,
 )
+from tests.tenant_support import owner_database
 
 ISSUER = "https://clerk.example.test"
 DASHBOARD = "https://desk.example.test"
@@ -289,7 +290,7 @@ def test_legacy_login_and_bots_keep_working_beside_clerk(tmp_path) -> None:
     client.cookies.clear()
 
     _, secret = BotTokenStore(
-        Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+        Database(f"sqlite:///{tmp_path / 'portfolio.db'}").for_user(owner.id)
     ).create("scout", "research")
     assert client.get("/api/overview", headers=bearer(secret)).status_code == 200
     assert client.get("/api/overview", headers=bearer(token())).status_code == 200
@@ -299,7 +300,7 @@ def test_unknown_jwts_are_not_audited_as_bot_tokens(tmp_path) -> None:
     client = TestClient(make_app(tmp_path))
     response = client.get("/api/overview", headers=bearer(token()))
     assert response.status_code == 401
-    store = BotTokenStore(Database(f"sqlite:///{tmp_path / 'portfolio.db'}"))
+    store = BotTokenStore(owner_database(f"sqlite:///{tmp_path / 'portfolio.db'}"))
     assert store.calls(10, None) == []
 
 

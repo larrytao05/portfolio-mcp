@@ -522,7 +522,8 @@ def test_cancellation_audit_migration_preserves_events_and_append_only_triggers(
         connection.execute(
             "INSERT INTO order_events "
             "(event_id, event_type, actor, details_schema_version, details_json, "
-            "deduplication_key, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "deduplication_key, occurred_at, user_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT id FROM users))",
             (
                 str(uuid4()),
                 "cancellation_request_created",

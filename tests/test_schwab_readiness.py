@@ -552,14 +552,15 @@ def test_migration_0015_invalidates_existing_schwab_account_masks(
     with sqlite3.connect(database_path) as connection:
         connection.execute(
             "INSERT INTO accounts "
-            "(id, provider, label, account_type, currency, refreshed_at, is_stale) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "(id, provider, label, account_type, currency, refreshed_at, is_stale, "
+            "user_id) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT id FROM users))",
             ("schwab-new-3", "schwab", "New", "Brokerage", "USD", now, 0),
         )
         connection.execute(
             "INSERT INTO schwab_account_mappings "
             "(id, account_id, schwab_account_hash, masked_account_number, "
-            "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            "created_at, updated_at, user_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, (SELECT id FROM users))",
             ("mapping-3", "schwab-new-3", "opaque-hash-3", "*9999", now, now),
         )
 
