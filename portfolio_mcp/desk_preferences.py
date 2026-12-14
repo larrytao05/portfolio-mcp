@@ -1,6 +1,6 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from portfolio_mcp.admission import AdmissionPolicy
 from portfolio_mcp.alert_recipients import ContactDirectory, mask_address
 from portfolio_mcp.auth import Principal, require_browser
+from portfolio_mcp.connection_store import ENCRYPTED, PAPER, ConnectionStore
 from portfolio_mcp.database import Database
 from portfolio_mcp.schema import (
     DeskDispatchCursorRecord,
@@ -173,6 +174,63 @@ class DispatchCursorStore:
             record.last_served_user_id = user_id
             record.updated_at = self._db.now()
 
+    def claim_bar_sync(self, day: date) -> date | None | bool:
+        """Takes the day's one shared bar sync; False when another tick has it."""
+        with self._db.sessions.begin() as session:
+            record = session.get(DeskDispatchCursorRecord, self._name)
+            if record is None:
+                session.add(
+                    DeskDispatchCursorRecord(
+                        name=self._name, bars_synced_on=day, updated_at=self._db.now()
+                    )
+                )
+                return None
+            previous = record.bars_synced_on
+            if previous is not None and previous >= day:
+                return False
+            claimed = session.execute(
+                update(DeskDispatchCursorRecord)
+                .where(
+                    DeskDispatchCursorRecord.name == self._name,
+                    DeskDispatchCursorRecord.bars_synced_on.is_(None)
+                    if previous is None
+                    else DeskDispatchCursorRecord.bars_synced_on == previous,
+                )
+                .values(bars_synced_on=day)
+            )
+            if not getattr(claimed, "rowcount", 0):
+                return False
+            return previous
+
+    def release_bar_sync(self, day: date, previous: date | None) -> None:
+        with self._db.sessions.begin() as session:
+            session.execute(
+                update(DeskDispatchCursorRecord)
+                .where(
+                    DeskDispatchCursorRecord.name == self._name,
+                    DeskDispatchCursorRecord.bars_synced_on == day,
+                )
+                .values(bars_synced_on=previous)
+            )
+
+
+def has_verified_paper_connection(database: ScopedDatabase) -> bool:
+    """An active Alpaca paper link whose stored keys match it, or a local fixture."""
+    connections = ConnectionStore(database)
+    for route in connections.account_routes():
+        if not route.active:
+            continue
+        if route.provider_route == "fixture":
+            return True
+        if (
+            route.provider_route == "alpaca"
+            and route.environment == PAPER
+            and route.credential_reference == ENCRYPTED
+            and connections.credential(route.connection_id) is not None
+        ):
+            return True
+    return False
+
 
 class SavePreferencesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -244,6 +302,15 @@ def register_desk_preference_routes(
         database = scoped()
         store = DeskPreferenceStore(database)
         current = store.get()
+        if (
+            request.automation_enabled
+            and not current.automation_enabled
+            and not has_verified_paper_connection(database)
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Link a verified paper account before running scheduled jobs",
+            )
         reference = current.verified_destination_ref
         if not request.email_alerts_enabled:
             reference = None

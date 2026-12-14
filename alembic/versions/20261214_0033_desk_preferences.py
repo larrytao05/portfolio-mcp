@@ -41,6 +41,7 @@ def upgrade() -> None:
         "desk_dispatch_cursor",
         sa.Column("name", sa.String(32), primary_key=True),
         sa.Column("last_served_user_id", sa.String(36)),
+        sa.Column("bars_synced_on", sa.Date),
         sa.Column("updated_at", sa.String(32), nullable=False),
     )
 

@@ -375,8 +375,14 @@ class DeskScheduler:
         self._bars = bar_provider
         self._alerts = alerts or DeskAlerts(database)
 
-    async def tick(self) -> Detail:
-        """Runs every job that is due and has not run today, in schedule order."""
+    async def tick(
+        self, may_start: Callable[[], bool] | None = None, sync_bars: bool = True
+    ) -> Detail:
+        """Runs every job that is due and has not run today, in schedule order.
+
+        `may_start` bounds the run: work it refuses stays unclaimed for the next
+        tick. `sync_bars=False` leaves the shared bar sync to the dispatcher.
+        """
         now = self._clock().astimezone(UTC)
         today = now.astimezone(MARKET_TIME_ZONE).date()
         # Alerts this tick has already tried to send: one attempt each per tick.
@@ -417,6 +423,7 @@ class DeskScheduler:
         await self._alert(today, tried, lambda: None)
 
         ran: list[Detail] = []
+        deferred: list[str] = []
 
         async def once(
             job: str,
@@ -424,7 +431,12 @@ class DeskScheduler:
             due: datetime,
             work: Callable[[], Awaitable[tuple[Status, Detail]]],
         ) -> None:
-            if now < due or not self._store.claim(today, job, key, due):
+            if now < due:
+                return
+            if may_start is not None and not may_start():
+                deferred.append(job)
+                return
+            if not self._store.claim(today, job, key, due):
                 return
             try:
                 status, detail = await work()
@@ -436,7 +448,8 @@ class DeskScheduler:
             await self._alert(today, tried, lambda: self._alerts.raise_for_run(run))
 
         premarket = datetime.combine(today, PREMARKET, MARKET_TIME_ZONE)
-        await once("sync_bars", "", premarket, lambda: self._sync_bars(previous))
+        if sync_bars:
+            await once("sync_bars", "", premarket, lambda: self._sync_bars(previous))
         await once("refresh", "", premarket, self._refresh_portfolio)
         await once("memo_check", "", premarket, lambda: self._memo_check(today))
         reconcile_until = session.close_at + RECONCILE_AFTER_CLOSE
@@ -463,7 +476,10 @@ class DeskScheduler:
             session.close_at + SUMMARY_DELAY,
             lambda: self._summary(today),
         )
-        return {"status": "ok", "trading_date": today.isoformat(), "ran": ran}
+        result: Detail = {"status": "ok", "trading_date": today.isoformat(), "ran": ran}
+        if deferred:
+            result["deferred"] = len(deferred)
+        return result
 
     async def _alert(
         self, today: date, tried: set[int], raise_alert: Callable[[], None]

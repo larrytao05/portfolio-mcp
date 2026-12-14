@@ -864,4 +864,5 @@ class DeskDispatchCursorRecord(Base):
 
     name: Mapped[str] = mapped_column(String(32), primary_key=True)
     last_served_user_id: Mapped[str | None] = mapped_column(String(36))
+    bars_synced_on: Mapped[date | None] = mapped_column(Date)
     updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)

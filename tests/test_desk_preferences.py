@@ -65,7 +65,7 @@ def test_opting_in_stores_the_verified_reference_per_user(desk) -> None:
     directory.contacts["user_a"] = VerifiedContact("idn_a", "alice@example.com")
     saved = act_as(a).put(
         "/api/desk/preferences",
-        json={"automation_enabled": True, "email_alerts_enabled": True, "version": 0},
+        json={"automation_enabled": False, "email_alerts_enabled": True, "version": 0},
     )
     assert saved.status_code == 200
     body = saved.json()["preferences"]

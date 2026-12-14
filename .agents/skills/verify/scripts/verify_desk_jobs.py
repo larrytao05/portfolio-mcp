@@ -269,7 +269,8 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
 
     def tick(day: date, at: str) -> dict:
         clock.set(day, at)
-        response = client.get("/api/jobs/tick", headers=CRON)
+        # The owner's own tick reports per-job results; the cron reply is counts only.
+        response = client.post("/api/jobs/tick", headers=owner)
         assert response.status_code == 200, response.text
         timeline.append((f"{day} {at}", response.json()))
         return response.json()
@@ -306,6 +307,7 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
     tick(DAY, "16:35")
     after = tick(DAY, "16:50")
 
+    cron = client.get("/api/jobs/tick", headers=CRON)
     runs = client.get(
         "/api/jobs/runs", params={"trading_date": DAY.isoformat()}, headers=owner
     ).json()["runs"]
@@ -335,6 +337,7 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
     ]
     return {
         "timeline": timeline,
+        "cron": (cron.status_code, cron.json()),
         "runs": runs,
         "closed": [weekend["status"], holiday["status"]],
         "outage": outage,
@@ -493,15 +496,12 @@ def evaluate(result: dict) -> list[tuple[str, bool, str]]:
         (
             "access",
             result["denied"] == [403, 403, 403, 403, 403, 401, 401, 401, 401, 401]
-            and all(
-                set(run) == {"job", "key", "status"}
-                for _, response in result["timeline"]
-                for run in response["ran"]
-            ),
+            and result["cron"][0] == 200
+            and set(result["cron"][1]) <= {"status", "trading_date", "users", "jobs"},
             f"bot token on tick/runs/alerts/schedules, wrong or missing secret on "
             f"tick, and the cron secret on orders/alerts/mandates: "
             f"{result['denied']}; the cron reply "
-            f"carries job names and statuses only",
+            f"carries aggregate counts only",
         ),
     ]
 

@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from portfolio_mcp.alert_recipients import VerifiedContact
 from portfolio_mcp.api import create_app
 from portfolio_mcp.auth import ClerkClaims, ClerkSettings, ClerkVerifier
+from portfolio_mcp.connection_store import ConnectionStore
 from portfolio_mcp.database import Database
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.market_calendar import MARKET_TIME_ZONE
@@ -65,11 +66,25 @@ def bearer(subject: str) -> dict[str, str]:
     return {"Authorization": f"Bearer eyJ.{subject}.sig"}
 
 
-@pytest.fixture
-def world(tmp_path, monkeypatch):
+class CountingBars(desk.FakeBars):
+    calls = 0
+
+    def get_daily_bars(self, symbols, start, end):
+        CountingBars.calls += 1
+        return super().get_daily_bars(symbols, start, end)
+
+
+def link_paper_account(url: str, user_id: str) -> None:
+    connections = ConnectionStore(Database(url).for_user(user_id))
+    connection = f"fixture-{user_id[:8]}"
+    connections.save_connection(connection, "fixture", "fixture", "fixture", True)
+    connections.save_account_route(f"acct-{user_id[:8]}", connection, "upstream")
+
+
+def build_world(tmp_path, monkeypatch, at_time=time(16, 40), bars=None):
     monkeypatch.setenv("PORTFOLIO_ADMISSION_MODE", "invited")
     url = f"sqlite:///{tmp_path / 'portfolio.db'}"
-    at = datetime.combine(desk.DAY, time(16, 40), MARKET_TIME_ZONE)
+    at = datetime.combine(desk.DAY, at_time, MARKET_TIME_ZONE)
     users = UserStore(Database(url))
     owner = users.bind_owner(ISSUER, OWNER).id
     friend = users.invite(ISSUER, "user_friend").id
@@ -85,7 +100,10 @@ def world(tmp_path, monkeypatch):
         contact_directory=directory,
         mail_transport=mail,
         alert_sender=legacy,
+        daily_bar_provider=bars,
     )
+    for user_id in (owner, friend):
+        link_paper_account(url, user_id)
     client = TestClient(app, base_url="https://testserver")
     return {
         "client": client,
@@ -96,6 +114,11 @@ def world(tmp_path, monkeypatch):
         "mail": mail,
         "legacy": legacy,
     }
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    return build_world(tmp_path, monkeypatch)
 
 
 def opt_in(client: TestClient, subject: str, email: bool = False) -> None:
@@ -201,3 +224,45 @@ def test_bot_tokens_belong_to_the_user_who_made_them(world) -> None:
     bot = {"Authorization": f"Bearer {token}"}
     assert client.get("/api/bot-tokens", headers=bot).status_code == 403
     assert client.post("/api/jobs/tick", headers=bot).status_code == 403
+
+
+def test_automation_needs_a_verified_paper_account_first(world) -> None:
+    client = world["client"]
+    response = client.put(
+        "/api/desk/preferences",
+        json={"automation_enabled": True, "email_alerts_enabled": False, "version": 0},
+        headers=bearer("user_idle"),
+    )
+    assert response.status_code == 422
+    assert "paper account" in response.json()["detail"]
+    preferences = client.get("/api/desk/preferences", headers=bearer("user_idle"))
+    assert preferences.json()["preferences"]["automation_enabled"] is False
+
+
+def test_bars_sync_once_per_market_day_for_every_user(tmp_path, monkeypatch) -> None:
+    CountingBars.calls = 0
+    world = build_world(tmp_path, monkeypatch, time(9, 0), CountingBars())
+    client = world["client"]
+    opt_in(client, OWNER)
+    opt_in(client, "user_friend")
+
+    first = client.get("/api/jobs/tick", headers=CRON).json()
+    calls = CountingBars.calls
+    second = client.get("/api/jobs/tick", headers=CRON).json()
+
+    assert first["jobs"]["sync_bars"] == {"ok": 1}
+    assert calls > 0 and CountingBars.calls == calls
+    assert "sync_bars" not in second["jobs"]
+    for subject in (OWNER, "user_friend"):
+        assert all(run["job"] != "sync_bars" for run in runs(client, subject))
+
+
+def test_a_user_run_stops_at_the_deadline_and_resumes(world) -> None:
+    friend = world["app"].state.services_for(world["ids"]["friend"])
+
+    stopped = asyncio.run(friend.scheduler.tick(may_start=lambda: False))
+    assert stopped["ran"] == [] and stopped["deferred"] > 0
+    assert runs(world["client"], "user_friend") == []
+
+    resumed = asyncio.run(friend.scheduler.tick())
+    assert resumed["ran"] and "deferred" not in resumed

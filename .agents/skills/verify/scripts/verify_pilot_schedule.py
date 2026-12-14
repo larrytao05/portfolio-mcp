@@ -208,7 +208,7 @@ class Desk:
     def tick(self, day: date, at: str = "09:45") -> dict[str, dict]:
         """Runs the day's jobs and returns its strategy runs by strategy id."""
         self.clock.set(day, at)
-        assert self.client.get("/api/jobs/tick", headers=CRON).status_code == 200
+        assert self.client.post("/api/jobs/tick", headers=OWNER).status_code == 200
         runs = self.client.get(
             "/api/jobs/runs", params={"trading_date": day.isoformat()}, headers=OWNER
         ).json()["runs"]

@@ -47,6 +47,7 @@ export function DeskPreferencesPanel() {
           <p className="muted">
             Scheduled jobs run your active schedules on your own paper accounts. Turning them on never enables
             orders or approves a mandate: your trading safeguards and mandates still decide every order.
+            They can be turned on only after you link a verified paper account.
           </p>
           <dl className="mandate-grid">
             <div><dt>Email alerts</dt><dd>{preferences.email_alerts_enabled ? "On" : "Off"}</dd></div>

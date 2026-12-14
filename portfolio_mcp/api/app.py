@@ -74,6 +74,8 @@ from portfolio_mcp.database import Database
 from portfolio_mcp.desk_alerts import AlertSender, DeskAlerts
 from portfolio_mcp.desk_dispatch import DeskDispatcher, MarketDay, MayStart
 from portfolio_mcp.desk_jobs import (
+    BAR_LOOKBACK,
+    PREMARKET,
     DeskJobStore,
     DeskScheduler,
     register_desk_job_routes,
@@ -98,6 +100,7 @@ from portfolio_mcp.mandate_api import register_mandate_routes
 from portfolio_mcp.mandate_runs import MandateRunner
 from portfolio_mcp.mandates import MandateService
 from portfolio_mcp.market_calendar import (
+    MARKET_TIME_ZONE,
     AlpacaMarketCalendar,
     MarketCalendar,
     WeekdayMarketCalendar,
@@ -142,7 +145,7 @@ from portfolio_mcp.portfolio_store import (
 from portfolio_mcp.portfolio_store import latest_refresh as load_latest_refresh
 from portfolio_mcp.portfolio_store import list_positions as load_positions
 from portfolio_mcp.portfolio_store import stored_account as load_stored_account
-from portfolio_mcp.price_store import DailyBarProvider
+from portfolio_mcp.price_store import DailyBarProvider, backfill_daily_bars
 from portfolio_mcp.provider import (
     BrokerOrderProvider,
     InstrumentNotFoundError,
@@ -695,17 +698,45 @@ def create_app(
     async def run_user(
         user_id: str, day: MarketDay, now: datetime, may_start: MayStart
     ) -> list[tuple[str, str]]:
-        result = await services_for(user_id).scheduler.tick()
+        result = await services_for(user_id).scheduler.tick(
+            may_start=may_start, sync_bars=False
+        )
         ran = result.get("ran")
         runs = ran if isinstance(ran, list) else []
         return [(str(run["job"]), str(run["status"])) for run in runs]
+
+    cursor = DispatchCursorStore(database)
+
+    async def sync_market_data(
+        day: MarketDay, now: datetime, may_start: MayStart
+    ) -> str | None:
+        premarket = datetime.combine(day.today, PREMARKET, MARKET_TIME_ZONE)
+        if daily_bar_provider is None or now < premarket:
+            return None
+        claimed = cursor.claim_bar_sync(day.today)
+        if claimed is False:
+            return None
+        previous = claimed if isinstance(claimed, date) else None
+        try:
+            await asyncio.to_thread(
+                backfill_daily_bars,
+                database,
+                daily_bar_provider,
+                day.previous - BAR_LOOKBACK,
+                day.previous,
+            )
+        except Exception:
+            cursor.release_bar_sync(day.today, previous)
+            raise
+        return "ok"
 
     dispatcher = DeskDispatcher(
         calendar=calendar,
         clock=service_clock,
         users=EligibleDeskUsers(database, policy),
-        cursor=DispatchCursorStore(database),
+        cursor=cursor,
         run_user=run_user,
+        sync_market_data=sync_market_data,
     )
 
     if recover_on_reads:
