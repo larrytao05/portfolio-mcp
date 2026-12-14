@@ -1,3 +1,4 @@
+import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
@@ -48,17 +49,20 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.String(32), nullable=False),
     )
     # The desk already synced today's bars under the owner's own scheduler.
-    synced = (
+    latest = (
         op.get_bind()
         .execute(
             sa.text(
-                "SELECT MAX(trading_date) FROM desk_job_runs "
-                "WHERE job = 'sync_bars' AND status = 'ok'"
+                "SELECT trading_date, detail_json FROM desk_job_runs "
+                "WHERE job = 'sync_bars' AND status = 'ok' "
+                "ORDER BY trading_date DESC LIMIT 1"
             )
         )
-        .scalar()
+        .first()
     )
-    if synced is not None:
+    # A legacy sync that reported missing symbols was incomplete: sync again.
+    if latest is not None and not json.loads(latest[1]).get("missing_symbols"):
+        synced = latest[0]
         op.get_bind().execute(
             sa.text(
                 "INSERT INTO desk_dispatch_cursor (name, bars_synced_on, updated_at) "

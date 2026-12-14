@@ -189,15 +189,40 @@ def test_the_migration_carries_forward_todays_bar_sync(tmp_path) -> None:
             "created_at) VALUES ('u1', 'https://clerk', 'larry', 1, 1, ?)",
             (stamp,),
         )
-        for day, status in (("2026-12-14", "ok"), ("2026-12-15", "failed")):
+        for day, status, detail in (
+            ("2026-12-14", "ok", '{"missing_symbols": []}'),
+            ("2026-12-15", "failed", "{}"),
+        ):
             connection.execute(
                 "INSERT INTO desk_job_runs (user_id, trading_date, job, key, "
                 "scheduled_for, started_at, status, detail_json) "
-                "VALUES ('u1', ?, 'sync_bars', '', ?, ?, ?, '{}')",
-                (day, stamp, stamp, status),
+                "VALUES ('u1', ?, 'sync_bars', '', ?, ?, ?, ?)",
+                (day, stamp, stamp, status, detail),
             )
     command.upgrade(config, "head")
     with sqlite3.connect(path) as connection:
         assert connection.execute(
             "SELECT name, bars_synced_on FROM desk_dispatch_cursor"
         ).fetchall() == [("desk_tick", "2026-12-14")]
+
+
+def test_the_migration_resyncs_after_an_incomplete_legacy_sync(tmp_path) -> None:
+    path = tmp_path / "legacy.sqlite"
+    config = _alembic_config(f"sqlite:///{path}")
+    command.upgrade(config, "20261214_0032")
+    stamp = datetime(2026, 12, 15, 13, 30, tzinfo=UTC).isoformat()
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "INSERT INTO users (id, issuer, subject, enabled, is_legacy_owner, "
+            "created_at) VALUES ('u1', 'https://clerk', 'larry', 1, 1, ?)",
+            (stamp,),
+        )
+        connection.execute(
+            "INSERT INTO desk_job_runs (user_id, trading_date, job, key, "
+            "scheduled_for, started_at, status, detail_json) VALUES ('u1', "
+            "'2026-12-15', 'sync_bars', '', ?, ?, 'ok', '{\"missing_symbols\": [\"VTI\"]}')",
+            (stamp, stamp),
+        )
+    command.upgrade(config, "head")
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT * FROM desk_dispatch_cursor").fetchall() == []
