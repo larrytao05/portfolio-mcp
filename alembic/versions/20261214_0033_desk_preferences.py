@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
@@ -94,16 +95,26 @@ def _revisions_downgraded_below_this_one() -> list[Script]:
         target = target[0] if len(target) == 1 else None
     if target is None:
         return below
-    if target.startswith("-") and target[1:].isdigit():
-        return below[: int(target[1:]) - 1]
     try:
-        destination = scripts.get_revision(target)
+        destination = _destination(scripts, target)
     except Exception:
         return below
     if destination is None:
         return below
     kept = {
-        script.revision
-        for script in scripts.iterate_revisions(destination.revision, "base")
+        script.revision for script in scripts.iterate_revisions(destination, "base")
     }
     return [script for script in below if script.revision not in kept]
+
+
+def _destination(scripts: ScriptDirectory, target: str) -> str | None:
+    relative = re.fullmatch(r"(.*)-(\d+)", target)
+    if relative is None:
+        found = scripts.get_revision(target)
+        return found.revision if found is not None else None
+    anchor = relative[1]
+    if anchor in ("", "head", "heads", "current"):
+        anchor = revision
+    chain = list(scripts.iterate_revisions(anchor, "base"))
+    steps = int(relative[2])
+    return chain[steps].revision if steps < len(chain) else None

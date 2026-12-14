@@ -563,7 +563,7 @@ def _desk_state(desk: Desk) -> dict[str, object]:
         engine.dispose()
 
 
-@pytest.mark.parametrize("target", ["20261214_0031", "-2", "base"])
+@pytest.mark.parametrize("target", ["20261214_0031", "-2", "head-2", "base"])
 def test_a_refused_downgrade_leaves_the_desk_intact(tmp_path, target) -> None:
     desk = Desk(tmp_path)
     a = desk.link(desk.user_a, A_KEY, A_SECRET).json()["connection"]
@@ -581,11 +581,12 @@ def test_a_refused_downgrade_leaves_the_desk_intact(tmp_path, target) -> None:
     command.downgrade(config, "20261214_0031")
 
 
-def test_downgrading_only_desk_preferences_keeps_stored_keys(tmp_path) -> None:
+@pytest.mark.parametrize("target", ["20261214_0032", "-1", "head-1"])
+def test_downgrading_only_desk_preferences_keeps_stored_keys(tmp_path, target) -> None:
     desk = Desk(tmp_path)
     desk.link(desk.user_a, A_KEY, A_SECRET)
     config = _alembic_config(database_module.resolve_database_url(desk.url))
-    command.downgrade(config, "20261214_0032")
+    command.downgrade(config, target)
     with desk.database.unscoped_sessions() as session:
         assert len(session.scalars(select(ConnectionCredentialRecord)).all()) == 1
 
