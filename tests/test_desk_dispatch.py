@@ -77,6 +77,12 @@ class Runner:
         return [("strategy", "ok"), ("refresh", "ok")] if may_start() else []
 
 
+def users_of(result: dict[str, object]) -> dict[str, int]:
+    users = result["users"]
+    assert isinstance(users, dict)
+    return users
+
+
 def dispatcher(users, cursor, runner, clock, **kwargs) -> DeskDispatcher:
     return DeskDispatcher(
         calendar=kwargs.pop("calendar", Calendar()),
@@ -124,7 +130,7 @@ def test_stops_before_the_deadline_and_resumes_fairly() -> None:
     second = asyncio.run(dispatcher(users, cursor, runner, clock).tick())
 
     assert first["users"] == {"served": 2, "failed": 0, "skipped": 0, "deferred": 1}
-    assert second["users"]["served"] == 2
+    assert users_of(second)["served"] == 2
     assert runner.served == ["a", "b", "c", "a"]
 
 
@@ -137,7 +143,7 @@ def test_batch_size_bounds_users_per_tick() -> None:
     )
 
     assert runner.served == ["a", "b"]
-    assert result["users"]["deferred"] == 1
+    assert users_of(result)["deferred"] == 1
 
 
 def test_one_failing_user_does_not_stop_the_rest_or_leak_errors() -> None:
@@ -150,7 +156,7 @@ def test_one_failing_user_does_not_stop_the_rest_or_leak_errors() -> None:
     assert runner.served == ["b"]
     assert cursor.last == "b"
     assert result["users"] == {"served": 1, "failed": 1, "skipped": 0, "deferred": 0}
-    assert "secret" not in repr(result) and "a" not in result["users"]
+    assert "secret" not in repr(result) and "a" not in users_of(result)
 
 
 def test_rechecks_eligibility_before_each_user() -> None:
@@ -162,7 +168,7 @@ def test_rechecks_eligibility_before_each_user() -> None:
     )
 
     assert runner.served == ["b"]
-    assert result["users"]["skipped"] == 1
+    assert users_of(result)["skipped"] == 1
 
 
 def test_unavailable_calendar_runs_nobody() -> None:
