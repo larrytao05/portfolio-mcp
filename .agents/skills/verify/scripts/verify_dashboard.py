@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from contextlib import suppress
 from pathlib import Path
@@ -21,6 +22,8 @@ RUNS = Path(tempfile.gettempdir()) / "portfolio-fixture-verification"
 EVIDENCE = ROOT / ".audit" / "verification-evidence"
 PAPER_KEYS = ("ALPACA_PAPER_API_KEY", "ALPACA_PAPER_SECRET_KEY")
 PAPER_LIMITS = {"max_order_shares": "1", "max_order_notional_usd": "500"}
+SIMULATED = "simulated-clerk"
+SIM_TOKEN_A = "sim:sim_user_a:doctor"
 
 
 def tool_environment():
@@ -28,14 +31,14 @@ def tool_environment():
     return {key: os.environ[key] for key in safe if key in os.environ}
 
 
-def environment(run_dir, *, paper_credentials=None):
+def environment(run_dir, *, paper_credentials=None, database="portfolio.sqlite"):
     env = tool_environment()
     env.update(
         PORTFOLIO_PROVIDER="fixture",
         MARKET_DATA_PROVIDER="fixture",
         EXECUTION_PROVIDER="fixture",
         SCHWAB_EXECUTION_ENABLED="false",
-        PORTFOLIO_DATABASE_URL=f"sqlite:///{run_dir / 'portfolio.sqlite'}",
+        PORTFOLIO_DATABASE_URL=f"sqlite:///{run_dir / database}",
         PORTFOLIO_FIXTURE_IDENTITY="1",
         PYTHONPATH=str(ROOT),
         PYTHONUNBUFFERED="1",
@@ -84,13 +87,20 @@ def load(run_dir):
         state["root"] != str(ROOT)
         or state["run_dir"] != str(run_dir)
         or state["evidence_dir"] != str(EVIDENCE / run_dir.name)
-        or state["mode"] not in {"fixture", "paper"}
+        or state["mode"] not in {"fixture", "paper", SIMULATED}
     ):
         raise ValueError("Run state does not match this checkout.")
-    for key in ("api_port", "dashboard_port"):
+    for key in ports(state).values():
         if type(state[key]) is not int or not 1024 <= state[key] <= 65535:
             raise ValueError("Invalid verification port.")
     return state
+
+
+def ports(state):
+    names = {"api": "api_port", "dashboard": "dashboard_port"}
+    if state["mode"] == SIMULATED:
+        names.update(api_b="api_b_port", sim_proxy="proxy_port")
+    return names
 
 
 def stop(state):
@@ -115,8 +125,10 @@ def stop(state):
                 pass
 
 
-def get(url):
-    with urllib.request.urlopen(url, timeout=2) as response:
+def get(url, token=None):
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=2) as response:
         return response.read()
 
 
@@ -193,12 +205,11 @@ def prepare_paper(api, paper_credentials):
 
 
 def doctor(state, *, before_setup=False):
-    if len(state["processes"]) != 2:
-        raise RuntimeError("Two verification service processes must be recorded.")
-    for name, port in (
-        ("api", state["api_port"]),
-        ("dashboard", state["dashboard_port"]),
-    ):
+    names = ports(state)
+    if sorted(item["name"] for item in state["processes"]) != sorted(names):
+        raise RuntimeError("Unexpected verification service processes recorded.")
+    for name, key in names.items():
+        port = state[key]
         process = next(item for item in state["processes"] if item["name"] == name)
         if not process["stamp"] or stamp(process["pid"]) != process["stamp"]:
             raise RuntimeError(f"The {name} process is not running.")
@@ -218,9 +229,22 @@ def doctor(state, *, before_setup=False):
         raise RuntimeError("API health failed.")
     if b"Portfolio Dashboard" not in get(web):
         raise RuntimeError("Unexpected dashboard page.")
-    if json.loads(get(f"{api}/api/accounts")) != json.loads(get(f"{web}/api/accounts")):
+    token = SIM_TOKEN_A if state["mode"] == SIMULATED else None
+    if json.loads(get(f"{api}/api/accounts")) != json.loads(
+        get(f"{web}/api/accounts", token)
+    ):
         raise RuntimeError("Dashboard proxy targets a different API.")
-    json.loads(get(f"{web}/api/overview"))["overview"]["status"]
+    json.loads(get(f"{web}/api/overview", token))["overview"]["status"]
+    if state["mode"] == SIMULATED:
+        api_b = f"http://127.0.0.1:{state['api_b_port']}"
+        if json.loads(get(f"{api_b}/api/health")) != {"status": "ok"}:
+            raise RuntimeError("User B API health failed.")
+        try:
+            get(f"{web}/api/accounts")
+            raise RuntimeError("The session proxy served a caller without a session.")
+        except urllib.error.HTTPError as error:
+            if error.code != 401:
+                raise
     settings = json.loads(get(f"{api}/api/trading/settings"))["settings"]
     if state["mode"] == "paper" and not before_setup:
         if (
@@ -237,7 +261,7 @@ def doctor(state, *, before_setup=False):
     return api
 
 
-def vite_config(run_dir, api_port):
+def vite_config(run_dir, api_port, *, simulated=False):
     config = {
         "root": str(ROOT / "dashboard"),
         "envDir": str(run_dir),
@@ -245,6 +269,12 @@ def vite_config(run_dir, api_port):
         "cacheDir": str(run_dir / "vite-cache"),
         "server": {"proxy": {"/api": f"http://127.0.0.1:{api_port}"}},
     }
+    if simulated:
+        simulated_clerk = ROOT / "dashboard/src/testing/simulatedClerk.tsx"
+        config["resolve"] = {"alias": {"@clerk/react": str(simulated_clerk)}}
+        config["define"] = {
+            "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": json.dumps("pk_simulated")
+        }
     package = json.dumps(str(ROOT / "dashboard/package.json"))
     path = run_dir / "vite.config.mjs"
     path.write_text(
@@ -266,7 +296,7 @@ def cleanup(state):
     print(f"Scratch removed; evidence remains at {state['evidence_dir']}")
 
 
-def start(history, paper_credentials=None):
+def start(history, paper_credentials=None, simulated=False):
     paper = paper_credentials is not None
     python = ROOT / ".venv/bin/python"
     vite = ROOT / "dashboard/node_modules/vite/bin/vite.js"
@@ -282,7 +312,7 @@ def start(history, paper_credentials=None):
         "root": str(ROOT),
         "run_dir": str(run_dir),
         "evidence_dir": str(evidence_dir),
-        "mode": "paper" if paper else "fixture",
+        "mode": "paper" if paper else SIMULATED if simulated else "fixture",
         "history_seeded": history,
         "processes": [],
     }
@@ -294,6 +324,13 @@ def start(history, paper_credentials=None):
         state["dashboard_port"] = free_port()
         while state["dashboard_port"] == state["api_port"]:
             state["dashboard_port"] = free_port()
+        if simulated:
+            taken = {state["api_port"], state["dashboard_port"]}
+            for key in ("api_b_port", "proxy_port"):
+                state[key] = free_port()
+                while state[key] in taken:
+                    state[key] = free_port()
+                taken.add(state[key])
         if history:
             subprocess.run(
                 [
@@ -305,22 +342,42 @@ def start(history, paper_credentials=None):
                 cwd=ROOT,
                 check=True,
             )
-        config = vite_config(run_dir, state["api_port"])
-        commands = [
-            (
-                "api",
-                [
-                    str(python),
-                    "-m",
-                    "uvicorn",
-                    "api_main:app",
-                    "--host",
-                    "127.0.0.1",
-                    "--port",
-                    str(state["api_port"]),
-                    "--no-access-log",
-                ],
-            ),
+        config = vite_config(
+            run_dir,
+            state["proxy_port" if simulated else "api_port"],
+            simulated=simulated,
+        )
+
+        def uvicorn(port):
+            return [
+                str(python),
+                "-m",
+                "uvicorn",
+                "api_main:app",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+                "--no-access-log",
+            ]
+
+        commands = [("api", uvicorn(state["api_port"]))]
+        if simulated:
+            commands += [
+                ("api_b", uvicorn(state["api_b_port"])),
+                (
+                    "sim_proxy",
+                    [
+                        str(python),
+                        str(Path(__file__).with_name("sim_session_proxy.py")),
+                        str(state["proxy_port"]),
+                        str(run_dir / "sim-requests.log"),
+                        str(state["api_port"]),
+                        str(state["api_b_port"]),
+                    ],
+                ),
+            ]
+        commands += [
             (
                 "dashboard",
                 [
@@ -341,7 +398,13 @@ def start(history, paper_credentials=None):
                 process = subprocess.Popen(
                     command,
                     cwd=run_dir if name == "dashboard" else ROOT,
-                    env=api_environment if name == "api" else environment(run_dir),
+                    env=(
+                        api_environment
+                        if name == "api"
+                        else environment(run_dir, database="portfolio-b.sqlite")
+                        if name == "api_b"
+                        else environment(run_dir)
+                    ),
                     stdin=subprocess.DEVNULL,
                     stdout=log,
                     stderr=subprocess.STDOUT,
@@ -369,6 +432,9 @@ def start(history, paper_credentials=None):
             prepare_paper(api, paper_credentials)
             doctor(state)
         print(f"DASHBOARD_URL=http://127.0.0.1:{state['dashboard_port']}")
+        if simulated:
+            print(f"SIM_PROXY_URL=http://127.0.0.1:{state['proxy_port']}")
+            print(f"SIM_REQUEST_LOG={run_dir / 'sim-requests.log'}")
         print(
             "Ready: Alpaca PAPER only, trading permitted for up to one share and $500."
             if paper
@@ -392,6 +458,7 @@ def main():
     mode = launch.add_mutually_exclusive_group()
     mode.add_argument("--history", action="store_true")
     mode.add_argument("--paper", action="store_true")
+    mode.add_argument("--simulated-clerk", action="store_true")
     for action in ("doctor", "cleanup"):
         commands.add_parser(action).add_argument("run_dir", type=Path)
     paper_credentials = None
@@ -404,7 +471,7 @@ def main():
             with suppress(KeyError):
                 del os.environ[name]
     if args.action == "start":
-        start(args.history, paper_credentials)
+        start(args.history, paper_credentials, args.simulated_clerk)
     elif args.action == "doctor":
         doctor(load(args.run_dir))
         print("Doctor passed: processes, port ownership, API, proxy and safeguards.")

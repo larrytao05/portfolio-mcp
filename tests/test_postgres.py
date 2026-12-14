@@ -8,6 +8,7 @@ from portfolio_mcp.bootstrap import create_database_url
 from portfolio_mcp.database import Database, resolve_database_url
 from portfolio_mcp.provider import ProviderConfigurationError
 from tests.conftest import POSTGRES_URL
+from tests.tenant_support import owner_database
 
 postgres_only = pytest.mark.skipif(
     not POSTGRES_URL, reason="needs PORTFOLIO_TEST_POSTGRES_URL"
@@ -15,9 +16,9 @@ postgres_only = pytest.mark.skipif(
 
 _INSERT_EVENT = text(
     "INSERT INTO order_events (event_id, draft_id, event_type, actor, "
-    "details_schema_version, details_json, deduplication_key, occurred_at) "
-    "VALUES (:event_id, :draft_id, 'draft_created', 'system', 1, '{}', "
-    ":event_id, '2026-09-12T20:00:00.000000Z')"
+    "details_schema_version, details_json, deduplication_key, occurred_at, "
+    "user_id) VALUES (:event_id, :draft_id, 'draft_created', 'system', 1, '{}', "
+    ":event_id, '2026-09-12T20:00:00.000000Z', :user_id)"
 )
 
 
@@ -56,11 +57,14 @@ def test_hosted_app_never_falls_back_to_a_local_sqlite_file() -> None:
 
 @postgres_only
 def test_postgres_order_events_are_append_only_and_reference_checked(tmp_path) -> None:
-    database = Database(f"sqlite:///{tmp_path / 'events.db'}")
+    database = owner_database(f"sqlite:///{tmp_path / 'events.db'}")
+    owner = database.user_id
     assert database.engine.dialect.name == "postgresql"
     event_id = str(uuid4())
     with database.sessions.begin() as session:
-        session.execute(_INSERT_EVENT, {"event_id": event_id, "draft_id": None})
+        session.execute(
+            _INSERT_EVENT, {"event_id": event_id, "draft_id": None, "user_id": owner}
+        )
 
     for statement in (
         "UPDATE order_events SET code = 'changed'",
@@ -72,7 +76,8 @@ def test_postgres_order_events_are_append_only_and_reference_checked(tmp_path) -
     with pytest.raises(IntegrityError, match="invalid order event draft reference"):
         with database.sessions.begin() as session:
             session.execute(
-                _INSERT_EVENT, {"event_id": str(uuid4()), "draft_id": str(uuid4())}
+                _INSERT_EVENT,
+                {"event_id": str(uuid4()), "draft_id": str(uuid4()), "user_id": owner},
             )
     with database.sessions() as session:
         assert session.scalar(text("SELECT count(*) FROM order_events")) == 1

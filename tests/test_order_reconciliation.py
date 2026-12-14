@@ -28,7 +28,7 @@ from portfolio_mcp.reconciliation_store import finish_order_reconciliation
 from portfolio_mcp.tenancy import ScopedDatabase
 from portfolio_mcp.trading_safety import TradingGuard, TradingSettingsService
 from portfolio_mcp.trading_service import OrderDraftService
-from tests.tenant_support import owner_database
+from tests.tenant_support import owner_database, user_database
 
 
 async def create_limit_draft(database: ScopedDatabase, now: datetime):
@@ -686,3 +686,32 @@ async def test_fixture_reader_cannot_reconcile_live_route_even_with_colliding_or
     assert result.state == OrderState.UNKNOWN
     assert result.result_code == "provider_error"
     assert reader.invocations == []
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_gates_are_kept_per_user(tmp_path) -> None:
+    from sqlalchemy import select
+
+    from portfolio_mcp.reconciliation_store import claim_order_reconciliation
+    from portfolio_mcp.schema import ReconciliationGateRecord
+
+    now = datetime(2026, 9, 12, 20, 0, tzinfo=UTC)
+    database_url = f"sqlite:///{tmp_path / 'portfolio.db'}"
+    owner = owner_database(database_url)
+    other = user_database(database_url, "user-b")
+    order = await create_unknown_order(owner, now)
+    interval = timedelta(seconds=30)
+
+    with pytest.raises(ValueError, match="Order not found"):
+        claim_order_reconciliation(
+            other, order.id, attempt_at=now, minimum_interval=interval
+        )
+    claim = claim_order_reconciliation(
+        owner, order.id, attempt_at=now, minimum_interval=interval
+    )
+    assert claim is not None
+    with owner.sessions() as session:
+        gates = session.scalars(select(ReconciliationGateRecord)).all()
+    assert [gate.user_id for gate in gates] == [owner.user_id]
+    with other.sessions() as session:
+        assert session.scalars(select(ReconciliationGateRecord)).all() == []

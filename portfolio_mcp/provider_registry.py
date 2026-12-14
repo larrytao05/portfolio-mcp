@@ -155,12 +155,7 @@ class ProviderRegistry:
         result: list[AccountCapabilities] = []
         for account_id in account_ids:
             route = await self._verified_route(account_id)
-            try:
-                result.append(await self._route_capabilities(route))
-            except ProviderError:
-                if route.provider_route != "alpaca":
-                    raise
-                result.append(_unknown_capabilities(route))
+            result.append(await self._route_capabilities(route))
         return result
 
     async def _route_capabilities(self, route: AccountRoute) -> AccountCapabilities:

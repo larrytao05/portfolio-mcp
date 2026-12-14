@@ -66,6 +66,12 @@ const ACCESS_STATES: Record<string, AccessState> = {
   },
 };
 
+function discard(queryClient: QueryClient) {
+  void queryClient.cancelQueries();
+  queryClient.getMutationCache().clear();
+  queryClient.clear();
+}
+
 function sessionQueryClient() {
   return new QueryClient({
     defaultOptions: {
@@ -93,8 +99,7 @@ export function ClerkGate({ children }: { children: ReactNode }) {
 
   useEffect(
     () => () => {
-      void queryClient?.cancelQueries();
-      queryClient?.clear();
+      if (queryClient !== null) discard(queryClient);
     },
     [queryClient],
   );
@@ -124,17 +129,20 @@ export function ClerkGate({ children }: { children: ReactNode }) {
 function AdmittedSession({ children }: { children: ReactNode }) {
   const { signOut } = useAuth();
   const queryClient = useQueryClient();
-  const [rejected, setRejected] = useState(false);
+  const [rejected, setRejected] = useState<string | null>(null);
   const session = useQuery({
     queryKey: SESSION_KEY,
     queryFn: getOwnerSession,
     retry: false,
+    enabled: rejected === null,
   });
 
   useEffect(() => {
-    const reject = () => {
-      void queryClient.cancelQueries();
-      setRejected(true);
+    const reject = (event: Event) => {
+      setSessionTokenGetter(null);
+      discard(queryClient);
+      const code = event instanceof CustomEvent ? event.detail : undefined;
+      setRejected(typeof code === "string" ? code : "invalid_session");
     };
     window.addEventListener(SESSION_REJECTED_EVENT, reject);
     return () => window.removeEventListener(SESSION_REJECTED_EVENT, reject);
@@ -151,11 +159,11 @@ function AdmittedSession({ children }: { children: ReactNode }) {
       {signOutButton}
     </div>
   );
-  if (rejected) {
+  if (rejected !== null) {
     return (
       <main className="owner-gate">
         <h1>Portfolio Dashboard</h1>
-        <p role="alert">Your session ended. Sign in again to continue.</p>
+        <p role="alert">{rejectionMessage(rejected)}</p>
         {actions()}
       </main>
     );
@@ -204,4 +212,10 @@ function AdmittedSession({ children }: { children: ReactNode }) {
   return (
     <AccountSlot.Provider value={<UserButton />}>{children}</AccountSlot.Provider>
   );
+}
+
+function rejectionMessage(code: string) {
+  if (code === "not_invited") return "This account has not been invited to the dashboard.";
+  if (code === "owner_binding_missing") return "Sign-in is not configured for this dashboard yet.";
+  return "Your session ended. Sign in again to continue.";
 }

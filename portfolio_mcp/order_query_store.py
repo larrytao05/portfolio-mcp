@@ -125,7 +125,7 @@ def list_orders(
         start_date=start_date,
         end_date=end_date,
     )
-    filter_digest = order_list_filter_digest(filters, limit)
+    filter_digest = order_list_filter_digest(filters, limit, db.user_id)
     if after is not None:
         require_aware_utc(after.created_at)
     if after is not None and after.filter_digest != filter_digest:
@@ -213,7 +213,7 @@ def list_order_events(
         start_date=start_date,
         end_date=end_date,
     )
-    filter_digest = order_audit_filter_digest(filters, limit)
+    filter_digest = order_audit_filter_digest(filters, limit, db.user_id)
     if after is not None:
         require_aware_utc(after.occurred_at)
     if order_id is not None and draft_id is not None:
