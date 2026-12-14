@@ -89,24 +89,13 @@ def create_database_url(environment: Mapping[str, str] | None = None) -> str:
 def create_dashboard_providers(
     environment: Mapping[str, str] | None = None,
 ) -> dict[str, PortfolioProvider]:
-    from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
-
     source = os.environ if environment is None else environment
     if source.get("PORTFOLIO_PROVIDER") == "fixture":
         return {"fixture": FixturePortfolioProvider()}
+    # Alpaca accounts come only from each user's own linked paper keys.
     if source.get("PORTFOLIO_PROVIDER") == "alpaca":
-        return {
-            "alpaca": AlpacaPortfolioProvider(
-                AlpacaMarketDataSettings.from_environment(source)
-            )
-        }
+        return {}
     providers: dict[str, PortfolioProvider] = {}
-    try:
-        providers["alpaca"] = AlpacaPortfolioProvider(
-            AlpacaMarketDataSettings.from_environment(source)
-        )
-    except ProviderConfigurationError:
-        pass
     try:
         providers["snaptrade"] = SnapTradeProvider(
             SnapTradeSettings.from_environment(source)

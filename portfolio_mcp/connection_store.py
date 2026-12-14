@@ -450,7 +450,7 @@ class ConnectionStore:
                     )
             except IntegrityError:
                 raise CredentialConflictError(
-                    "This Alpaca paper account is already linked to another login"
+                    "This Alpaca paper account cannot be linked"
                 ) from None
         route = self.account_route(account_id)
         assert route is not None
@@ -510,7 +510,7 @@ class ConnectionStore:
                     account_id = routes[0].account_id
             except IntegrityError:
                 raise CredentialConflictError(
-                    "This Alpaca paper account is already linked to another login"
+                    "This Alpaca paper account cannot be linked"
                 ) from None
         return self.account_route(account_id)
 

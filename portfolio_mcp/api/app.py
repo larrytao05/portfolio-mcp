@@ -28,7 +28,6 @@ from portfolio_mcp.alpaca_paper_link import (
     parse_paper_credentials,
     validate_paper_credentials,
 )
-from portfolio_mcp.alpaca_portfolio import AlpacaPortfolioProvider
 from portfolio_mcp.alpaca_trading_policy import AlpacaTradingPolicy
 from portfolio_mcp.api.services import UserServices, bind_request, current_services
 from portfolio_mcp.auth import (
@@ -87,6 +86,7 @@ from portfolio_mcp.mandates import MandateService
 from portfolio_mcp.market_calendar import (
     AlpacaMarketCalendar,
     MarketCalendar,
+    UnavailableMarketCalendar,
     WeekdayMarketCalendar,
 )
 from portfolio_mcp.mcp_authorization import McpAuthorizationService
@@ -337,6 +337,14 @@ class UpdateTradingSettingsRequest(BaseModel):
     pilot_only: StrictBool | None = None
 
 
+def default_market_calendar(market_data: MarketDataProvider) -> MarketCalendar:
+    if isinstance(market_data, AlpacaMarketDataProvider):
+        return AlpacaMarketCalendar(market_data)
+    if isinstance(market_data, FixtureMarketDataProvider):
+        return WeekdayMarketCalendar()
+    return UnavailableMarketCalendar()
+
+
 def create_app(
     provider: PortfolioProvider,
     *,
@@ -407,12 +415,7 @@ def create_app(
         if execution_provider is not None
         else FixtureExecutionProvider(clock=service_clock)
     )
-    owner_alpaca = sources.get("alpaca")
-    calendar = market_calendar or (
-        AlpacaMarketCalendar(owner_alpaca)
-        if isinstance(owner_alpaca, AlpacaPortfolioProvider)
-        else WeekdayMarketCalendar()
-    )
+    calendar = market_calendar or default_market_calendar(market_data)
     # Schedules may also run a saved rule set through the one rules engine.
     job_strategies = {**strategies, RULES_STRATEGY: RulesStrategy}
     recover_on_reads = submission_service is None
