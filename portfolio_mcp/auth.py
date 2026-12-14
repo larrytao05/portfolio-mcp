@@ -314,7 +314,8 @@ def install_auth(
             return _error(
                 403, "bot_token_forbidden", "Bot tokens cannot call this endpoint"
             )
-        if not policy.admits(users.get(token.user_id)):
+        owner = users.get(token.user_id) if token.user_id else None
+        if not policy.admits(owner):
             bot_tokens.record_call(token, method, path, route, "denied", 403)
             return _error(403, "account_disabled", "The bot's owner is not admitted")
         request.state.bot_token = token

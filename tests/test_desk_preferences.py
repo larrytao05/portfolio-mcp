@@ -115,23 +115,19 @@ def test_scheduler_sees_only_enabled_admitted_opted_in_users(desk) -> None:
     _, _, a, b, url = desk
     database = Database(url)
     users = UserStore(database)
-    store = DeskPreferenceStore(database)
-    for user_id in (a, b):
-        store.save(
-            user_id,
+
+    def opt_in(user_id: str) -> None:
+        DeskPreferenceStore(database.for_user(user_id)).save(
             automation_enabled=True,
             email_alerts_enabled=False,
             verified_destination_ref=None,
             version=0,
         )
+
+    for user_id in (a, b):
+        opt_in(user_id)
     signup = users.admit_open(ISSUER, "user_open").id
-    store.save(
-        signup,
-        automation_enabled=True,
-        email_alerts_enabled=False,
-        verified_destination_ref=None,
-        version=0,
-    )
+    opt_in(signup)
 
     invited = EligibleDeskUsers(database, AdmissionPolicy("invited"))
     assert list(invited.eligible()) == sorted([a, b])
@@ -145,8 +141,7 @@ def test_scheduler_sees_only_enabled_admitted_opted_in_users(desk) -> None:
     assert not invited.still_eligible(b)
 
     with pytest.raises(PreferenceConflictError):
-        store.save(
-            a,
+        DeskPreferenceStore(database.for_user(a)).save(
             automation_enabled=False,
             email_alerts_enabled=False,
             verified_destination_ref=None,

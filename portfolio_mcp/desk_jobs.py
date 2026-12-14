@@ -11,14 +11,15 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from portfolio_mcp.auth import Principal, require_browser
 from portfolio_mcp.backtest.engine import BacktestError, Strategy, decide
 from portfolio_mcp.backtest.rules import RULES_STRATEGY
 from portfolio_mcp.backtest.runs import load_history
@@ -767,29 +768,20 @@ class StrategyScheduleRequest(BaseModel):
 def register_desk_job_routes(
     app: FastAPI,
     services: Callable[[], "UserServices"],
-    owner_services: Callable[[], "UserServices | None"],
+    dispatch: Callable[[], Awaitable[Detail]],
 ) -> None:
-    # The scheduler calls GET with the cron secret; the owner may trigger POST.
-    # The cron secret is not the owner: GET reports job names and statuses only.
+    # The scheduler calls GET with the cron secret: it names no user and gets
+    # back only aggregate counts. A signed-in user may run their own desk by POST.
     @app.get(CRON_ROUTE)
-    async def cron_tick() -> Detail:
-        # Until each user has their own schedule, the scheduler runs only the owner.
-        owner = owner_services()
-        if owner is None:
-            return {"status": "owner_unbound", "ran": []}
-        result = await owner.scheduler.tick()
-        ran = [
-            {"job": run["job"], "key": run["key"], "status": run["status"]}
-            for run in result["ran"]  # type: ignore[union-attr]
-        ]
-        return {**result, "ran": ran}
+    async def cron_tick(request: Request) -> Detail:
+        principal = getattr(request.state, "principal", None)
+        if principal is None or principal.kind != "scheduler":
+            raise HTTPException(status_code=403, detail="Only the scheduler may tick")
+        return await dispatch()
 
     @app.post(CRON_ROUTE)
-    async def tick() -> Detail:
-        user = services()
-        if not user.db.is_legacy_owner:
-            raise HTTPException(status_code=403, detail="Scheduled jobs are owner-only")
-        return await user.scheduler.tick()
+    async def tick(_: Annotated[Principal, Depends(require_browser)]) -> Detail:
+        return await services().scheduler.tick()
 
     @app.get("/api/jobs/runs")
     async def job_runs(trading_date: date | None = None) -> Detail:

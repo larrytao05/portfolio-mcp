@@ -178,3 +178,33 @@ def contact_directory_from_environment(
     source = os.environ if environment is None else environment
     secret = source.get("CLERK_SECRET_KEY")
     return ClerkContactDirectory(secret) if secret else None
+
+
+class AlertSuppressedError(Exception):
+    pass
+
+
+class VerifiedEmailSender:
+    """Sends to the user's verified primary address, only while it is unchanged."""
+
+    channel = "email"
+
+    def __init__(
+        self,
+        transport: MailTransport,
+        directory: ContactDirectory,
+        subject: str,
+        reference: str,
+    ) -> None:
+        self._transport = transport
+        self._directory = directory
+        self._subject = subject
+        self._reference = reference
+
+    async def send(self, title: str, body: str) -> None:
+        contact = await confirmed_contact(
+            self._directory, self._subject, self._reference
+        )
+        if contact is None:
+            raise AlertSuppressedError("The verified alert address is not current")
+        await self._transport.send(contact.address, title, body)

@@ -3,6 +3,10 @@ import os
 import uvicorn
 from fastapi import FastAPI
 
+from portfolio_mcp.alert_recipients import (
+    contact_directory_from_environment,
+    mail_transport_from_environment,
+)
 from portfolio_mcp.alpaca_daily_bars import AlpacaDailyBarProvider
 from portfolio_mcp.api import create_app
 from portfolio_mcp.auth import (
@@ -52,6 +56,8 @@ def build_app() -> FastAPI:
             daily_bar_provider=daily_bars,
             cron_secret=os.environ.get("CRON_SECRET") or None,
             alert_sender=alert_sender_from_environment(),
+            contact_directory=contact_directory_from_environment(),
+            mail_transport=mail_transport_from_environment(),
             clerk=ClerkVerifier(clerk_settings) if clerk_settings else None,
             fixture_identity=os.environ.get("PORTFOLIO_FIXTURE_IDENTITY") == "1",
         )

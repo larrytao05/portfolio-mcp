@@ -13,15 +13,17 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 
 from portfolio_mcp.account_order_reader import AccountOrderReader
+from portfolio_mcp.admission import AdmissionPolicy
+from portfolio_mcp.alert_recipients import (
+    ContactDirectory,
+    MailTransport,
+    VerifiedEmailSender,
+)
 from portfolio_mcp.alpaca_connections import (
     PaperConnectionResolver,
     PaperProviderFactory,
     credential_binding,
     paper_provider,
-)
-from portfolio_mcp.alert_recipients import (
-    ContactDirectory,
-    contact_directory_from_environment,
 )
 from portfolio_mcp.alpaca_market_data import AlpacaMarketDataProvider
 from portfolio_mcp.alpaca_paper_link import (
@@ -70,12 +72,16 @@ from portfolio_mcp.credential_crypto import (
 )
 from portfolio_mcp.database import Database
 from portfolio_mcp.desk_alerts import AlertSender, DeskAlerts
+from portfolio_mcp.desk_dispatch import DeskDispatcher, MarketDay, MayStart
 from portfolio_mcp.desk_jobs import (
     DeskJobStore,
     DeskScheduler,
     register_desk_job_routes,
 )
 from portfolio_mcp.desk_preferences import (
+    DispatchCursorStore,
+    EligibleDeskUsers,
+    preferences_for,
     register_desk_preference_routes,
 )
 from portfolio_mcp.desk_views import register_desk_view_routes
@@ -379,6 +385,8 @@ def create_app(
     | None = None,
     paper_provider_factory: PaperProviderFactory = paper_provider,
     contact_directory: ContactDirectory | None = None,
+    mail_transport: MailTransport | None = None,
+    admission: AdmissionPolicy | None = None,
 ) -> FastAPI:
     if fixture_identity and os.environ.get("VERCEL"):
         raise AuthConfigurationError("Fixture identity is refused when hosted")
@@ -391,6 +399,7 @@ def create_app(
         except CredentialUnavailableError:
             cipher = None
     validate_paper = paper_validator or validate_paper_credentials
+    policy = admission or AdmissionPolicy.from_environment()
     database = Database(database_url, service_clock)
     users = UserStore(database)
     if fixture_identity:
@@ -427,6 +436,22 @@ def create_app(
     # Schedules may also run a saved rule set through the one rules engine.
     job_strategies = {**strategies, RULES_STRATEGY: RulesStrategy}
     recover_on_reads = submission_service is None
+
+    def alert_sender_for(db: ScopedDatabase) -> AlertSender | None:
+        # The deployment's own channel stays the owner's; everyone else gets
+        # only their verified sign-in address, and only after opting in.
+        if db.is_legacy_owner and alert_sender is not None:
+            return alert_sender
+        if mail_transport is None or contact_directory is None:
+            return None
+        preferences = preferences_for(database, db.user_id)
+        reference = preferences.verified_destination_ref
+        user = users.get(db.user_id)
+        if not preferences.email_alerts_enabled or reference is None or user is None:
+            return None
+        return VerifiedEmailSender(
+            mail_transport, contact_directory, user.subject, reference
+        )
 
     def build_services(db: ScopedDatabase) -> UserServices:
         # Server-configured providers and the Schwab link belong to the desk
@@ -620,7 +645,7 @@ def create_app(
             db, mandates, market_data, drafts, submission, service_clock
         )
         desk_jobs = DeskJobStore(db, job_strategies)
-        alerts = DeskAlerts(db, alert_sender if owner else None)
+        alerts = DeskAlerts(db, alert_sender_for(db))
         scheduler = DeskScheduler(
             db,
             desk_jobs,
@@ -667,11 +692,21 @@ def create_app(
     def services_for(user_id: str) -> UserServices:
         return build_services(database.for_user(user_id))
 
-    def owner_services() -> UserServices | None:
-        owner = users.legacy_owner()
-        if owner is None or not owner.enabled:
-            return None
-        return services_for(owner.id)
+    async def run_user(
+        user_id: str, day: MarketDay, now: datetime, may_start: MayStart
+    ) -> list[tuple[str, str]]:
+        result = await services_for(user_id).scheduler.tick()
+        ran = result.get("ran")
+        runs = ran if isinstance(ran, list) else []
+        return [(str(run["job"]), str(run["status"])) for run in runs]
+
+    dispatcher = DeskDispatcher(
+        calendar=calendar,
+        clock=service_clock,
+        users=EligibleDeskUsers(database, policy),
+        cursor=DispatchCursorStore(database),
+        run_user=run_user,
+    )
 
     if recover_on_reads:
         for user_id in users.enabled_ids():
@@ -718,18 +753,19 @@ def create_app(
         owner_token=owner_token,
         cron_secret=cron_secret,
         clerk=clerk,
+        admission=policy,
     )
     register_bot_token_routes(app, lambda: svc().bots)
     register_desk_preference_routes(
         app,
         lambda: svc().db,
         users,
-        contact_directory or contact_directory_from_environment(),
+        contact_directory,
     )
     register_memo_routes(app, lambda: svc().memos)
     install_owner_login(app, owner_login, clerk_enabled=clerk is not None)
     register_mandate_routes(app, svc)
-    register_desk_job_routes(app, svc, owner_services)
+    register_desk_job_routes(app, svc, dispatcher.tick)
     register_desk_view_routes(app, svc, strategies)
 
     @app.post("/api/connections/snaptrade/portal")
