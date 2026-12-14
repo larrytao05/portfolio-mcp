@@ -154,11 +154,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     store = UserStore(Database(create_database_url()))
     if args.command == "bind-owner":
-        issuer = (args.issuer or "").rstrip("/")
-        if not issuer.startswith("https://") or not args.subject:
+        issuer = (args.issuer or "").strip().rstrip("/")
+        subject = (args.subject or "").strip()
+        if not issuer.startswith("https://") or not subject:
             parser.exit(1, "An https --issuer and a --subject are required\n")
         try:
-            owner = store.bind_owner(issuer, args.subject)
+            owner = store.bind_owner(issuer, subject)
         except OwnerBindingError as error:
             parser.exit(1, f"{error}\n")
         state = "verified" if owner.verified_at else "pending first sign-in"
