@@ -1,8 +1,12 @@
 """The 0030 ownership migration on empty and populated desks, on either database."""
 
+import os
 import uuid
+from datetime import date
+from decimal import Decimal
 
 import pytest
+import sqlalchemy as sa
 from alembic.config import Config
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
@@ -16,19 +20,32 @@ BEFORE = "20261213_0028"
 USERS = "20261214_0029"
 STAMP = "2026-01-01T00:00:00.000000Z"
 ISSUER = "https://clerk.example"
-HISTORY = (
-    "SELECT event_id, draft_id, event_type, actor, details_json, "
-    "deduplication_key, occurred_at FROM order_events ORDER BY event_id",
-    "SELECT account_id, broker_order_id, kind, state, occurred_at "
-    "FROM imported_cancellation_events ORDER BY id",
-    "SELECT account_id, broker_order_id, state FROM cancellation_attempts",
-    "SELECT id, label, is_stale FROM accounts ORDER BY id",
+SEEDED = (
+    "accounts",
+    "order_drafts",
+    "orders",
+    "order_events",
+    "order_authorizations",
+    "cancellation_requests",
+    "cancellation_attempts",
+    "imported_cancellation_events",
+    "bot_tokens",
+    "bot_token_calls",
+    "strategy_revisions",
+    "strategy_mandates",
+    "mandate_orders",
+    "pilot_schedules",
+    "desk_job_runs",
+    "desk_alerts",
 )
 
 
 def _engine(tmp_path) -> Engine:  # type: ignore[no-untyped-def]
     url = database.resolve_database_url(f"sqlite:///{tmp_path / 'desk.sqlite'}")
-    return create_engine(url, poolclass=NullPool)
+    engine = create_engine(url, poolclass=NullPool)
+    postgres = bool(os.environ.get("PORTFOLIO_TEST_POSTGRES_URL"))
+    assert engine.dialect.name == ("postgresql" if postgres else "sqlite")
+    return engine
 
 
 def _migrate(engine: Engine, revision: str, *, down: bool = False) -> None:
@@ -38,43 +55,131 @@ def _migrate(engine: Engine, revision: str, *, down: bool = False) -> None:
         (command.downgrade if down else command.upgrade)(config, revision)
 
 
+def _synthetic(column: sa.Column) -> object:  # type: ignore[type-arg]
+    if column.name.endswith("_at"):
+        return STAMP
+    if isinstance(column.type, sa.Boolean):
+        return False
+    if isinstance(column.type, sa.Integer):
+        return 1
+    if isinstance(column.type, sa.Date):
+        return date(2026, 1, 2)
+    if isinstance(column.type, sa.Numeric):
+        return Decimal("1.50")
+    return "1.50"
+
+
+def _seed(connection, table: str, **values: object) -> None:  # type: ignore[no-untyped-def]
+    reflected = sa.Table(table, sa.MetaData(), autoload_with=connection)
+    for column in reflected.columns:
+        required = not column.nullable and column.server_default is None
+        serial = column.name == "id" and isinstance(column.type, sa.Integer)
+        if column.name not in values and required and not serial:
+            values[column.name] = _synthetic(column)
+    connection.execute(reflected.insert().values(**values))
+
+
+def _seed_desk(connection) -> None:  # type: ignore[no-untyped-def]
+    _seed(connection, "accounts", id="acct", label="Desk", currency="USD")
+    for draft in ("d-order", "d-pilot"):
+        _seed(
+            connection,
+            "order_drafts",
+            id=draft,
+            account_id="acct",
+            side="buy",
+            order_type="limit",
+            fingerprint=f"fp-{draft}",
+            quantity="10.250000",
+        )
+    _seed(
+        connection,
+        "orders",
+        id="o-1",
+        draft_id="d-order",
+        client_order_id="client-1",
+        account_id="acct",
+        state="SUBMITTED",
+        version=3,
+        quantity="10.250000",
+    )
+    for event_id, event_type, draft, order in (
+        ("ev-audit", "draft_created", None, None),
+        ("ev-draft", "draft_created", "d-order", None),
+        ("ev-order", "submission_started", "d-order", "o-1"),
+    ):
+        _seed(
+            connection,
+            "order_events",
+            event_id=event_id,
+            event_type=event_type,
+            actor="system",
+            draft_id=draft,
+            order_id=order,
+            account_id="acct" if draft else None,
+            details_json='{"amount": "10.50"}',
+            deduplication_key=event_id,
+        )
+    _seed(connection, "order_authorizations", id="oa-1", draft_id="d-order")
+    _seed(connection, "cancellation_requests", id="cr-1", order_id="o-1")
+    _seed(
+        connection,
+        "cancellation_attempts",
+        account_id="acct",
+        broker_order_id="b-1",
+        state="PENDING",
+    )
+    _seed(
+        connection,
+        "imported_cancellation_events",
+        account_id="acct",
+        broker_order_id="b-1",
+        kind="requested",
+        state="PENDING",
+    )
+    _seed(connection, "bot_tokens", id="t-1", role="macro", token_hash="hash-1")
+    _seed(connection, "bot_token_calls", token_id="t-1", outcome="allowed")
+    _seed(connection, "bot_token_calls", token_id=None, outcome="unknown_token")
+    for revision in (1, 2):
+        _seed(
+            connection, "strategy_revisions", strategy_id="momentum", revision=revision
+        )
+    _seed(
+        connection,
+        "strategy_mandates",
+        id="m-1",
+        strategy_id="momentum",
+        account_id="acct",
+        environment="paper",
+    )
+    _seed(connection, "mandate_orders", id="mo-1", draft_id="d-pilot", mandate_id="m-1")
+    # Spent pilots: one placed its draft, one was attempted without one.
+    for strategy, draft in (("momentum", "d-pilot"), ("meanrev", None)):
+        _seed(
+            connection,
+            "pilot_schedules",
+            strategy_id=strategy,
+            mandate_id="m-1",
+            attempted_at=STAMP,
+            draft_id=draft,
+        )
+    # A job claimed but never finished.
+    _seed(
+        connection,
+        "desk_job_runs",
+        job="close",
+        key="momentum",
+        status="running",
+        finished_at=None,
+    )
+    _seed(connection, "desk_alerts", job="close", key="momentum", code="late")
+
+
 def _populated(tmp_path) -> Engine:  # type: ignore[no-untyped-def]
     engine = _engine(tmp_path)
     _migrate(engine, BEFORE)
     with engine.begin() as connection:
-        connection.execute(
-            text(
-                "INSERT INTO accounts (id, provider, label, account_type, currency, "
-                "refreshed_at, is_stale) VALUES ('acct', 'fixture', 'Desk', "
-                "'Brokerage', 'USD', :at, :stale)"
-            ),
-            {"at": STAMP, "stale": False},
-        )
-        connection.execute(
-            text(
-                "INSERT INTO cancellation_attempts (account_id, broker_order_id, "
-                "state, created_at, updated_at) VALUES ('acct', 'b-1', 'PENDING', "
-                ":at, :at)"
-            ),
-            {"at": STAMP},
-        )
-        connection.execute(
-            text(
-                "INSERT INTO imported_cancellation_events (account_id, "
-                "broker_order_id, kind, state, occurred_at) VALUES ('acct', 'b-1', "
-                "'requested', 'PENDING', :at)"
-            ),
-            {"at": STAMP},
-        )
-        connection.execute(
-            text(
-                "INSERT INTO order_events (event_id, event_type, actor, "
-                "details_schema_version, details_json, deduplication_key, "
-                "occurred_at) VALUES ('ev-1', 'draft_created', 'system', 1, "
-                "'{\"amount\": \"10.50\"}', 'ev-1', :at)"
-            ),
-            {"at": STAMP},
-        )
+        _seed_desk(connection)
     _migrate(engine, USERS)
     return engine
 
@@ -120,11 +225,29 @@ def _revision(engine: Engine) -> str:
         ).scalar_one()
 
 
-def _history(engine: Engine) -> list[list[tuple[object, ...]]]:
+def _history(engine: Engine) -> dict[str, list[str]]:
+    """Every seeded row, without its owner, in a stable order."""
     with engine.connect() as connection:
-        return [
-            [tuple(row) for row in connection.execute(text(query))] for query in HISTORY
-        ]
+        return {
+            table: sorted(
+                repr(sorted((k, v) for k, v in row.items() if k != "user_id"))
+                for row in connection.execute(text(f"SELECT * FROM {table}"))
+                .mappings()
+                .all()
+            )
+            for table in SEEDED
+        }
+
+
+def _owners(engine: Engine, table: str) -> set[object]:
+    with engine.connect() as connection:
+        return set(connection.execute(text(f"SELECT user_id FROM {table}")).scalars())
+
+
+def _call_owners(engine: Engine) -> dict[object, object]:
+    with engine.connect() as connection:
+        query = text("SELECT token_id, user_id FROM bot_token_calls")
+        return {token: user for token, user in connection.execute(query)}
 
 
 def _assert_guards_armed(engine: Engine) -> None:
@@ -226,15 +349,12 @@ def test_backfill_preserves_history_and_rearms_owner_guards(
     _migrate(engine, "head")
 
     assert _history(engine) == history
+    for table in SEEDED:
+        if table != "bot_token_calls":
+            assert _owners(engine, table) == {owner}, table
+    # Calls by a known token follow it; unattributable calls stay unowned.
+    assert _call_owners(engine) == {"t-1": owner, None: None}
     with engine.connect() as connection:
-        for table in (
-            "accounts",
-            "cancellation_attempts",
-            "imported_cancellation_events",
-            "order_events",
-        ):
-            owners = connection.execute(text(f"SELECT user_id FROM {table}")).all()
-            assert owners == [(owner,)]
         if engine.dialect.name == "sqlite":
             assert connection.execute(text("PRAGMA foreign_key_check")).all() == []
     _assert_guards_armed(engine)
@@ -254,6 +374,7 @@ def test_backfill_preserves_history_and_rearms_owner_guards(
 
 def test_downgrade_refuses_to_merge_another_users_data(tmp_path, monkeypatch) -> None:
     engine = _populated(tmp_path)
+    history = _history(engine)
     owner = _add_user(engine, owner=True)
     other = _add_user(engine, owner=False)
     _authorize(monkeypatch, owner)
@@ -273,8 +394,7 @@ def test_downgrade_refuses_to_merge_another_users_data(tmp_path, monkeypatch) ->
     with engine.begin() as connection:
         connection.execute(text("DELETE FROM accounts WHERE id = 'acct-b'"))
     _migrate(engine, USERS, down=True)
-    with engine.connect() as connection:
-        assert connection.execute(text("SELECT id FROM accounts")).all() == [("acct",)]
+    assert _history(engine) == history
     _assert_guards_armed(engine)
     _migrate(engine, "head")
     assert _revision(engine) != USERS
