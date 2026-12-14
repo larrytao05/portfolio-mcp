@@ -25,6 +25,7 @@ from portfolio_mcp.auth import (  # noqa: E402
 )
 from portfolio_mcp.connection_store import ConnectionStore  # noqa: E402
 from portfolio_mcp.database import Database  # noqa: E402
+from portfolio_mcp.desk_preferences import DeskPreferenceStore  # noqa: E402
 from portfolio_mcp.execution import (  # noqa: E402
     FillSummary,
     FixtureExecutionProvider,
@@ -54,7 +55,6 @@ PREVIOUS = date(2026, 9, 10)
 ACCOUNT = "schwab-taxable-demo"
 CRON = {"Authorization": "Bearer replay-cron-secret"}
 EXPECTED_ORDER = [
-    "sync_bars",
     "refresh",
     "memo_check",
     "strategy:core",
@@ -184,6 +184,14 @@ class FakeBars:
         return result
 
 
+class ReplayBars(FakeBars):
+    """The rest of the universe is current, so the shared sync completes."""
+
+    def get_daily_bars(self, symbols, start, end):
+        self.last = {symbol: PREVIOUS for symbol in symbols} | FakeBars.last
+        return super().get_daily_bars(symbols, start, end)
+
+
 def mandate(symbol: str) -> dict:
     return {
         "account_id": ACCOUNT,
@@ -235,7 +243,7 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
             clerk=OwnerSession(owner_user.issuer, owner_user.subject),
             cron_secret="replay-cron-secret",
             market_calendar=AlpacaMarketCalendar(calendar),
-            daily_bar_provider=FakeBars(),
+            daily_bar_provider=ReplayBars(),
             strategies={"fixed_weights": FixedWeights, "crashing": Crashing},
             alert_sender=sender,
         )
@@ -244,6 +252,13 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
     routes = ConnectionStore(database)
     routes.save_connection("fixture", "fixture", "fixture", "fixture", True)
     routes.save_account_route(ACCOUNT, "fixture", ACCOUNT, trade_enabled=True)
+    # The owner's Desk automation opt-in (the replay desk uses a fixture route).
+    DeskPreferenceStore(database).save(
+        automation_enabled=True,
+        email_alerts_enabled=False,
+        verified_destination_ref=None,
+        version=0,
+    )
     replace_trading_settings(
         database,
         live_trading_enabled=True,
@@ -295,7 +310,8 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
 
     def tick(day: date, at: str) -> dict:
         clock.set(day, at)
-        response = client.get("/api/jobs/tick", headers=CRON)
+        # The owner's own tick reports per-job results; the cron reply is counts only.
+        response = client.post("/api/jobs/tick", headers=owner)
         assert response.status_code == 200, response.text
         timeline.append((f"{day} {at}", response.json()))
         return response.json()
@@ -305,6 +321,9 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
     calendar.fail = True
     outage = tick(DAY, "09:45")
     tick(DAY, "09:45")
+    # The scheduler, not a manual tick, alerts the owner about the outage.
+    assert client.get("/api/jobs/tick", headers=CRON).status_code == 200
+    assert client.get("/api/jobs/tick", headers=CRON).status_code == 200
     calendar.fail = False
     tick(DAY, "08:00")
     tick(DAY, "08:30")
@@ -332,6 +351,7 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
     tick(DAY, "16:35")
     after = tick(DAY, "16:50")
 
+    cron = client.get("/api/jobs/tick", headers=CRON)
     runs = client.get(
         "/api/jobs/runs", params={"trading_date": DAY.isoformat()}, headers=owner
     ).json()["runs"]
@@ -361,6 +381,7 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
     ]
     return {
         "timeline": timeline,
+        "cron": (cron.status_code, cron.json()),
         "runs": runs,
         "closed": [weekend["status"], holiday["status"]],
         "outage": outage,
@@ -519,15 +540,12 @@ def evaluate(result: dict) -> list[tuple[str, bool, str]]:
         (
             "access",
             result["denied"] == [403, 403, 403, 403, 403, 401, 401, 401, 401, 401]
-            and all(
-                set(run) == {"job", "key", "status"}
-                for _, response in result["timeline"]
-                for run in response["ran"]
-            ),
+            and result["cron"][0] == 200
+            and set(result["cron"][1]) <= {"status", "trading_date", "users", "jobs"},
             f"bot token on tick/runs/alerts/schedules, wrong or missing secret on "
             f"tick, and the cron secret on orders/alerts/mandates: "
             f"{result['denied']}; the cron reply "
-            f"carries job names and statuses only",
+            f"carries aggregate counts only",
         ),
     ]
 

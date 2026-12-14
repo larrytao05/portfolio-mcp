@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy import create_engine, inspect, select, text, update
 
 from alembic import command
 from portfolio_mcp import database as database_module
@@ -30,7 +30,13 @@ from portfolio_mcp.database import Database, _alembic_config
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.provider import ProviderError, ProviderUnavailableError
 from portfolio_mcp.provider_registry import ProviderRegistry
-from portfolio_mcp.schema import ConnectionCredentialRecord
+from portfolio_mcp.schema import (
+    ConnectionCredentialRecord,
+    DeskDispatchCursorRecord,
+    DeskPreferenceRecord,
+    PilotScheduleRecord,
+    UserRecord,
+)
 from portfolio_mcp.users import UserStore
 
 KEY_A = bytes(range(32))
@@ -486,14 +492,103 @@ def test_migration_requires_legacy_alpaca_relink(tmp_path) -> None:
     command.upgrade(config, "head")
 
 
-def test_downgrade_is_refused_only_while_keys_are_stored(tmp_path) -> None:
+def _populate_desk_state(desk: Desk) -> None:
+    now = datetime(2026, 12, 14, 15, tzinfo=UTC)
+    with desk.database.unscoped_sessions.begin() as session:
+        session.execute(
+            update(UserRecord)
+            .where(UserRecord.id == desk.user_b)
+            .values(admitted_via="invited")
+        )
+        for user_id in (desk.user_a, desk.user_b):
+            session.add(
+                DeskPreferenceRecord(
+                    user_id=user_id, automation_enabled=True, updated_at=now
+                )
+            )
+        session.add(
+            DeskDispatchCursorRecord(
+                name="desk_tick",
+                last_served_user_id=desk.user_b,
+                bars_synced_on=date(2026, 12, 14),
+                updated_at=now,
+            )
+        )
+        session.add(
+            PilotScheduleRecord(
+                user_id=desk.user_a,
+                strategy_id="momentum",
+                strategy_revision=1,
+                mandate_id="mandate-a",
+                trading_date=date(2026, 12, 15),
+                approved_at=now,
+            )
+        )
+
+
+def _desk_state(desk: Desk) -> dict[str, object]:
+    engine = create_engine(database_module.resolve_database_url(desk.url))
+    try:
+        with engine.connect() as connection:
+            return {
+                "revision": connection.execute(
+                    text("SELECT version_num FROM alembic_version")
+                ).scalar_one(),
+                "admitted": connection.execute(
+                    text("SELECT id, admitted_via FROM users ORDER BY id")
+                ).all(),
+                "preferences": connection.execute(
+                    text(
+                        "SELECT user_id, automation_enabled FROM desk_preferences "
+                        "ORDER BY user_id"
+                    )
+                ).all(),
+                "cursor": connection.execute(
+                    text(
+                        "SELECT name, last_served_user_id, bars_synced_on "
+                        "FROM desk_dispatch_cursor"
+                    )
+                ).all(),
+                "credentials": connection.execute(
+                    text("SELECT count(*) FROM connection_credentials")
+                ).scalar_one(),
+                "pilots": connection.execute(
+                    text(
+                        "SELECT user_id, strategy_id, trading_date, attempted_at "
+                        "FROM pilot_schedules"
+                    )
+                ).all(),
+            }
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("target", ["20261214_0031", "-2", "head-2", "base"])
+def test_a_refused_downgrade_leaves_the_desk_intact(tmp_path, target) -> None:
     desk = Desk(tmp_path)
     a = desk.link(desk.user_a, A_KEY, A_SECRET).json()["connection"]
+    _populate_desk_state(desk)
+    before = _desk_state(desk)
+    assert before["revision"] == "20261214_0033"
+    assert before["credentials"] == 1
     config = _alembic_config(database_module.resolve_database_url(desk.url))
-    with pytest.raises(RuntimeError):
-        command.downgrade(config, "20261214_0031")
+
+    with pytest.raises(RuntimeError, match="Disconnect linked paper accounts"):
+        command.downgrade(config, target)
+
+    assert _desk_state(desk) == before
     desk.as_user(desk.user_a).post(f"/api/connections/{a['connection_id']}/disconnect")
     command.downgrade(config, "20261214_0031")
+
+
+@pytest.mark.parametrize("target", ["20261214_0032", "-1", "head-1"])
+def test_downgrading_only_desk_preferences_keeps_stored_keys(tmp_path, target) -> None:
+    desk = Desk(tmp_path)
+    desk.link(desk.user_a, A_KEY, A_SECRET)
+    config = _alembic_config(database_module.resolve_database_url(desk.url))
+    command.downgrade(config, target)
+    with desk.database.unscoped_sessions() as session:
+        assert len(session.scalars(select(ConnectionCredentialRecord)).all()) == 1
 
 
 def test_one_revoked_connection_does_not_hide_the_others(tmp_path) -> None:

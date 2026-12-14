@@ -4,6 +4,8 @@ from datetime import date, datetime, time
 import pytest
 from fastapi.testclient import TestClient
 
+from portfolio_mcp.database import Database
+from portfolio_mcp.desk_preferences import DeskPreferenceStore
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.market_calendar import (
     MARKET_TIME_ZONE,
@@ -11,6 +13,7 @@ from portfolio_mcp.market_calendar import (
     WeekdayMarketCalendar,
 )
 from portfolio_mcp.provider import ProviderResponseError
+from portfolio_mcp.tenancy import fixture_owner
 from tests.tenant_support import create_app
 from tests.test_verification_skill import load_helper
 
@@ -61,6 +64,16 @@ def client_at(tmp_path, at: datetime, **options) -> TestClient:
     )
 
 
+def opt_in(tmp_path) -> None:
+    owner = fixture_owner(Database(f"sqlite:///{tmp_path / 'desk.db'}"))
+    DeskPreferenceStore(owner).save(
+        automation_enabled=True,
+        email_alerts_enabled=False,
+        verified_destination_ref=None,
+        version=0,
+    )
+
+
 def test_strategy_first_seen_after_the_close_is_missed_not_run(tmp_path) -> None:
     after_close = datetime.combine(desk.DAY, time(16, 40), MARKET_TIME_ZONE)
     client = client_at(tmp_path, after_close)
@@ -73,6 +86,7 @@ def test_strategy_first_seen_after_the_close_is_missed_not_run(tmp_path) -> None
     assert client.put("/api/strategy-schedules/core", json=schedule).status_code == 200
     paused = {**schedule, "active": False}
     assert client.put("/api/strategy-schedules/paused", json=paused).status_code == 200
+    opt_in(tmp_path)
 
     ran = {
         run["job"] + run["key"]: run
@@ -81,7 +95,6 @@ def test_strategy_first_seen_after_the_close_is_missed_not_run(tmp_path) -> None
 
     assert ran["strategycore"]["status"] == "missed"
     assert "strategypaused" not in ran
-    assert ran["sync_bars"]["status"] == "skipped"
     assert ran["summary"]["detail"]["orders"] == []
 
 

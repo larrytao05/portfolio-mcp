@@ -831,6 +831,9 @@ class UserRecord(Base):
             sqlite_where=text("is_legacy_owner"),
             postgresql_where=text("is_legacy_owner"),
         ),
+        CheckConstraint(
+            "admitted_via IN ('invited', 'open')", name="ck_users_admitted_via"
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -844,3 +847,32 @@ class UserRecord(Base):
     )
     created_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
     verified_at: Mapped[datetime | None] = mapped_column(UtcTimestamp())
+    admitted_via: Mapped[str | None] = mapped_column(String(16))
+
+
+class DeskPreferenceRecord(Base):
+    __tablename__ = "desk_preferences"
+
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    automation_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=false()
+    )
+    email_alerts_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=false()
+    )
+    verified_destination_ref: Mapped[str | None] = mapped_column(String(64))
+    destination_since: Mapped[datetime | None] = mapped_column(UtcTimestamp())
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+
+
+class DeskDispatchCursorRecord(Base):
+    __tablename__ = "desk_dispatch_cursor"
+
+    name: Mapped[str] = mapped_column(String(32), primary_key=True)
+    last_served_user_id: Mapped[str | None] = mapped_column(String(36))
+    bars_synced_on: Mapped[date | None] = mapped_column(Date)
+    bars_sync_lease_until: Mapped[datetime | None] = mapped_column(UtcTimestamp())
+    updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)

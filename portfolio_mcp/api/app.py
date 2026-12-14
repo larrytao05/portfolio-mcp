@@ -3,7 +3,7 @@ import os
 import re
 import threading
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
@@ -14,6 +14,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 
 from portfolio_mcp.account_order_reader import AccountOrderReader
+from portfolio_mcp.admission import AdmissionPolicy
+from portfolio_mcp.alert_recipients import (
+    ContactDirectory,
+    MailTransport,
+    VerifiedEmailSender,
+)
 from portfolio_mcp.alpaca_connections import (
     PaperConnectionResolver,
     PaperProviderFactory,
@@ -65,11 +71,20 @@ from portfolio_mcp.credential_crypto import (
     PaperCredentials,
 )
 from portfolio_mcp.database import Database
-from portfolio_mcp.desk_alerts import AlertSender, DeskAlerts
+from portfolio_mcp.desk_alerts import CALENDAR_UNAVAILABLE, AlertSender, DeskAlerts
+from portfolio_mcp.desk_dispatch import DeskDispatcher, MarketDay, MayStart
 from portfolio_mcp.desk_jobs import (
+    BAR_LOOKBACK,
+    PREMARKET,
     DeskJobStore,
     DeskScheduler,
     register_desk_job_routes,
+)
+from portfolio_mcp.desk_preferences import (
+    DispatchCursorStore,
+    EligibleDeskUsers,
+    preferences_for,
+    register_desk_preference_routes,
 )
 from portfolio_mcp.desk_views import register_desk_view_routes
 from portfolio_mcp.direct_schwab_orders import DirectSchwabOrders
@@ -85,6 +100,7 @@ from portfolio_mcp.mandate_api import register_mandate_routes
 from portfolio_mcp.mandate_runs import MandateRunner
 from portfolio_mcp.mandates import MandateService
 from portfolio_mcp.market_calendar import (
+    MARKET_TIME_ZONE,
     AlpacaMarketCalendar,
     MarketCalendar,
     UnavailableMarketCalendar,
@@ -129,7 +145,7 @@ from portfolio_mcp.portfolio_store import (
 from portfolio_mcp.portfolio_store import latest_refresh as load_latest_refresh
 from portfolio_mcp.portfolio_store import list_positions as load_positions
 from portfolio_mcp.portfolio_store import stored_account as load_stored_account
-from portfolio_mcp.price_store import DailyBarProvider
+from portfolio_mcp.price_store import DailyBarProvider, backfill_daily_bars
 from portfolio_mcp.provider import (
     BrokerOrderProvider,
     InstrumentNotFoundError,
@@ -377,6 +393,9 @@ def create_app(
     paper_validator: Callable[[PaperCredentials], Awaitable[PaperAccountIdentity]]
     | None = None,
     paper_provider_factory: PaperProviderFactory = paper_provider,
+    contact_directory: ContactDirectory | None = None,
+    mail_transport: MailTransport | None = None,
+    admission: AdmissionPolicy | None = None,
 ) -> FastAPI:
     if fixture_identity and os.environ.get("VERCEL"):
         raise AuthConfigurationError("Fixture identity is refused when hosted")
@@ -389,6 +408,7 @@ def create_app(
         except CredentialUnavailableError:
             cipher = None
     validate_paper = paper_validator or validate_paper_credentials
+    policy = admission or AdmissionPolicy.from_environment()
     database = Database(database_url, service_clock)
     users = UserStore(database)
     if fixture_identity:
@@ -421,6 +441,26 @@ def create_app(
     # Schedules may also run a saved rule set through the one rules engine.
     job_strategies = {**strategies, RULES_STRATEGY: RulesStrategy}
     recover_on_reads = submission_service is None
+
+    def alert_sender_for(db: ScopedDatabase) -> AlertSender | None:
+        # The deployment's own channel stays the owner's; everyone else gets
+        # only their verified sign-in address, and only after opting in.
+        if db.is_legacy_owner and alert_sender is not None:
+            return alert_sender
+        if mail_transport is None or contact_directory is None:
+            return None
+        preferences = preferences_for(database, db.user_id)
+        reference = preferences.verified_destination_ref
+        user = users.get(db.user_id)
+        if not preferences.email_alerts_enabled or reference is None or user is None:
+            return None
+        return VerifiedEmailSender(
+            mail_transport,
+            contact_directory,
+            user.subject,
+            reference,
+            preferences.destination_since,
+        )
 
     def build_services(db: ScopedDatabase) -> UserServices:
         # Server-configured providers and the Schwab link belong to the desk
@@ -617,7 +657,7 @@ def create_app(
             db, mandates, market_data, drafts, submission, service_clock
         )
         desk_jobs = DeskJobStore(db, job_strategies)
-        alerts = DeskAlerts(db, alert_sender if owner else None)
+        alerts = DeskAlerts(db, resolve_sender=lambda: alert_sender_for(db))
         scheduler = DeskScheduler(
             db,
             desk_jobs,
@@ -673,11 +713,77 @@ def create_app(
                 built[key] = build_services(db)
             return built[key]
 
-    def owner_services() -> UserServices | None:
-        owner = users.legacy_owner()
-        if owner is None or not owner.enabled:
+    async def run_user(
+        user_id: str, day: MarketDay, now: datetime, may_start: MayStart, trading: bool
+    ) -> dict[str, object]:
+        return await services_for(user_id).scheduler.tick(
+            may_start=may_start, sync_bars=False, trading=trading
+        )
+
+    cursor = DispatchCursorStore(database)
+    # Longer than the hosted 60 second cutoff, so a killed sync is retried.
+    BAR_SYNC_LEASE = timedelta(seconds=90)
+
+    async def sync_market_data(
+        day: MarketDay, now: datetime, may_start: MayStart
+    ) -> str | None:
+        premarket = datetime.combine(day.today, PREMARKET, MARKET_TIME_ZONE)
+        if daily_bar_provider is None or now < premarket:
             return None
-        return services_for(owner.id)
+        claim = cursor.claim_bar_sync(day.today, BAR_SYNC_LEASE)
+        if claim == "done":
+            return None
+        if claim == "busy":
+            return "busy"
+        try:
+            result = await asyncio.to_thread(
+                backfill_daily_bars,
+                database,
+                daily_bar_provider,
+                day.previous - BAR_LOOKBACK,
+                day.previous,
+                keep_going=may_start,
+            )
+        except Exception as error:
+            cursor.release_bar_sync()
+            # Recorded only: the owner's own run delivers it within its budget.
+            alert_owner(day.today, "sync_bars", type(error).__name__)
+            raise
+        if not result.complete:
+            cursor.release_bar_sync()
+            return "deferred"
+        if result.missing_symbols:
+            cursor.release_bar_sync()
+            alert_owner(day.today, "sync_bars", "missing_bars")
+            return "incomplete"
+        cursor.finish_bar_sync(day.today)
+        return "ok"
+
+    def alert_owner(today: date, job: str, code: str) -> DeskAlerts | None:
+        # Deployment-wide failures go to the owner, if their desk would have run.
+        owner = users.legacy_owner()
+        eligible = EligibleDeskUsers(database, policy)
+        if owner is None or not eligible.still_eligible(owner.id):
+            return None
+        alerts = services_for(owner.id).alerts
+        alerts.raise_alert(today, job, "", "failed", code)
+        return alerts
+
+    async def calendar_outage(today: date) -> None:
+        # No desk runs on this tick, so deliver now.
+        alerts = alert_owner(today, "tick", CALENDAR_UNAVAILABLE)
+        if alerts is not None:
+            await alerts.deliver(today)
+
+    dispatcher = DeskDispatcher(
+        calendar=calendar,
+        clock=service_clock,
+        users=EligibleDeskUsers(database, policy),
+        cursor=cursor,
+        run_user=run_user,
+        sync_market_data=sync_market_data,
+        calendar_unavailable=calendar_outage,
+    )
 
     # Other users recover their own submissions on their first order read.
     startup_owner = users.legacy_owner()
@@ -725,11 +831,18 @@ def create_app(
         bot_tokens=BotTokenAuthenticator(database),
         cron_secret=cron_secret,
         clerk=clerk,
+        admission=policy,
     )
     register_bot_token_routes(app, lambda: svc().bots)
+    register_desk_preference_routes(
+        app,
+        lambda: svc().db,
+        users,
+        contact_directory,
+    )
     register_memo_routes(app, lambda: svc().memos)
     register_mandate_routes(app, svc)
-    register_desk_job_routes(app, svc, owner_services)
+    register_desk_job_routes(app, svc, dispatcher.tick, dispatcher.tick_user)
     register_desk_view_routes(app, svc, strategies)
 
     @app.post("/api/connections/snaptrade/portal")

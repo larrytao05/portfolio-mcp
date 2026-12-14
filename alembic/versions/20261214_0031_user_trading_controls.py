@@ -127,7 +127,7 @@ def upgrade() -> None:
         op.rename_table(staged, table)
 
 
-def downgrade() -> None:
+def refuse_downgrade() -> None:
     _lock_controls()
     owner_rows = {
         table: _scalar(
@@ -139,6 +139,10 @@ def downgrade() -> None:
     for table in TABLES:
         if _scalar(f"SELECT count(*) FROM {table}") != owner_rows[table]:
             raise ControlsMigrationError(f"Refusing to drop other users' saved {table}")
+
+
+def downgrade() -> None:
+    refuse_downgrade()
     creators = {"trading_settings": _settings_table, "risk_limits": _risk_table}
     for table, columns in TABLES.items():
         names = ", ".join(columns)

@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { SignIn, UserButton, useAuth } from "@clerk/react";
+import { AccountSlot } from "./accountSlot";
 import {
   QueryClient,
   QueryClientProvider,
@@ -15,6 +16,55 @@ import {
 } from "../api/client";
 
 const SESSION_KEY = ["clerk-session"];
+
+type AccessState = {
+  title: string;
+  message: string;
+  nextStep?: string;
+  retry: boolean;
+  retryLabel?: string;
+};
+
+const ACCESS_STATES: Record<string, AccessState> = {
+  not_invited: {
+    title: "Not invited",
+    message: "This account has not been invited to the dashboard.",
+    nextStep:
+      "Ask the dashboard owner for an invite, or sign out and use an invited account.",
+    retry: false,
+  },
+  awaiting_access: {
+    title: "Waiting for access",
+    message: "You're signed in, but this account doesn't have access yet.",
+    nextStep:
+      "Ask the dashboard owner to approve this account, then check again. You can close this page; nothing is set up until access is granted.",
+    retry: true,
+    retryLabel: "Check again",
+  },
+  account_disabled: {
+    title: "Account disabled",
+    message: "This account has been disabled.",
+    nextStep:
+      "Ask the dashboard owner to re-enable it, or sign out and use another account.",
+    retry: false,
+  },
+  admission_not_configured: {
+    title: "Sign-in is closed",
+    message: "Sign-in to this dashboard is closed while it is being set up.",
+    nextStep: "Nothing is wrong with your account. Try again later.",
+    retry: true,
+  },
+  owner_binding_missing: {
+    title: "Sign-in is closed",
+    message: "Sign-in is not configured for this dashboard yet.",
+    retry: true,
+  },
+  auth_not_configured: {
+    title: "Sign-in is closed",
+    message: "Sign-in is not configured for this dashboard yet.",
+    retry: true,
+  },
+};
 
 function discard(queryClient: QueryClient) {
   void queryClient.cancelQueries();
@@ -103,12 +153,22 @@ function AdmittedSession({ children }: { children: ReactNode }) {
       Sign out
     </button>
   );
+  const actions = (primary?: ReactNode) => (
+    <div className="gate-actions">
+      {primary}
+      {signOutButton}
+    </div>
+  );
   if (rejected !== null) {
+    const ended = ACCESS_STATES[rejected];
     return (
       <main className="owner-gate">
-        <h1>Portfolio Dashboard</h1>
-        <p role="alert">{rejectionMessage(rejected)}</p>
-        {signOutButton}
+        <h1>{ended?.title ?? "Portfolio Dashboard"}</h1>
+        <p role="alert">
+          {ended?.message ?? "Your session ended. Sign in again to continue."}
+        </p>
+        {ended?.nextStep ? <p className="muted">{ended.nextStep}</p> : null}
+        {actions()}
       </main>
     );
   }
@@ -122,22 +182,25 @@ function AdmittedSession({ children }: { children: ReactNode }) {
   if (session.isError) {
     const error = session.error;
     const code = error instanceof ApiError ? error.code : undefined;
-    const message =
-      code === "not_invited" || code === "owner_binding_missing"
-        ? rejectionMessage(code)
-        : code === "auth_not_configured"
-          ? rejectionMessage("owner_binding_missing")
-          : `The dashboard is unavailable: ${error.message}`;
+    const state = code === undefined ? undefined : ACCESS_STATES[code];
     return (
       <main className="owner-gate">
-        <h1>Portfolio Dashboard</h1>
-        <p role="alert">{message}</p>
-        {code === "not_invited" ? null : (
-          <button type="button" onClick={() => void session.refetch()}>
-            Try again
-          </button>
+        <h1>{state?.title ?? "Portfolio Dashboard"}</h1>
+        <p role="alert">
+          {state?.message ?? `The dashboard is unavailable: ${error.message}`}
+        </p>
+        {state?.nextStep ? <p className="muted">{state.nextStep}</p> : null}
+        {actions(
+          state?.retry === false ? null : (
+            <button
+              type="button"
+              className="gate-primary"
+              onClick={() => void session.refetch()}
+            >
+              {state?.retryLabel ?? "Try again"}
+            </button>
+          ),
         )}
-        {signOutButton}
       </main>
     );
   }
@@ -146,22 +209,11 @@ function AdmittedSession({ children }: { children: ReactNode }) {
       <main className="owner-gate">
         <h1>Portfolio Dashboard</h1>
         <p role="alert">Your session was not accepted.</p>
-        {signOutButton}
+        {actions()}
       </main>
     );
   }
   return (
-    <>
-      <div className="sign-out">
-        <UserButton />
-      </div>
-      {children}
-    </>
+    <AccountSlot.Provider value={<UserButton />}>{children}</AccountSlot.Provider>
   );
-}
-
-function rejectionMessage(code: string) {
-  if (code === "not_invited") return "This account has not been invited to the dashboard.";
-  if (code === "owner_binding_missing") return "Sign-in is not configured for this dashboard yet.";
-  return "Your session ended. Sign in again to continue.";
 }

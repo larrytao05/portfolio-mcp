@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { ClerkGate } from "./ClerkGate";
+import { AccountControl } from "./AccountControl";
 
 type AuthState = {
   isLoaded: boolean;
@@ -77,9 +78,14 @@ test("waits for Clerk and shows sign-in when signed out", () => {
 
 test("admitted sessions see the dashboard with a session-bound token", async () => {
   clerk.auth = signedIn("user_a", "sess_1");
-  render(<ClerkGate>Private portfolio</ClerkGate>);
+  render(
+    <ClerkGate>
+      <AccountControl />
+      Private portfolio
+    </ClerkGate>,
+  );
   expect(await screen.findByText("Private portfolio")).toBeTruthy();
-  expect(screen.getByText("User menu")).toBeTruthy();
+  expect(screen.getByText("User menu").closest(".rail-account")).toBeTruthy();
   const getter = api.setSessionTokenGetter.mock.lastCall?.[0];
   await expect(getter()).resolves.toBe("token-sess_1");
 });
@@ -93,6 +99,29 @@ test("uninvited accounts are refused with a sign-out", async () => {
   render(<ClerkGate>Private portfolio</ClerkGate>);
   expect(await screen.findByText(/has not been invited/)).toBeTruthy();
   expect(screen.queryByText("Private portfolio")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(clerk.auth.signOut).toHaveBeenCalled();
+});
+
+test.each([
+  ["awaiting_access", 403, /doesn't have access yet/, "Check again"],
+  ["admission_not_configured", 503, /Sign-in to this dashboard is closed/, "Try again"],
+  ["account_disabled", 403, /has been disabled/, null],
+])("%s explains the next step and keeps sign-out", async (code, status, text, retry) => {
+  const { ApiError } = await import("../api/client");
+  api.getOwnerSession.mockRejectedValue(new ApiError(status, "refused", code));
+  clerk.auth = signedIn("user_x", "sess_x");
+  render(<ClerkGate>Private portfolio</ClerkGate>);
+  expect(await screen.findByText(text)).toBeTruthy();
+  expect(screen.getByText(/Ask the dashboard owner|Try again later/)).toBeTruthy();
+  expect(screen.queryByText("Private portfolio")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Try again|Check again/ })?.textContent ?? null).toBe(retry);
+  if (retry) {
+    api.getOwnerSession.mockResolvedValue({ login_required: true, authenticated: true, mode: "clerk" });
+    fireEvent.click(screen.getByRole("button", { name: retry }));
+    expect(await screen.findByText("Private portfolio")).toBeTruthy();
+    return;
+  }
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
   expect(clerk.auth.signOut).toHaveBeenCalled();
 });
@@ -135,6 +164,11 @@ test("a rejected session unmounts the dashboard", async () => {
   });
   expect(screen.getByText(/session ended/)).toBeTruthy();
   expect(screen.queryByText("Private portfolio")).toBeNull();
+});
+
+test("the account control renders only inside an admitted session", () => {
+  render(<AccountControl />);
+  expect(screen.queryByText("User menu")).toBeNull();
 });
 
 let seenClient: QueryClient | null = null;
@@ -228,4 +262,20 @@ test("sign-out and a new user discard pending work from the previous session", a
   expect(screen.queryByText("Saving…")).toBeNull();
   expect(seenClient).not.toBe(alphaClient);
   expect(save).toHaveBeenCalledTimes(1);
+});
+
+test("a mid-session rejection names the access state and its next step", async () => {
+  const { SESSION_REJECTED_EVENT } = await import("../api/client");
+  clerk.auth = signedIn("user_a", "sess_1");
+  render(<ClerkGate>Private portfolio</ClerkGate>);
+  expect(await screen.findByText("Private portfolio")).toBeTruthy();
+  act(() => {
+    window.dispatchEvent(
+      new CustomEvent(SESSION_REJECTED_EVENT, { detail: "account_disabled" }),
+    );
+  });
+  expect(screen.getByRole("heading", { name: "Account disabled" })).toBeTruthy();
+  expect(screen.getByText(/re-enable it/)).toBeTruthy();
+  expect(screen.queryByText("Private portfolio")).toBeNull();
+  expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
 });

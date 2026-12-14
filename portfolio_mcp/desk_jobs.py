@@ -11,14 +11,15 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from portfolio_mcp.auth import Principal, require_browser, require_user
 from portfolio_mcp.backtest.engine import BacktestError, Strategy, decide
 from portfolio_mcp.backtest.rules import RULES_STRATEGY
 from portfolio_mcp.backtest.runs import load_history
@@ -30,6 +31,7 @@ from portfolio_mcp.desk_alerts import (
     STUCK_AFTER,
     DeskAlerts,
 )
+from portfolio_mcp.desk_dispatch import PausedError
 from portfolio_mcp.execution import OrderState
 from portfolio_mcp.mandate_runs import MandateRunner
 from portfolio_mcp.mandates import Mandate, MandateError, MandateService
@@ -81,8 +83,12 @@ _SYNCABLE = (
 _RUN_AT = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 
 
-def _run_id(today: date, schedule: "StrategySchedule") -> str:
-    run_id = f"{today}:{schedule.strategy_id}"
+def _run_id(
+    today: date, schedule: "StrategySchedule", tenant: str | None = None
+) -> str:
+    # The legacy owner keeps the historical form so earlier claims still match.
+    prefix = f"{today}:{tenant}" if tenant else f"{today}"
+    run_id = f"{prefix}:{schedule.strategy_id}"
     # Mandate run ids are capped at 64 characters; strategy ids may use all 64.
     return run_id if len(run_id) <= 64 else sha256(run_id.encode()).hexdigest()
 
@@ -378,8 +384,17 @@ class DeskScheduler:
         self._bars = bar_provider
         self._alerts = alerts or DeskAlerts(database)
 
-    async def tick(self) -> Detail:
-        """Runs every job that is due and has not run today, in schedule order."""
+    async def tick(
+        self,
+        may_start: Callable[[], bool] | None = None,
+        sync_bars: bool = True,
+        trading: bool = True,
+    ) -> Detail:
+        """Runs every job that is due and has not run today, in schedule order.
+
+        `may_start` bounds the run: work it refuses stays unclaimed for the next
+        tick. `sync_bars=False` leaves the shared bar sync to the dispatcher.
+        """
         now = self._clock().astimezone(UTC)
         today = now.astimezone(MARKET_TIME_ZONE).date()
         # Alerts this tick has already tried to send: one attempt each per tick.
@@ -420,6 +435,8 @@ class DeskScheduler:
         await self._alert(today, tried, lambda: None)
 
         ran: list[Detail] = []
+        deferred: list[str] = []
+        blocked: list[str] = []
 
         async def once(
             job: str,
@@ -427,7 +444,12 @@ class DeskScheduler:
             due: datetime,
             work: Callable[[], Awaitable[tuple[Status, Detail]]],
         ) -> None:
-            if now < due or not self._store.claim(today, job, key, due):
+            if now < due:
+                return
+            if may_start is not None and not may_start():
+                deferred.append(job)
+                return
+            if not self._store.claim(today, job, key, due):
                 return
             try:
                 status, detail = await work()
@@ -439,7 +461,8 @@ class DeskScheduler:
             await self._alert(today, tried, lambda: self._alerts.raise_for_run(run))
 
         premarket = datetime.combine(today, PREMARKET, MARKET_TIME_ZONE)
-        await once("sync_bars", "", premarket, lambda: self._sync_bars(previous))
+        if sync_bars:
+            await once("sync_bars", "", premarket, lambda: self._sync_bars(previous))
         await once("refresh", "", premarket, self._refresh_portfolio)
         await once("memo_check", "", premarket, lambda: self._memo_check(today))
         reconcile_until = session.close_at + RECONCILE_AFTER_CLOSE
@@ -452,6 +475,11 @@ class DeskScheduler:
             due = datetime.combine(
                 today, time.fromisoformat(schedule.run_at), MARKET_TIME_ZONE
             )
+            if not trading and now < session.close_at:
+                # No usable bars yet: leave it and any pilot unclaimed.
+                if now >= due:
+                    blocked.append(schedule.strategy_id)
+                continue
             await once(
                 "strategy",
                 schedule.strategy_id,
@@ -466,7 +494,12 @@ class DeskScheduler:
             session.close_at + SUMMARY_DELAY,
             lambda: self._summary(today),
         )
-        return {"status": "ok", "trading_date": today.isoformat(), "ran": ran}
+        result: Detail = {"status": "ok", "trading_date": today.isoformat(), "ran": ran}
+        if deferred:
+            result["deferred"] = len(deferred)
+        if blocked:
+            result["trading_blocked"] = len(blocked)
+        return result
 
     async def _alert(
         self, today: date, tried: set[int], raise_alert: Callable[[], None]
@@ -651,7 +684,11 @@ class DeskScheduler:
         runs = [
             await self._run_mandate(
                 mandate,
-                _run_id(today, schedule),
+                _run_id(
+                    today,
+                    schedule,
+                    None if self._db.is_legacy_owner else self._db.user_id,
+                ),
                 weights,
                 schedule.revision,
                 pilot.strategy_id if pilot else None,
@@ -771,29 +808,30 @@ class StrategyScheduleRequest(BaseModel):
 def register_desk_job_routes(
     app: FastAPI,
     services: Callable[[], "UserServices"],
-    owner_services: Callable[[], "UserServices | None"],
+    dispatch: Callable[[], Awaitable[Detail]],
+    manual: Callable[[str], Awaitable[Detail]],
 ) -> None:
-    # The scheduler calls GET with the cron secret; the owner may trigger POST.
-    # The cron secret is not the owner: GET reports job names and statuses only.
+    # The scheduler calls GET with the cron secret: it names no user and gets
+    # back only aggregate counts. A signed-in user may run their own desk by POST.
     @app.get(CRON_ROUTE)
-    async def cron_tick() -> Detail:
-        # Until each user has their own schedule, the scheduler runs only the owner.
-        owner = owner_services()
-        if owner is None:
-            return {"status": "owner_unbound", "ran": []}
-        result = await owner.scheduler.tick()
-        ran = [
-            {"job": run["job"], "key": run["key"], "status": run["status"]}
-            for run in result["ran"]  # type: ignore[union-attr]
-        ]
-        return {**result, "ran": ran}
+    async def cron_tick(request: Request) -> Detail:
+        principal = getattr(request.state, "principal", None)
+        if principal is None or principal.kind != "scheduler":
+            raise HTTPException(status_code=403, detail="Only the scheduler may tick")
+        return await dispatch()
 
     @app.post(CRON_ROUTE)
-    async def tick() -> Detail:
-        user = services()
-        if not user.db.is_legacy_owner:
-            raise HTTPException(status_code=403, detail="Scheduled jobs are owner-only")
-        return await user.scheduler.tick()
+    async def tick(
+        _: Annotated[Principal, Depends(require_browser)],
+        user_id: Annotated[str, Depends(require_user)],
+    ) -> Detail:
+        try:
+            return await manual(user_id)
+        except PausedError:
+            raise HTTPException(
+                status_code=409,
+                detail="Scheduled jobs are paused; turn on Desk automation first",
+            ) from None
 
     @app.get("/api/jobs/runs")
     async def job_runs(trading_date: date | None = None) -> Detail:

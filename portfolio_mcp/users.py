@@ -4,8 +4,9 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import insert, inspect, select, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import defer
 
 from portfolio_mcp.database import Database
 from portfolio_mcp.schema import UserRecord
@@ -27,9 +28,15 @@ class User:
     is_legacy_owner: bool
     created_at: datetime
     verified_at: datetime | None
+    admitted_via: str | None = None
+
+
+# Owner lookups skip admitted_via (revision 0033) so bind-owner works at 0029.
+OWNER_ONLY = defer(UserRecord.admitted_via)
 
 
 def _user(record: UserRecord) -> User:
+    loaded = "admitted_via" not in inspect(record).unloaded
     return User(
         record.id,
         record.issuer,
@@ -38,6 +45,7 @@ def _user(record: UserRecord) -> User:
         record.is_legacy_owner,
         record.created_at,
         record.verified_at,
+        record.admitted_via if loaded else None,
     )
 
 
@@ -65,10 +73,21 @@ class UserStore:
                 session.scalars(select(UserRecord.id).where(UserRecord.enabled))
             )
 
+    def all(self) -> list[User]:
+        with self._db.sessions() as session:
+            return [
+                _user(record)
+                for record in session.scalars(
+                    select(UserRecord).order_by(UserRecord.created_at)
+                )
+            ]
+
     def legacy_owner(self) -> User | None:
         with self._db.sessions() as session:
             record = session.scalar(
-                select(UserRecord).where(UserRecord.is_legacy_owner.is_(True))
+                select(UserRecord)
+                .where(UserRecord.is_legacy_owner.is_(True))
+                .options(OWNER_ONLY)
             )
             return _user(record) if record is not None else None
 
@@ -80,6 +99,7 @@ class UserStore:
                 owner = session.scalar(
                     select(UserRecord)
                     .where(UserRecord.is_legacy_owner.is_(True))
+                    .options(OWNER_ONLY)
                     .with_for_update()
                 )
                 if owner is not None:
@@ -89,7 +109,7 @@ class UserStore:
                         )
                     return _user(owner)
                 existing = session.scalar(
-                    select(UserRecord).where(
+                    select(UserRecord.id).where(
                         UserRecord.issuer == issuer, UserRecord.subject == subject
                     )
                 )
@@ -97,22 +117,85 @@ class UserStore:
                     raise OwnerBindingError(
                         "This identity already exists as a non-owner user"
                     )
-                record = UserRecord(
-                    id=str(uuid.uuid4()),
-                    issuer=issuer,
-                    subject=subject,
-                    enabled=True,
-                    is_legacy_owner=True,
-                    created_at=self._db.now(),
-                    verified_at=None,
+                bound = User(
+                    str(uuid.uuid4()), issuer, subject, True, True, self._db.now(), None
                 )
-                session.add(record)
-                session.flush()
-                return _user(record)
+                session.execute(
+                    insert(UserRecord).values(
+                        id=bound.id,
+                        issuer=issuer,
+                        subject=subject,
+                        enabled=True,
+                        is_legacy_owner=True,
+                        created_at=bound.created_at,
+                        verified_at=None,
+                    )
+                )
+                return bound
         except IntegrityError:
             raise OwnerBindingError(
                 "Owner binding conflicted with a concurrent change; retry"
             ) from None
+
+    def invite(self, issuer: str, subject: str) -> User:
+        """Provision an invitation the person accepted; never re-enables anyone."""
+        if not issuer or not subject:
+            raise OwnerBindingError("Issuer and subject are required")
+        try:
+            with self._db.sessions.begin() as session:
+                record = session.scalar(
+                    select(UserRecord)
+                    .where(UserRecord.issuer == issuer, UserRecord.subject == subject)
+                    .with_for_update()
+                )
+                if record is None:
+                    record = self._new(issuer, subject, "invited")
+                    session.add(record)
+                elif not record.is_legacy_owner:
+                    record.admitted_via = "invited"
+                session.flush()
+                return _user(record)
+        except IntegrityError:
+            existing = self.find(issuer, subject)
+            if existing is None:
+                raise
+            return self.invite(issuer, subject)
+
+    def admit_open(self, issuer: str, subject: str) -> User:
+        """Create the account on its first verified session in open mode."""
+        try:
+            with self._db.sessions.begin() as session:
+                record = self._new(issuer, subject, "open")
+                record.verified_at = self._db.now()
+                session.add(record)
+                session.flush()
+                return _user(record)
+        except IntegrityError:
+            existing = self.find(issuer, subject)
+            if existing is None:
+                raise
+            return existing
+
+    def set_enabled(self, user_id: str, enabled: bool) -> bool:
+        with self._db.sessions.begin() as session:
+            result = session.execute(
+                update(UserRecord)
+                .where(UserRecord.id == user_id)
+                .values(enabled=enabled)
+            )
+            return bool(getattr(result, "rowcount", 0))
+
+    def _new(self, issuer: str, subject: str, admitted_via: str) -> UserRecord:
+        return UserRecord(
+            id=str(uuid.uuid4()),
+            issuer=issuer,
+            subject=subject,
+            enabled=True,
+            is_legacy_owner=False,
+            created_at=self._db.now(),
+            verified_at=None,
+            admitted_via=admitted_via,
+        )
 
     def mark_verified(self, user_id: str) -> None:
         with self._db.sessions.begin() as session:
@@ -166,11 +249,44 @@ def main(argv: list[str] | None = None) -> int:
         "--subject", default=os.environ.get("PORTFOLIO_OWNER_CLERK_SUBJECT")
     )
     commands.add_parser("show-owner")
+    commands.add_parser("list", help="Every provisioned user and their state")
+    for name, summary in (
+        ("invite", "Provision a Clerk identity whose invitation was accepted"),
+        ("disable", "Stop a user's sessions, bots, jobs and alerts"),
+        ("enable", "Re-enable a disabled user"),
+    ):
+        command = commands.add_parser(name, help=summary)
+        command.add_argument("--issuer", default=os.environ.get("CLERK_ISSUER"))
+        command.add_argument("--subject", required=True)
     args = parser.parse_args(argv)
     url = resolve_database_url(create_database_url())
     if auto_upgrade_allowed(url) and not reaches_revision(url, USERS_REVISION):
         upgrade_database(url, USERS_REVISION)
     store = UserStore(Database(url, auto_upgrade=False, require_head=False))
+    if args.command == "list":
+        for user in store.all():
+            state = "enabled" if user.enabled else "disabled"
+            via = "owner" if user.is_legacy_owner else user.admitted_via or "-"
+            print(f"user {user.id}\t{user.subject}\t{via}\t{state}")
+        return 0
+    if args.command in {"invite", "disable", "enable"}:
+        issuer = (args.issuer or "").rstrip("/")
+        if not issuer.startswith("https://"):
+            parser.exit(1, "An https --issuer is required\n")
+        if args.command == "invite":
+            user = store.invite(issuer, args.subject)
+        else:
+            found = store.find(issuer, args.subject)
+            if found is None:
+                parser.exit(1, "No such user\n")
+            store.set_enabled(found.id, args.command == "enable")
+            user = store.get(found.id)
+            assert user is not None
+        state = "enabled" if user.enabled else "disabled"
+        print(
+            f"user {user.id}\t{user.subject}\t{user.admitted_via or 'owner'}\t{state}"
+        )
+        return 0
     if args.command == "bind-owner":
         issuer = (args.issuer or "").strip().rstrip("/")
         subject = (args.subject or "").strip()

@@ -292,12 +292,15 @@ export class ApiError extends Error {
 }
 
 export const SESSION_REJECTED_EVENT = "session-rejected";
+const SESSION_PATH = "/api/auth/session";
 
 type SessionTokenGetter = () => Promise<string | null>;
 
 const SESSION_ENDING_CODES = new Set([
   "invalid_session",
   "not_invited",
+  "awaiting_access",
+  "account_disabled",
   "owner_binding_missing",
 ]);
 
@@ -313,7 +316,9 @@ export function setSessionTokenGetter(getter: SessionTokenGetter | null) {
 }
 
 function rejectSession(code: string) {
-  window.dispatchEvent(new CustomEvent(SESSION_REJECTED_EVENT, { detail: code }));
+  window.dispatchEvent(
+    new CustomEvent(SESSION_REJECTED_EVENT, { detail: code }),
+  );
 }
 
 function isApiPath(path: string) {
@@ -331,10 +336,18 @@ function linkedSignal(session: AbortSignal, own?: AbortSignal | null) {
 }
 
 function staleSession(): ApiError {
-  return new ApiError(0, "The session changed; request discarded", "stale_session");
+  return new ApiError(
+    0,
+    "The session changed; request discarded",
+    "stale_session",
+  );
 }
 
-async function sessionHeaders(path: string, generation: number, init?: RequestInit) {
+async function sessionHeaders(
+  path: string,
+  generation: number,
+  init?: RequestInit,
+) {
   const getter = sessionTokenGetter;
   if (getter === null || !isApiPath(path)) return init?.headers;
   const token = await getter();
@@ -368,7 +381,12 @@ export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
       body?.error?.message ??
       (typeof body?.detail === "string" ? body.detail : undefined);
     const code = body?.error?.code;
-    if (clerkSession && typeof code === "string" && SESSION_ENDING_CODES.has(code)) {
+    if (
+      clerkSession &&
+      path !== SESSION_PATH &&
+      typeof code === "string" &&
+      SESSION_ENDING_CODES.has(code)
+    ) {
       rejectSession(code);
     }
     throw new ApiError(
@@ -399,7 +417,9 @@ export function getAccounts(): Promise<AccountsResponse> {
   return getJson("/api/accounts");
 }
 
-export function getAccount(accountId: string): Promise<{ account: AccountDetail }> {
+export function getAccount(
+  accountId: string,
+): Promise<{ account: AccountDetail }> {
   return getJson(`/api/accounts/${encodeURIComponent(accountId)}`);
 }
 
@@ -418,7 +438,17 @@ export function getTradingSettings(): Promise<{ settings: TradingSettings }> {
   return getJson("/api/trading/settings");
 }
 
-export function updateTradingSettings(input: Pick<TradingSettings, "live_trading_enabled" | "kill_switch_active" | "pilot_only" | "max_order_shares" | "max_order_notional_usd" | "version">): Promise<{ settings: TradingSettings }> {
+export function updateTradingSettings(
+  input: Pick<
+    TradingSettings,
+    | "live_trading_enabled"
+    | "kill_switch_active"
+    | "pilot_only"
+    | "max_order_shares"
+    | "max_order_notional_usd"
+    | "version"
+  >,
+): Promise<{ settings: TradingSettings }> {
   return getJson("/api/trading/settings", {
     method: "PUT",
     headers: { "content-type": "application/json" },
@@ -444,7 +474,9 @@ export function getActivity(filters: ActivityFilters = {}): Promise<{
   return getJson(`/api/activity${query ? `?${query}` : ""}`);
 }
 
-export function searchInstruments(query: string): Promise<{ instruments: Instrument[] }> {
+export function searchInstruments(
+  query: string,
+): Promise<{ instruments: Instrument[] }> {
   return getJson(`/api/instruments/search?query=${encodeURIComponent(query)}`);
 }
 
@@ -474,32 +506,57 @@ export function confirmOrderDraft(
   return getJson(`/api/order-drafts/${encodeURIComponent(draftId)}/confirm`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ expected_fingerprint: expectedFingerprint, confirmed: true }),
+    body: JSON.stringify({
+      expected_fingerprint: expectedFingerprint,
+      confirmed: true,
+    }),
   });
 }
 
-export function getUnresolvedOrders(accountId: string): Promise<{ orders: Order[] }> {
-  return getJson(`/api/accounts/${encodeURIComponent(accountId)}/unresolved-orders`);
+export function getUnresolvedOrders(
+  accountId: string,
+): Promise<{ orders: Order[] }> {
+  return getJson(
+    `/api/accounts/${encodeURIComponent(accountId)}/unresolved-orders`,
+  );
 }
 
-export function getUnresolvedCancellations(accountId: string): Promise<{ cancellations: { broker_order_id: string; state: string }[] }> {
-  return getJson(`/api/accounts/${encodeURIComponent(accountId)}/cancellations`);
+export function getUnresolvedCancellations(
+  accountId: string,
+): Promise<{ cancellations: { broker_order_id: string; state: string }[] }> {
+  return getJson(
+    `/api/accounts/${encodeURIComponent(accountId)}/cancellations`,
+  );
 }
 
 export function reconcileOrder(orderId: string): Promise<{ order: Order }> {
-  return getJson(`/api/orders/${encodeURIComponent(orderId)}/reconcile`, { method: "POST" });
-}
-
-export function cancelBrokerOrder(accountId: string, orderId: string): Promise<{ state: string }> {
-  return getJson(`/api/accounts/${encodeURIComponent(accountId)}/broker-orders/${encodeURIComponent(orderId)}/cancel`, {
+  return getJson(`/api/orders/${encodeURIComponent(orderId)}/reconcile`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ confirmed: true }),
   });
 }
 
-export function reconcileCancellation(accountId: string, orderId: string): Promise<{ state: string }> {
-  return getJson(`/api/accounts/${encodeURIComponent(accountId)}/broker-orders/${encodeURIComponent(orderId)}/reconcile-cancellation`, { method: "POST" });
+export function cancelBrokerOrder(
+  accountId: string,
+  orderId: string,
+): Promise<{ state: string }> {
+  return getJson(
+    `/api/accounts/${encodeURIComponent(accountId)}/broker-orders/${encodeURIComponent(orderId)}/cancel`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ confirmed: true }),
+    },
+  );
+}
+
+export function reconcileCancellation(
+  accountId: string,
+  orderId: string,
+): Promise<{ state: string }> {
+  return getJson(
+    `/api/accounts/${encodeURIComponent(accountId)}/broker-orders/${encodeURIComponent(orderId)}/reconcile-cancellation`,
+    { method: "POST" },
+  );
 }
 
 export function getOverview(): Promise<OverviewResponse> {
@@ -557,12 +614,23 @@ export type BrokerOrderHistory = {
   }[];
 };
 
-export function getIntraday(instrumentId: string, extendedHours: boolean): Promise<{ history: IntradayHistory }> {
-  return getJson(`/api/instruments/${encodeURIComponent(instrumentId)}/intraday?extended_hours=${extendedHours}`);
+export function getIntraday(
+  instrumentId: string,
+  extendedHours: boolean,
+): Promise<{ history: IntradayHistory }> {
+  return getJson(
+    `/api/instruments/${encodeURIComponent(instrumentId)}/intraday?extended_hours=${extendedHours}`,
+  );
 }
 
-export function getBrokerOrders(accountId: string, symbol: string, status: "open" | "closed" | "all" = "all"): Promise<{ history: BrokerOrderHistory }> {
-  return getJson(`/api/accounts/${encodeURIComponent(accountId)}/broker-orders?symbol=${encodeURIComponent(symbol)}&status=${status}`);
+export function getBrokerOrders(
+  accountId: string,
+  symbol: string,
+  status: "open" | "closed" | "all" = "all",
+): Promise<{ history: BrokerOrderHistory }> {
+  return getJson(
+    `/api/accounts/${encodeURIComponent(accountId)}/broker-orders?symbol=${encodeURIComponent(symbol)}&status=${status}`,
+  );
 }
 
 export type ConnectionAccount = {
@@ -583,44 +651,79 @@ export type PaperKeys = { apiKey: string; secretKey: string };
 
 export function linkAlpacaPaper(keys: PaperKeys): Promise<unknown> {
   return getJson("/api/connections/alpaca/paper", {
-    method: "POST", headers: { "content-type": "application/json" },
+    method: "POST",
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({ api_key: keys.apiKey, secret_key: keys.secretKey }),
   });
 }
 
-export function replaceConnectionCredentials(connectionId: string, version: number, keys: PaperKeys): Promise<unknown> {
-  return getJson(`/api/connections/${encodeURIComponent(connectionId)}/credentials`, {
-    method: "PUT", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ api_key: keys.apiKey, secret_key: keys.secretKey, version }),
-  });
+export function replaceConnectionCredentials(
+  connectionId: string,
+  version: number,
+  keys: PaperKeys,
+): Promise<unknown> {
+  return getJson(
+    `/api/connections/${encodeURIComponent(connectionId)}/credentials`,
+    {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        api_key: keys.apiKey,
+        secret_key: keys.secretKey,
+        version,
+      }),
+    },
+  );
 }
 
-export function getConnections(): Promise<{ configured: Record<string, boolean>; accounts: ConnectionAccount[] }> {
+export function getConnections(): Promise<{
+  configured: Record<string, boolean>;
+  accounts: ConnectionAccount[];
+}> {
   return getJson("/api/connections");
 }
 
 export function connectProvider(provider: string): Promise<unknown> {
-  return getJson(`/api/connections/${encodeURIComponent(provider)}`, { method: "POST" });
-}
-
-export function disconnectProvider(connectionId: string): Promise<unknown> {
-  return getJson(`/api/connections/${encodeURIComponent(connectionId)}/disconnect`, { method: "POST" });
-}
-
-export function updateAccountConnection(account: ConnectionAccount, change: { included: boolean } | { trade_enabled: boolean }): Promise<unknown> {
-  return getJson(`/api/accounts/${encodeURIComponent(account.account_id)}/connection-settings`, {
-    method: "PUT", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ...change, version: account.version }),
+  return getJson(`/api/connections/${encodeURIComponent(provider)}`, {
+    method: "POST",
   });
 }
 
-export function getSnapTradePortal(reconnect?: string): Promise<{ url: string }> {
+export function disconnectProvider(connectionId: string): Promise<unknown> {
+  return getJson(
+    `/api/connections/${encodeURIComponent(connectionId)}/disconnect`,
+    { method: "POST" },
+  );
+}
+
+export function updateAccountConnection(
+  account: ConnectionAccount,
+  change: { included: boolean } | { trade_enabled: boolean },
+): Promise<unknown> {
+  return getJson(
+    `/api/accounts/${encodeURIComponent(account.account_id)}/connection-settings`,
+    {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...change, version: account.version }),
+    },
+  );
+}
+
+export function getSnapTradePortal(
+  reconnect?: string,
+): Promise<{ url: string }> {
   const query = reconnect ? `?reconnect=${encodeURIComponent(reconnect)}` : "";
-  return getJson(`/api/connections/snaptrade/portal${query}`, { method: "POST" });
+  return getJson(`/api/connections/snaptrade/portal${query}`, {
+    method: "POST",
+  });
 }
 
 export function reactivateConnection(connectionId: string): Promise<unknown> {
-  return getJson(`/api/connections/${encodeURIComponent(connectionId)}/reactivate`, { method: "POST" });
+  return getJson(
+    `/api/connections/${encodeURIComponent(connectionId)}/reactivate`,
+    { method: "POST" },
+  );
 }
 
 export type StoredOrder = {
@@ -724,7 +827,8 @@ export type OrderAuditPage = {
 export type RefreshOrderResult = {
   order: StoredOrder;
   refresh: {
-    status: "attempted" | "throttled" | "target_changed" | "not_refreshable" | string;
+    status:
+      "attempted" | "throttled" | "target_changed" | "not_refreshable" | string;
     provider_read_started: boolean;
     next_refresh_at: string | null;
     target_order_id: string | null;
@@ -750,7 +854,16 @@ export type OrderAuditFilters = OrderListFilters & {
 
 function orderQueryString(filters: OrderAuditFilters): string {
   const params = new URLSearchParams();
-  for (const key of ["order_id", "draft_id", "account_id", "provider", "symbol", "start_date", "end_date", "cursor"] as const) {
+  for (const key of [
+    "order_id",
+    "draft_id",
+    "account_id",
+    "provider",
+    "symbol",
+    "start_date",
+    "end_date",
+    "cursor",
+  ] as const) {
     const value = filters[key];
     if (value) params.set(key, value);
   }
@@ -760,11 +873,15 @@ function orderQueryString(filters: OrderAuditFilters): string {
   return query ? `?${query}` : "";
 }
 
-export function getOrders(filters: OrderListFilters = {}): Promise<OrderListPage> {
+export function getOrders(
+  filters: OrderListFilters = {},
+): Promise<OrderListPage> {
   return getJson(`/api/orders${orderQueryString(filters)}`);
 }
 
-export function getOrderAudit(filters: OrderAuditFilters = {}): Promise<OrderAuditPage> {
+export function getOrderAudit(
+  filters: OrderAuditFilters = {},
+): Promise<OrderAuditPage> {
   return getJson(`/api/order-audit${orderQueryString(filters)}`);
 }
 
@@ -922,7 +1039,6 @@ export type SchwabAccountReadiness = {
   details: Record<string, unknown>;
 };
 
-
 export function getSchwabMapping(
   accountId: string,
 ): Promise<{ mapping: StoredSchwabAccountMapping }> {
@@ -932,7 +1048,9 @@ export function getSchwabMapping(
 export function getSchwabMappingCandidates(
   accountId: string,
 ): Promise<{ account_id: string; candidates: SchwabAccountCandidate[] }> {
-  return getJson(`/api/schwab/mapping/candidates?account_id=${encodeURIComponent(accountId)}`);
+  return getJson(
+    `/api/schwab/mapping/candidates?account_id=${encodeURIComponent(accountId)}`,
+  );
 }
 
 export function saveSchwabMapping(
@@ -972,5 +1090,5 @@ export type OwnerSession = {
 };
 
 export function getOwnerSession(): Promise<OwnerSession> {
-  return getJson<OwnerSession>("/api/auth/session");
+  return getJson<OwnerSession>(SESSION_PATH);
 }

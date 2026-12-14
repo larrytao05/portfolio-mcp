@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
+import { DeskPreferencesPanel } from "../desk/DeskPreferencesPanel";
 import { BacktestChart } from "./BacktestChart";
 import { DeskActivity, MandateForms, ScheduleForm } from "./DeskControls";
 import {
@@ -284,6 +285,7 @@ export function StrategiesSection() {
             : <StrategyDetail key={selected.id} strategy={selected} limits={strategiesQuery.data?.backtest_limits}
                 onEdit={menu && selected.authored ? (from) => { setSource(from); setAuthoring("edit"); } : undefined} />}
         </div>}
+      {strategiesQuery.isSuccess && <DeskPreferencesPanel />}
       {strategiesQuery.isSuccess && <DeskActivity />}
     </section>
   );

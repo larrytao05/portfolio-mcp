@@ -13,7 +13,9 @@ import {
   getOverviewHistory,
   refreshPortfolio,
 } from "./api/client";
+import { AccountControl } from "./components/AccountControl";
 import { ActivitySection } from "./features/activity/ActivitySection";
+import { BotTokensPanel } from "./features/desk/BotTokensPanel";
 import { ConnectionsSection } from "./features/connections/ConnectionsSection";
 import { AccountsSection } from "./features/accounts/AccountsSection";
 import { MarketDataSection } from "./features/market-data/MarketDataSection";
@@ -128,6 +130,7 @@ export function App() {
           </span>
         </a>
         <Navigation page={page} />
+        <AccountControl />
         <div className="rail-footer">
           <span
             className={`connection-dot ${health.isError ? "connection-error" : health.isPending ? "connection-pending" : ""}`}
@@ -211,6 +214,7 @@ export function App() {
           <>
             <ExecutionStatus status={tradingStatus.data} loading={tradingStatus.isPending} unavailable={tradingStatus.isError} />
             <TradingSettingsPanel />
+            <BotTokensPanel />
           </>
         ))}
       </main>

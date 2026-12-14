@@ -182,6 +182,11 @@ def test_channel_comes_from_the_environment() -> None:
     }
     assert isinstance(alert_sender_from_environment(pushover), PushoverSender)
     assert isinstance(alert_sender_from_environment(email), EmailSender)
+    transport_only = {k: v for k, v in email.items() if k != "ALERT_EMAIL_TO"}
+    assert alert_sender_from_environment(transport_only) is None
+    assert isinstance(
+        alert_sender_from_environment({**pushover, **transport_only}), PushoverSender
+    )
     for broken in (
         {"ALERT_PUSHOVER_APP_TOKEN": "a"},
         {**pushover, **email},
