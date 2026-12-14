@@ -725,20 +725,24 @@ def create_app(
                 day.previous - BAR_LOOKBACK,
                 day.previous,
             )
-        except Exception:
+        except Exception as error:
             cursor.release_bar_sync(day.today, previous)
+            await alert_owner(day.today, "sync_bars", type(error).__name__)
             raise
         return "ok"
 
-    async def calendar_outage(today: date) -> None:
-        # Deployment-wide: tell the owner, if their desk would have run.
+    async def alert_owner(today: date, job: str, code: str) -> None:
+        # Deployment-wide failures go to the owner, if their desk would have run.
         owner = users.legacy_owner()
         eligible = EligibleDeskUsers(database, policy)
         if owner is None or not eligible.still_eligible(owner.id):
             return
         alerts = services_for(owner.id).alerts
-        alerts.raise_alert(today, "tick", "", "failed", CALENDAR_UNAVAILABLE)
+        alerts.raise_alert(today, job, "", "failed", code)
         await alerts.deliver(today)
+
+    async def calendar_outage(today: date) -> None:
+        await alert_owner(today, "tick", CALENDAR_UNAVAILABLE)
 
     dispatcher = DeskDispatcher(
         calendar=calendar,

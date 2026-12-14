@@ -289,3 +289,28 @@ def test_a_calendar_outage_alerts_the_owner(tmp_path, monkeypatch) -> None:
     ).json()["alerts"]
     assert [alert["code"] for alert in alerts] == ["calendar_unavailable"]
     assert len(world["legacy"].sent) == 1
+
+
+class FailingBars:
+    def get_daily_bars(self, symbols, start, end):
+        raise TimeoutError("bars down")
+
+
+def test_a_failed_bar_sync_alerts_the_owner_and_retries(tmp_path, monkeypatch) -> None:
+    world = build_world(tmp_path, monkeypatch, time(9, 0), FailingBars())
+    client = world["client"]
+    opt_in(client, OWNER)
+
+    first = client.get("/api/jobs/tick", headers=CRON).json()
+    second = client.get("/api/jobs/tick", headers=CRON).json()
+
+    assert first["jobs"]["sync_bars"] == {"failed": 1}
+    assert second["jobs"]["sync_bars"] == {"failed": 1}
+    alerts = client.get(
+        "/api/jobs/alerts",
+        params={"trading_date": desk.DAY.isoformat()},
+        headers=bearer(OWNER),
+    ).json()["alerts"]
+    synced = [a["code"] for a in alerts if a["job"] == "sync_bars"]
+    assert synced == ["TimeoutError"]
+    assert world["legacy"].sent
