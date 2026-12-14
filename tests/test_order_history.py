@@ -35,7 +35,7 @@ from portfolio_mcp.trading_service import (
     TradingValidationError,
     allow_fixture_submission,
 )
-from tests.tenant_support import owner_database
+from tests.tenant_support import bind_backfill_owner, owner_database
 from tests.test_execution import create_limit_draft, enabled_order_draft_service
 
 
@@ -395,7 +395,9 @@ async def test_stale_submission_result_cannot_overwrite_recovered_unknown(
 @pytest.mark.parametrize("base_revision", ["20260922_0009", "20260925_0010"])
 @pytest.mark.sqlite_only
 def test_pre_migration_order_remains_readable_without_synthetic_history(
-    tmp_path, base_revision: str
+    tmp_path,
+    base_revision: str,
+    monkeypatch,
 ) -> None:
     database_path = tmp_path / f"legacy-{base_revision}.db"
     database_url = f"sqlite:///{database_path}"
@@ -466,6 +468,7 @@ def test_pre_migration_order_remains_readable_without_synthetic_history(
             ),
         )
 
+    bind_backfill_owner(config, monkeypatch)
     database = owner_database(database_url)
     order = load_order(database, "order-legacy")
 
@@ -481,6 +484,7 @@ def test_pre_migration_order_remains_readable_without_synthetic_history(
 @pytest.mark.sqlite_only
 def test_cancellation_audit_migration_preserves_events_and_append_only_triggers(
     tmp_path,
+    monkeypatch,
 ) -> None:
     database_path = tmp_path / "cancellation-audit-migration.db"
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
@@ -505,6 +509,7 @@ def test_cancellation_audit_migration_preserves_events_and_append_only_triggers(
             ),
         )
 
+    bind_backfill_owner(config, monkeypatch)
     command.upgrade(config, "head")
     with connect(database_path) as connection:
         assert (

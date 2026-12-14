@@ -337,6 +337,7 @@ def create_app(
         if execution_provider is not None
         else FixtureExecutionProvider(clock=service_clock)
     )
+    resolve_submission_validator(provider, execution, submission_validator)
     owner_alpaca = sources.get("alpaca")
     calendar = market_calendar or (
         AlpacaMarketCalendar(owner_alpaca)

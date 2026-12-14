@@ -52,6 +52,7 @@ async def test_mcp_server_connection(tmp_path) -> None:
                 "MARKET_DATA_PROVIDER": "fixture",
                 "EXECUTION_PROVIDER": "fixture",
                 "SCHWAB_EXECUTION_ENABLED": "false",
+                "PORTFOLIO_FIXTURE_IDENTITY": "1",
                 "PORTFOLIO_DATABASE_URL": f"sqlite:///{tmp_path / 'portfolio.db'}",
             },
         )
@@ -75,6 +76,7 @@ async def test_tool_descriptions_conformance(tmp_path) -> None:
                 "MARKET_DATA_PROVIDER": "fixture",
                 "EXECUTION_PROVIDER": "fixture",
                 "SCHWAB_EXECUTION_ENABLED": "false",
+                "PORTFOLIO_FIXTURE_IDENTITY": "1",
                 "PORTFOLIO_DATABASE_URL": f"sqlite:///{tmp_path / 'portfolio.db'}",
             },
         )
@@ -126,6 +128,7 @@ async def test_mcp_tools_return_fixture_data(tmp_path) -> None:
                 "MARKET_DATA_PROVIDER": "fixture",
                 "EXECUTION_PROVIDER": "fixture",
                 "SCHWAB_EXECUTION_ENABLED": "false",
+                "PORTFOLIO_FIXTURE_IDENTITY": "1",
                 "PORTFOLIO_DATABASE_URL": f"sqlite:///{tmp_path / 'portfolio.db'}",
             },
         )
@@ -416,6 +419,7 @@ async def test_stdio_error_returns_is_error(tmp_path) -> None:
                 "MARKET_DATA_PROVIDER": "fixture",
                 "EXECUTION_PROVIDER": "fixture",
                 "SCHWAB_EXECUTION_ENABLED": "false",
+                "PORTFOLIO_FIXTURE_IDENTITY": "1",
                 "PORTFOLIO_DATABASE_URL": f"sqlite:///{tmp_path / 'portfolio.db'}",
             },
         )

@@ -27,7 +27,7 @@ from portfolio_mcp.schwab_readiness import (
     SchwabReadinessState,
 )
 from portfolio_mcp.schwab_transport import SchwabOAuthTransport
-from tests.tenant_support import owner_database
+from tests.tenant_support import bind_backfill_owner, owner_database
 
 
 class FakeHttpClient:
@@ -493,6 +493,7 @@ async def test_legacy_schwab_mapping_requires_owner_reverification(
 @pytest.mark.sqlite_only
 def test_migration_0015_invalidates_existing_schwab_account_masks(
     tmp_path: Path,
+    monkeypatch,
 ) -> None:
     import sqlite3
 
@@ -535,6 +536,7 @@ def test_migration_0015_invalidates_existing_schwab_account_masks(
                 ),
             ],
         )
+    bind_backfill_owner(config, monkeypatch)
     command.upgrade(config, "head")
     with sqlite3.connect(database_path) as connection:
         rows = connection.execute(

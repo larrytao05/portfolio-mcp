@@ -495,10 +495,24 @@ def _create_sqlite_guard(
     )
 
 
+def _rows_beyond_owner() -> int:
+    bind = op.get_bind()
+    owner = bind.execute(
+        sa.text("SELECT id FROM users WHERE is_legacy_owner AND enabled")
+    ).scalar()
+    total = 0
+    for table in (*OWNED, *NULLABLE_OWNED):
+        query = f"SELECT count(*) FROM {table} WHERE user_id IS NOT NULL"
+        if owner is not None:
+            query += " AND user_id <> :owner"
+        total += bind.execute(sa.text(query), {"owner": owner}).scalar_one()
+    return total
+
+
 def downgrade() -> None:
-    if _has_private_rows():
+    if _rows_beyond_owner():
         raise OwnershipMigrationError(
-            "Refusing to drop ownership from existing desk data"
+            "Refusing to merge other users' desk data into one shared desk"
         )
     for name, table, _, _ in _GUARDS:
         drop_guard(name, table)

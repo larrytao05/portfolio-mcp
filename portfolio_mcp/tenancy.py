@@ -1,8 +1,9 @@
+import os
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any, cast
 
-from sqlalchemy import event, select
+from sqlalchemy import event, or_, select
 from sqlalchemy.orm import (
     Mapper,
     ORMExecuteState,
@@ -77,13 +78,15 @@ def unclassified_tables() -> set[str]:
     return set(Base.metadata.tables) - classified
 
 
+def _owner_filter(cls: Any, user_id: str, legacy_owner: bool) -> Any:
+    if legacy_owner and cls.__table__.c.user_id.nullable:
+        return or_(cls.user_id == user_id, cls.user_id.is_(None))
+    return cls.user_id == user_id
+
+
 def _owner_criteria(user_id: str, legacy_owner: bool) -> list[Any]:
     options: list[Any] = [
-        with_loader_criteria(
-            cls,
-            cls.user_id == user_id,  # type: ignore[attr-defined]
-            include_aliases=True,
-        )
+        with_loader_criteria(cls, _owner_filter(cls, user_id, legacy_owner))
         for cls in owned_classes()
     ]
     for cls, (column, parent) in INHERITED_PARENTS.items():
@@ -181,6 +184,13 @@ def _stamp_owner(session: Session, flush_context: object, instances: object) -> 
                     raise TenantScopeError("Parent row is not owned by this user")
 
 
+def session_user_id(session: Session) -> str:
+    user_id = session.info.get(TENANT_KEY)
+    if not user_id:
+        raise TenantScopeError("Private data requires a user scope")
+    return user_id
+
+
 class ScopedDatabase:
     """A database view that only sees and writes one user's private rows."""
 
@@ -212,8 +222,21 @@ class ScopedDatabase:
 FIXTURE_ISSUER = "fixture://loopback"
 
 
+def fixture_owner(database: Any) -> ScopedDatabase:
+    """The loopback fixture owner of a scratch database; refused when hosted."""
+    if os.environ.get("VERCEL"):
+        raise TenantScopeError("Fixture identity is refused when hosted")
+    from portfolio_mcp.users import UserStore
+
+    return ScopedDatabase(
+        database, UserStore(database).provision_fixture_user(), is_legacy_owner=True
+    )
+
+
 def local_owner(database: Any) -> ScopedDatabase:
     """The desk owner for local tools: a signed-in binding or the scratch fixture."""
+    if os.environ.get("PORTFOLIO_FIXTURE_IDENTITY") == "1":
+        return fixture_owner(database)
     with database.sessions() as session:
         owner = session.scalar(select(UserRecord).where(UserRecord.is_legacy_owner))
         if (

@@ -2,9 +2,12 @@ from alembic.config import Config
 from sqlalchemy import create_engine, text
 
 from alembic import command
+from tests.tenant_support import bind_backfill_owner
 
 
-def test_both_prior_migration_heads_upgrade_without_losing_cancellation(tmp_path):
+def test_both_prior_migration_heads_upgrade_without_losing_cancellation(
+    tmp_path, monkeypatch
+):
     for revision in (None, "20260930_0016", "20261110_0011"):
         url = f"sqlite:///{tmp_path / (revision or 'fresh')}.sqlite"
         config = Config("alembic.ini")
@@ -22,13 +25,14 @@ def test_both_prior_migration_heads_upgrade_without_losing_cancellation(tmp_path
                         "'2026-01-01T00:00:00+00:00')"
                     )
                 )
+        bind_backfill_owner(config, monkeypatch)
         command.upgrade(config, "head")
         with engine.connect() as connection:
             assert (
                 connection.execute(
                     text("SELECT version_num FROM alembic_version")
                 ).scalar()
-                == "20261214_0029"
+                == "20261214_0030"
             )
             assert (
                 connection.execute(
