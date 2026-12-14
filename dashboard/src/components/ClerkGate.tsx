@@ -12,7 +12,6 @@ import {
   getOwnerSession,
   SESSION_REJECTED_EVENT,
   setSessionTokenGetter,
-  signOutOwner,
 } from "../api/client";
 
 const SESSION_KEY = ["clerk-session"];
@@ -49,10 +48,6 @@ export function ClerkGate({ children }: { children: ReactNode }) {
     },
     [queryClient],
   );
-
-  useEffect(() => {
-    if (isLoaded && !isSignedIn) void signOutOwner().catch(() => undefined);
-  }, [isLoaded, isSignedIn]);
 
   if (!isLoaded) {
     return (
