@@ -99,12 +99,13 @@ class ProviderRegistry:
                 "No included connected accounts are available"
             )
         result: list[Account] = []
-        paper_error: ProviderError | None = None
         for route in (r for r in routes if r.provider_route == "alpaca"):
             try:
                 result.append(await self._paper_account(route))
-            except ProviderError as error:
-                paper_error = paper_error or error
+            except ProviderError:
+                result.append(
+                    Account(route.account_id, "alpaca", "Alpaca paper", "", "USD")
+                )
         provider_routes = sorted(
             {r.provider_route for r in routes if r.provider_route != "alpaca"}
         )
@@ -128,8 +129,6 @@ class ProviderRegistry:
                 if account is None:
                     raise AccountNotFoundError("Mapped account is unavailable")
                 result.append(replace(account, id=route.account_id))
-        if not result and paper_error is not None:
-            raise paper_error
         if not result:
             raise ProviderUnavailableError(
                 "No included connected accounts are available"
