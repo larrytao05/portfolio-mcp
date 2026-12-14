@@ -1,3 +1,4 @@
+import pytest
 from alembic.config import Config
 from sqlalchemy import create_engine, text
 
@@ -57,9 +58,8 @@ def test_both_prior_migration_heads_upgrade_without_losing_cancellation(
         engine.dispose()
 
 
+@pytest.mark.sqlite_only
 def test_populated_desk_binds_its_owner_at_0029_then_migrates(tmp_path, monkeypatch):
-    import pytest
-
     from portfolio_mcp import database, users
 
     url = f"sqlite:///{tmp_path / 'desk.sqlite'}"
