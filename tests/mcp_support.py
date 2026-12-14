@@ -4,11 +4,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import FixtureExecutionProvider
 from portfolio_mcp.fixtures import FixtureMarketDataProvider, FixturePortfolioProvider
 from portfolio_mcp.mcp_authorization import McpAuthorizationService
 from portfolio_mcp.refresh import PortfolioRefreshService
+from portfolio_mcp.tenancy import ScopedDatabase
 from portfolio_mcp.trading_safety import TradingGuard, TradingSettingsService
 from portfolio_mcp.trading_service import (
     OrderDraftService,
@@ -20,7 +20,7 @@ from tests.tenant_support import owner_database
 
 
 class McpTradingContext(NamedTuple):
-    database: Database
+    database: ScopedDatabase
     provider: FixturePortfolioProvider
     market_data: FixtureMarketDataProvider
     drafts: OrderDraftService

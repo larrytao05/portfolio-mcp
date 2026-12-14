@@ -11,7 +11,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import (
     CapabilityState,
     ExecutionCapability,
@@ -37,6 +36,7 @@ from portfolio_mcp.order_submission_store import (
 )
 from portfolio_mcp.portfolio_store import save_refresh
 from portfolio_mcp.submission_locks import SubmissionLockError
+from portfolio_mcp.tenancy import ScopedDatabase
 from portfolio_mcp.trading_safety import (
     TradeIntent,
     TradingGuard,
@@ -330,7 +330,7 @@ class IndeterminateExecutionProvider:
 
 
 async def create_limit_draft(
-    database: Database,
+    database: ScopedDatabase,
     now: datetime,
     account_id: str = "schwab-taxable-demo",
 ):
@@ -352,7 +352,7 @@ async def create_limit_draft(
 
 
 async def enabled_trading_guard(
-    database: Database, portfolio: FixturePortfolioProvider
+    database: ScopedDatabase, portfolio: FixturePortfolioProvider
 ) -> TradingGuard:
     refreshed_at = datetime.now(UTC)
     accounts = await portfolio.list_accounts()
@@ -395,7 +395,7 @@ async def enabled_trading_guard(
 
 
 async def enabled_order_draft_service(
-    database: Database,
+    database: ScopedDatabase,
     portfolio: FixturePortfolioProvider,
     market_data: FixtureMarketDataProvider,
     clock: Callable[[], datetime],

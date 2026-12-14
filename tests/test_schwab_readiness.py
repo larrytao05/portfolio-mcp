@@ -5,7 +5,6 @@ import pytest
 from sqlalchemy import select
 
 from portfolio_mcp.config import ExecutionSettings, SchwabSettings
-from portfolio_mcp.database import Database
 from portfolio_mcp.models import is_schwab_account_eligible
 from portfolio_mcp.provider import (
     ProviderAuthenticationError,
@@ -27,6 +26,7 @@ from portfolio_mcp.schwab_readiness import (
     SchwabReadinessState,
 )
 from portfolio_mcp.schwab_transport import SchwabOAuthTransport
+from portfolio_mcp.tenancy import ScopedDatabase
 from tests.tenant_support import bind_backfill_owner, owner_database
 
 
@@ -70,12 +70,12 @@ class RoutingFakeHttpClient:
         raise RuntimeError(f"No route for {method} {url}")
 
 
-def _make_repo(tmp_path: Path) -> Database:
+def _make_repo(tmp_path: Path) -> ScopedDatabase:
     db_file = tmp_path / "test.db"
     return owner_database(f"sqlite:///{db_file}")
 
 
-def _seed_accounts(repo: Database) -> None:
+def _seed_accounts(repo: ScopedDatabase) -> None:
     now = datetime.now(UTC)
     with repo.sessions() as s:
         s.add(

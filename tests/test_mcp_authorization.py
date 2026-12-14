@@ -6,7 +6,6 @@ import pytest
 from sqlalchemy import select
 
 from portfolio_mcp.authorization_records import McpAuthorizationError
-from portfolio_mcp.database import Database
 from portfolio_mcp.mcp_authorization import (
     CreatedMcpAuthorization,
     McpAuthorizationService,
@@ -16,11 +15,12 @@ from portfolio_mcp.order_authorization_store import active_mcp_authorization
 from portfolio_mcp.order_history import OrderEventType
 from portfolio_mcp.order_query_store import list_order_events
 from portfolio_mcp.schema import McpAuthorizationRecord, OrderDraftRecord
+from portfolio_mcp.tenancy import ScopedDatabase
 from tests.tenant_support import owner_database
 
 
 def _seed_draft(
-    database: Database,
+    database: ScopedDatabase,
     draft_id: str = "draft-123",
     account_id: str = "schwab-taxable-demo",
     fingerprint: str = "fp-test-123",

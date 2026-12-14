@@ -5,13 +5,13 @@ from typing import cast
 from fastapi.testclient import TestClient
 
 from portfolio_mcp.config import ExecutionSettings, SchwabSettings
-from portfolio_mcp.database import Database
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.provider import ProviderRateLimitError, ProviderResponseError
 from portfolio_mcp.schema import AccountRecord
 from portfolio_mcp.schwab_mapping_store import save_schwab_account_mapping
 from portfolio_mcp.schwab_readiness import SchwabReadinessService
 from portfolio_mcp.schwab_transport import SchwabOAuthTransport
+from portfolio_mcp.tenancy import ScopedDatabase
 from tests.tenant_support import create_app, owner_database
 
 
@@ -36,7 +36,7 @@ class RoutingFakeHttpClient:
         raise RuntimeError(f"No route for {method} {url}")
 
 
-def _seed_accounts(repo: Database) -> None:
+def _seed_accounts(repo: ScopedDatabase) -> None:
     now = datetime.now(UTC)
     with repo.sessions() as s:
         s.add(

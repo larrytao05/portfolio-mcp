@@ -7,7 +7,6 @@ from uuid import uuid4
 import pytest
 
 from portfolio_mcp.connection_store import ConnectionStore
-from portfolio_mcp.database import Database
 from portfolio_mcp.execution import (
     BrokerOrderSearch,
     BrokerOrderSnapshot,
@@ -26,12 +25,13 @@ from portfolio_mcp.order_submission_store import (
 )
 from portfolio_mcp.portfolio_store import save_refresh
 from portfolio_mcp.reconciliation_store import finish_order_reconciliation
+from portfolio_mcp.tenancy import ScopedDatabase
 from portfolio_mcp.trading_safety import TradingGuard, TradingSettingsService
 from portfolio_mcp.trading_service import OrderDraftService
 from tests.tenant_support import owner_database
 
 
-async def create_limit_draft(database: Database, now: datetime):
+async def create_limit_draft(database: ScopedDatabase, now: datetime):
     refreshed_at = datetime.now(UTC)
     portfolio = FixturePortfolioProvider()
     accounts = await portfolio.list_accounts()
@@ -130,7 +130,7 @@ class ReconciliationFixtureProvider:
         raise AssertionError("reconciliation must not cancel orders")
 
 
-async def create_unknown_order(database: Database, now: datetime):
+async def create_unknown_order(database: ScopedDatabase, now: datetime):
     draft = await create_limit_draft(database, now)
     order, created = begin_order_submission(database, draft, now)
     assert created
