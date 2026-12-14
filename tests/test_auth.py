@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import Depends
 from fastapi.testclient import TestClient
 from jwt.algorithms import RSAAlgorithm
-from sqlalchemy import create_engine, text
+from sqlalchemy import update
 
 from portfolio_mcp.api import create_app
 from portfolio_mcp.auth import (
@@ -27,6 +27,7 @@ from portfolio_mcp.bot_tokens import BotTokenStore
 from portfolio_mcp.database import Database
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.owner_login import OwnerLogin
+from portfolio_mcp.schema import UserRecord
 from portfolio_mcp.users import (
     FIXTURE_ISSUER,
     OwnerBindingError,
@@ -359,13 +360,11 @@ def test_bind_owner_command_matches_trimmed_settings(tmp_path, monkeypatch) -> N
 
 
 def set_enabled(tmp_path, user_id: str, enabled: bool) -> None:
-    engine = create_engine(f"sqlite:///{tmp_path / 'portfolio.db'}")
-    with engine.begin() as connection:
-        connection.execute(
-            text("UPDATE users SET enabled = :enabled WHERE id = :id"),
-            {"enabled": enabled, "id": user_id},
+    database = Database(f"sqlite:///{tmp_path / 'portfolio.db'}")
+    with database.sessions.begin() as session:
+        session.execute(
+            update(UserRecord).where(UserRecord.id == user_id).values(enabled=enabled)
         )
-    engine.dispose()
 
 
 def test_a_disabled_owner_is_refused_on_the_next_request(tmp_path) -> None:
