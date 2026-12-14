@@ -11,7 +11,6 @@ It drives the running FastAPI app over HTTP: issues one token per role, checks e
 Also confirm by hand:
 
 1. `uv run pytest tests/test_bot_tokens.py` passes. Its matrix covers every registered endpoint against every role; a new endpoint is rejected for bots until it is added to `ROUTE_SCOPES` in `portfolio_mcp/bot_tokens.py` and to the expected table in that test.
-2. After the script, the dashboard common path still works unauthenticated on the fixture run (no `PORTFOLIO_OWNER_TOKEN` is set there).
-3. For owner-token changes, start the API separately with `PORTFOLIO_OWNER_TOKEN` set to a throwaway value and an isolated database, and confirm `/api/accounts` returns 401 without the header and 200 with it.
+2. After the script, the dashboard common path still works unauthenticated on the fixture run (fixture identity, no Clerk).
 
 Mandate and risk-limit routes are also driven by [check_mandates.py](mandates.md). Memo writes have their own journey in [Analyst memos](memos.md).

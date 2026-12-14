@@ -291,7 +291,6 @@ export class ApiError extends Error {
   }
 }
 
-export const OWNER_LOGIN_REQUIRED_EVENT = "owner-login-required";
 export const SESSION_REJECTED_EVENT = "session-rejected";
 
 type SessionTokenGetter = () => Promise<string | null>;
@@ -330,9 +329,6 @@ export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
       body?.error?.message ??
       (typeof body?.detail === "string" ? body.detail : undefined);
     const code = body?.error?.code;
-    if (response.status === 401 && code === "owner_login_required") {
-      window.dispatchEvent(new Event(OWNER_LOGIN_REQUIRED_EVENT));
-    }
     if (response.status === 401 && code === "invalid_session") {
       window.dispatchEvent(new Event(SESSION_REJECTED_EVENT));
     }
@@ -906,24 +902,11 @@ export function getSchwabReadiness(
 export type OwnerSession = {
   login_required: boolean;
   authenticated: boolean;
-  password_login?: boolean;
   clerk?: boolean;
-  mode?: "local" | "legacy" | "clerk";
+  mode?: "local" | "clerk";
   user_id?: string | null;
 };
 
 export function getOwnerSession(): Promise<OwnerSession> {
   return getJson<OwnerSession>("/api/auth/session");
-}
-
-export function signInOwner(password: string): Promise<{ authenticated: boolean }> {
-  return getJson("/api/auth/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ password }),
-  });
-}
-
-export function signOutOwner(): Promise<{ authenticated: boolean }> {
-  return getJson("/api/auth/logout", { method: "POST" });
 }

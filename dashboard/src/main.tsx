@@ -5,7 +5,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { App } from "./App";
 import { ClerkGate } from "./components/ClerkGate";
-import { OwnerGate } from "./components/OwnerGate";
 import "./styles.css";
 
 const publishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
@@ -20,9 +19,7 @@ createRoot(document.getElementById("root")!).render(
       </ClerkProvider>
     ) : (
       <QueryClientProvider client={new QueryClient()}>
-        <OwnerGate>
-          <App />
-        </OwnerGate>
+        <App />
       </QueryClientProvider>
     )}
   </StrictMode>,

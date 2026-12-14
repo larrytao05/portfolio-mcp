@@ -38,11 +38,11 @@ from portfolio_mcp.trading_settings_store import (
     trading_settings,
 )
 from tests.mcp_support import McpTradingContext, setup_mcp_services
+from tests.signed_in import OWNER, owner_clerk
 from tests.test_server import EXPECTED_TOOLS
 
 NOW = datetime(2026, 9, 11, 15, 0, tzinfo=UTC)
 ACCOUNT = "schwab-taxable-demo"
-OWNER = {"Authorization": "Bearer owner-test-token"}
 TERMS = {
     "allowed_symbols": ["VTI", "NVDA"],
     "max_position_weight": "0.75",
@@ -55,7 +55,7 @@ TERMS = {
 }
 
 
-def build(tmp_path: Path, now: datetime = NOW, owner_token: str | None = None):
+def build(tmp_path: Path, now: datetime = NOW, signed_in: bool = False):
     ctx = asyncio.run(setup_mcp_services(tmp_path, now))
     app = create_app(
         provider=ctx.provider,
@@ -65,7 +65,7 @@ def build(tmp_path: Path, now: datetime = NOW, owner_token: str | None = None):
         draft_service=ctx.drafts,
         submission_service=ctx.submission,
         mcp_auth_service=ctx.authorization,
-        owner_token=owner_token,
+        clerk=owner_clerk(ctx.database_url) if signed_in else None,
     )
     seed_value(ctx, date(2026, 9, 9), equity(ctx))
     return ctx, TestClient(app)
@@ -141,7 +141,7 @@ def equity(ctx: McpTradingContext) -> Decimal:
 
 
 def test_only_the_owner_can_create_change_or_run_a_mandate(tmp_path) -> None:
-    ctx, client = build(tmp_path, owner_token="owner-test-token")
+    ctx, client = build(tmp_path, signed_in=True)
     mandate = create(client, OWNER)
     update = {**TERMS, "max_daily_orders": 9, "version": 1}
     calls = [
