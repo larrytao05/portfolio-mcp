@@ -81,7 +81,7 @@ def link_paper_account(url: str, user_id: str) -> None:
     connections.save_account_route(f"acct-{user_id[:8]}", connection, "upstream")
 
 
-def build_world(tmp_path, monkeypatch, at_time=time(16, 40), bars=None):
+def build_world(tmp_path, monkeypatch, at_time=time(16, 40), bars=None, **options):
     monkeypatch.setenv("PORTFOLIO_ADMISSION_MODE", "invited")
     url = f"sqlite:///{tmp_path / 'portfolio.db'}"
     at = datetime.combine(desk.DAY, at_time, MARKET_TIME_ZONE)
@@ -101,6 +101,7 @@ def build_world(tmp_path, monkeypatch, at_time=time(16, 40), bars=None):
         mail_transport=mail,
         alert_sender=legacy,
         daily_bar_provider=bars,
+        **options,
     )
     for user_id in (owner, friend):
         link_paper_account(url, user_id)
@@ -266,3 +267,25 @@ def test_a_user_run_stops_at_the_deadline_and_resumes(world) -> None:
 
     resumed = asyncio.run(friend.scheduler.tick())
     assert resumed["ran"] and "deferred" not in resumed
+
+
+class FailingCalendar:
+    async def sessions(self, start, end):
+        raise RuntimeError("calendar down")
+
+
+def test_a_calendar_outage_alerts_the_owner(tmp_path, monkeypatch) -> None:
+    world = build_world(tmp_path, monkeypatch, market_calendar=FailingCalendar())
+    client = world["client"]
+    opt_in(client, OWNER)
+
+    result = client.get("/api/jobs/tick", headers=CRON).json()
+
+    assert result["status"] == "calendar_unavailable"
+    alerts = client.get(
+        "/api/jobs/alerts",
+        params={"trading_date": desk.DAY.isoformat()},
+        headers=bearer(OWNER),
+    ).json()["alerts"]
+    assert [alert["code"] for alert in alerts] == ["calendar_unavailable"]
+    assert len(world["legacy"].sent) == 1

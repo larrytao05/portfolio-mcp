@@ -71,7 +71,7 @@ from portfolio_mcp.credential_crypto import (
     PaperCredentials,
 )
 from portfolio_mcp.database import Database
-from portfolio_mcp.desk_alerts import AlertSender, DeskAlerts
+from portfolio_mcp.desk_alerts import CALENDAR_UNAVAILABLE, AlertSender, DeskAlerts
 from portfolio_mcp.desk_dispatch import DeskDispatcher, MarketDay, MayStart
 from portfolio_mcp.desk_jobs import (
     BAR_LOOKBACK,
@@ -730,6 +730,16 @@ def create_app(
             raise
         return "ok"
 
+    async def calendar_outage(today: date) -> None:
+        # Deployment-wide: tell the owner, if their desk would have run.
+        owner = users.legacy_owner()
+        eligible = EligibleDeskUsers(database, policy)
+        if owner is None or not eligible.still_eligible(owner.id):
+            return
+        alerts = services_for(owner.id).alerts
+        alerts.raise_alert(today, "tick", "", "failed", CALENDAR_UNAVAILABLE)
+        await alerts.deliver(today)
+
     dispatcher = DeskDispatcher(
         calendar=calendar,
         clock=service_clock,
@@ -737,6 +747,7 @@ def create_app(
         cursor=cursor,
         run_user=run_user,
         sync_market_data=sync_market_data,
+        calendar_unavailable=calendar_outage,
     )
 
     if recover_on_reads:
