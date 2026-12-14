@@ -102,7 +102,7 @@ def _error(status_code: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
         content={"error": {"code": code, "message": message}},
-        headers={"Cache-Control": "no-store"},
+        headers={"Cache-Control": "private, no-store"},
     )
 
 
@@ -143,7 +143,7 @@ def install_owner_login(
         if mode is not None:
             body["mode"] = mode
             body["user_id"] = getattr(principal, "user_id", None)
-        return JSONResponse(body, headers={"Cache-Control": "no-store"})
+        return JSONResponse(body, headers={"Cache-Control": "private, no-store"})
 
     @app.post("/api/auth/login")
     async def login(body: LoginRequest) -> Response:
@@ -156,7 +156,7 @@ def install_owner_login(
         if not owner_login.password_matches(body.password):
             return _error(401, "invalid_owner_password", "Incorrect password")
         response = JSONResponse(
-            {"authenticated": True}, headers={"Cache-Control": "no-store"}
+            {"authenticated": True}, headers={"Cache-Control": "private, no-store"}
         )
         response.set_cookie(
             SESSION_COOKIE,
@@ -172,7 +172,7 @@ def install_owner_login(
     @app.post("/api/auth/logout")
     async def logout() -> Response:
         response = JSONResponse(
-            {"authenticated": False}, headers={"Cache-Control": "no-store"}
+            {"authenticated": False}, headers={"Cache-Control": "private, no-store"}
         )
         response.delete_cookie(SESSION_COOKIE, path="/")
         return response
