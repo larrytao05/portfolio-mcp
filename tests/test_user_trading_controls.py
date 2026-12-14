@@ -1,5 +1,6 @@
 import threading
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from alembic.config import Config
@@ -162,7 +163,7 @@ def ready_to_trade(client: TestClient, user_id: str, **settings: object) -> None
     assert saved.status_code == 200, saved.text
 
 
-def draft_order(client: TestClient, quantity: str = "1") -> dict[str, object]:
+def draft_order(client: TestClient, quantity: str = "1") -> dict[str, Any]:
     response = client.post(
         "/api/order-drafts",
         json={
@@ -178,7 +179,7 @@ def draft_order(client: TestClient, quantity: str = "1") -> dict[str, object]:
     return response.json()["draft"]
 
 
-def confirm(client: TestClient, draft: dict[str, object]) -> dict[str, object]:
+def confirm(client: TestClient, draft: dict[str, Any]) -> dict[str, Any]:
     response = client.post(
         f"/api/order-drafts/{draft['id']}/confirm",
         json={"expected_fingerprint": draft["fingerprint"], "confirmed": True},
