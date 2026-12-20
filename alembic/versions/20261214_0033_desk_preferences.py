@@ -76,7 +76,9 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # SQLite commits these drops even if a lower revision then refuses.
-    for script in _revisions_downgraded_below_this_one():
+    # A downgrade that started above this revision has already asked them all.
+    asked = context.config.attributes.pop("downgrade_refusals_asked", False)
+    for script in [] if asked else _revisions_downgraded_below_this_one():
         refuse = getattr(script.module, "refuse_downgrade", None)
         if refuse is not None:
             refuse()

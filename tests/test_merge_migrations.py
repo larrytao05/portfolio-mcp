@@ -36,7 +36,7 @@ def test_both_prior_migration_heads_upgrade_without_losing_cancellation(
                 connection.execute(
                     text("SELECT version_num FROM alembic_version")
                 ).scalar()
-                == "20261214_0033"
+                == "20261220_0034"
             )
             assert (
                 connection.execute(
@@ -95,8 +95,8 @@ def test_populated_desk_binds_its_owner_at_0029_then_migrates(tmp_path, monkeypa
             text("SELECT id, verified_at FROM users")
         ).one()
     assert verified_at is None
-    monkeypatch.setenv("CLERK_ISSUER", " https://clerk.example/ ")
-    monkeypatch.setenv("PORTFOLIO_OWNER_CLERK_SUBJECT", " user_1 ")
+    monkeypatch.setenv("PORTFOLIO_OWNER_ISSUER", " https://clerk.example/ ")
+    monkeypatch.setenv("PORTFOLIO_OWNER_GOOGLE_SUBJECT", " user_1 ")
     monkeypatch.setenv("PORTFOLIO_OWNERSHIP_BACKFILL_USER_ID", f" {owner_id} ")
     with pytest.raises(Exception, match="sign in once"):
         command.upgrade(config, "head")

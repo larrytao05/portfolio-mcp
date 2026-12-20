@@ -3,11 +3,12 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
   getJson,
   SESSION_REJECTED_EVENT,
-  setSessionTokenGetter,
+  setSessionGuard,
+  signOut,
 } from "./client";
 
 afterEach(() => {
-  setSessionTokenGetter(null);
+  setSessionGuard(false);
   vi.unstubAllGlobals();
 });
 
@@ -21,41 +22,29 @@ function stubFetch(body: unknown = { ok: true }) {
   return fetchMock;
 }
 
-test("requests carry no Authorization header without a session", async () => {
+test("the session travels as a same-origin cookie, never a header", async () => {
   const fetchMock = stubFetch();
-  await getJson("/api/health");
-  expect(
-    new Headers(fetchMock.mock.calls[0][1].headers).has("Authorization"),
-  ).toBe(false);
-});
-
-test("same-origin requests attach a fresh session token per call", async () => {
-  const fetchMock = stubFetch();
-  const getter = vi
-    .fn()
-    .mockResolvedValueOnce("first")
-    .mockResolvedValueOnce("second");
-  setSessionTokenGetter(getter);
+  setSessionGuard(true);
   await getJson("/api/overview", {
     headers: { "Content-Type": "application/json" },
   });
-  await getJson("/api/overview");
-  const headers = fetchMock.mock.calls.map(
-    ([, init]) => new Headers(init.headers),
-  );
-  expect(headers[0].get("Authorization")).toBe("Bearer first");
-  expect(headers[0].get("Content-Type")).toBe("application/json");
-  expect(headers[1].get("Authorization")).toBe("Bearer second");
+  const init = fetchMock.mock.calls[0][1];
+  const headers = new Headers(init.headers);
+  expect(init.credentials).toBe("same-origin");
+  expect(headers.has("Authorization")).toBe(false);
+  expect(headers.get("Content-Type")).toBe("application/json");
 });
 
-test("a missing token fails without calling the API", async () => {
-  const fetchMock = stubFetch();
-  setSessionTokenGetter(() => Promise.resolve(null));
-  await expect(getJson("/api/overview")).rejects.toMatchObject({
-    status: 401,
-    code: "invalid_session",
+test("signing out posts to the server and reports a failure", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetchMock);
+  await signOut();
+  expect(fetchMock).toHaveBeenCalledWith("/api/auth/logout", {
+    method: "POST",
+    credentials: "same-origin",
   });
-  expect(fetchMock).not.toHaveBeenCalled();
+  fetchMock.mockResolvedValue(new Response(null, { status: 403 }));
+  await expect(signOut()).rejects.toMatchObject({ status: 403 });
 });
 
 test("responses that land after a session change are discarded", async () => {
@@ -68,13 +57,12 @@ test("responses that land after a session change are discarded", async () => {
       }),
     ),
   );
-  setSessionTokenGetter(() => Promise.resolve("old"));
+  setSessionGuard(true);
   const pending = getJson("/api/overview");
   await Promise.resolve();
-  await Promise.resolve();
-  setSessionTokenGetter(() => Promise.resolve("new"));
+  setSessionGuard(false);
   resolve(
-    new Response(JSON.stringify({ secret: "old user" }), { status: 401 }),
+    new Response(JSON.stringify({ secret: "old user" }), { status: 200 }),
   );
   await expect(pending).rejects.toMatchObject({ code: "stale_session" });
 });
@@ -96,24 +84,6 @@ function errorResponse(status: number, code: string) {
   });
 }
 
-test("tokens go only to same-origin API paths", async () => {
-  const fetchMock = stubFetch();
-  const getter = vi.fn().mockResolvedValue("secret");
-  setSessionTokenGetter(getter);
-  for (const path of [
-    "//evil.example/api/overview",
-    "https://evil.example/api/overview",
-    "/assets/app.js",
-    "/apiary",
-  ]) {
-    await getJson(path);
-  }
-  for (const [, init] of fetchMock.mock.calls) {
-    expect(new Headers(init.headers).has("Authorization")).toBe(false);
-  }
-  expect(getter).not.toHaveBeenCalled();
-});
-
 test("a session change aborts in-flight requests", async () => {
   const signals: AbortSignal[] = [];
   vi.stubGlobal(
@@ -127,17 +97,17 @@ test("a session change aborts in-flight requests", async () => {
       });
     }),
   );
-  setSessionTokenGetter(() => Promise.resolve("a"));
+  setSessionGuard(true);
   const pending = getJson("/api/refresh", { method: "POST" });
   await vi.waitFor(() => expect(signals).toHaveLength(1));
-  setSessionTokenGetter(null);
+  setSessionGuard(false);
   expect(signals[0].aborted).toBe(true);
   await expect(pending).rejects.toMatchObject({ code: "stale_session" });
 });
 
 test("the caller's own abort signal still applies", async () => {
   const fetchMock = stubFetch();
-  setSessionTokenGetter(() => Promise.resolve("a"));
+  setSessionGuard(true);
   const controller = new AbortController();
   await getJson("/api/overview", { signal: controller.signal });
   const signal = fetchMock.mock.calls[0][1].signal as AbortSignal;
@@ -146,10 +116,11 @@ test("the caller's own abort signal still applies", async () => {
   expect(signal.aborted).toBe(true);
 });
 
-test("disabled, uninvited and rejected sessions end the Clerk session", async () => {
+test("expired, disabled, uninvited and rejected sessions end the session", async () => {
   const seen = rejections();
-  setSessionTokenGetter(() => Promise.resolve("a"));
+  setSessionGuard(true);
   for (const [status, code] of [
+    [401, "sign_in_required"],
     [403, "not_invited"],
     [403, "account_disabled"],
     [401, "invalid_session"],
@@ -167,6 +138,7 @@ test("disabled, uninvited and rejected sessions end the Clerk session", async ()
   }
   seen.stop();
   expect(seen.codes).toEqual([
+    "sign_in_required",
     "not_invited",
     "account_disabled",
     "invalid_session",
@@ -174,18 +146,7 @@ test("disabled, uninvited and rejected sessions end the Clerk session", async ()
   ]);
 });
 
-test("an absent token ends the session", async () => {
-  const seen = rejections();
-  stubFetch();
-  setSessionTokenGetter(() => Promise.resolve(null));
-  await expect(getJson("/api/overview")).rejects.toMatchObject({
-    code: "invalid_session",
-  });
-  seen.stop();
-  expect(seen.codes).toEqual(["invalid_session"]);
-});
-
-test("legacy sessions do not raise Clerk rejections", async () => {
+test("local runs without sign-in raise no rejections", async () => {
   const seen = rejections();
   vi.stubGlobal(
     "fetch",
@@ -207,10 +168,10 @@ test("a delayed error from the previous session is ignored", async () => {
       }),
     ),
   );
-  setSessionTokenGetter(() => Promise.resolve("a"));
+  setSessionGuard(true);
   const pending = getJson("/api/overview");
   await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
-  setSessionTokenGetter(() => Promise.resolve("b"));
+  setSessionGuard(false);
   resolve(errorResponse(401, "invalid_session"));
   await expect(pending).rejects.toMatchObject({ code: "stale_session" });
   seen.stop();
@@ -219,7 +180,7 @@ test("a delayed error from the previous session is ignored", async () => {
 
 test("a refused session check is left to the sign-in gate", async () => {
   const seen = rejections();
-  setSessionTokenGetter(() => Promise.resolve("a"));
+  setSessionGuard(true);
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue(errorResponse(403, "awaiting_access")),

@@ -281,12 +281,14 @@ def _backfill_owner() -> str | None:
             "The bound owner must sign in once on the 20261214_0029 release to "
             "verify the binding before existing desk data is assigned to it"
         )
-    expected_issuer = (os.environ.get("CLERK_ISSUER") or "").strip().rstrip("/")
-    expected_subject = (os.environ.get("PORTFOLIO_OWNER_CLERK_SUBJECT") or "").strip()
+    expected_issuer = (os.environ.get("PORTFOLIO_OWNER_ISSUER") or "").strip().rstrip(
+        "/"
+    ) or "https://accounts.google.com"
+    expected_subject = (os.environ.get("PORTFOLIO_OWNER_GOOGLE_SUBJECT") or "").strip()
     if (expected_issuer, expected_subject) != (issuer, subject):
         raise OwnershipMigrationError(
             "The bound owner does not match the configured owner identity: set "
-            "CLERK_ISSUER and PORTFOLIO_OWNER_CLERK_SUBJECT to the owner's identity"
+            "PORTFOLIO_OWNER_GOOGLE_SUBJECT to the owner's Google account ID"
         )
     if (os.environ.get(BACKFILL_ENV) or "").strip() != owner_id:
         raise OwnershipMigrationError(

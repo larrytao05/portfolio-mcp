@@ -37,7 +37,7 @@ from portfolio_mcp.trading_settings_store import (
     trading_settings,
 )
 from tests.mcp_support import McpTradingContext, setup_mcp_services
-from tests.signed_in import OWNER, owner_clerk
+from tests.signed_in import OWNER, owner_google
 from tests.tenant_support import create_app
 from tests.test_server import EXPECTED_TOOLS
 
@@ -65,7 +65,8 @@ def build(tmp_path: Path, now: datetime = NOW, signed_in: bool = False):
         draft_service=ctx.drafts,
         submission_service=ctx.submission,
         mcp_auth_service=ctx.authorization,
-        clerk=owner_clerk(ctx.database_url) if signed_in else None,
+        google=owner_google(ctx.database_url) if signed_in else None,
+        **({"fixture_identity": False} if signed_in else {}),
     )
     seed_value(ctx, date(2026, 9, 9), equity(ctx))
     return ctx, TestClient(app)

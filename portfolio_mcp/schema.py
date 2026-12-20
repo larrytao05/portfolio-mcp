@@ -526,6 +526,16 @@ class BotTokenRecord(Owned, Base):
     revoked_at: Mapped[datetime | None] = mapped_column(UtcTimestamp())
 
 
+class BrowserSessionRecord(Owned, Base):
+    __tablename__ = "browser_sessions"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    created_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(UtcTimestamp())
+
+
 class BotTokenCallRecord(Base):
     __tablename__ = "bot_token_calls"
     __table_args__ = (Index("ix_bot_token_calls_token_id", "token_id"),)

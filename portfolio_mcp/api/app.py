@@ -39,7 +39,6 @@ from portfolio_mcp.alpaca_trading_policy import AlpacaTradingPolicy
 from portfolio_mcp.api.services import UserServices, bind_request, current_services
 from portfolio_mcp.auth import (
     AuthConfigurationError,
-    ClerkVerifier,
     install_auth,
     require_browser,
 )
@@ -57,6 +56,7 @@ from portfolio_mcp.bot_tokens import (
     BotTokenStore,
     register_bot_token_routes,
 )
+from portfolio_mcp.browser_sessions import BrowserSessionStore
 from portfolio_mcp.cancellation_service import CancellationService
 from portfolio_mcp.config import ExecutionSettings, SchwabSettings
 from portfolio_mcp.connection_store import (
@@ -96,6 +96,7 @@ from portfolio_mcp.execution import (
     OrderState,
 )
 from portfolio_mcp.fixtures import FixtureMarketDataProvider, FixturePortfolioProvider
+from portfolio_mcp.google_sign_in import GoogleSignIn
 from portfolio_mcp.mandate_api import register_mandate_routes
 from portfolio_mcp.mandate_runs import MandateRunner
 from portfolio_mcp.mandates import MandateService
@@ -386,7 +387,7 @@ def create_app(
     cron_secret: str | None = None,
     strategies: Mapping[str, Callable[..., Strategy]] = STRATEGIES,
     alert_sender: AlertSender | None = None,
-    clerk: ClerkVerifier | None = None,
+    google: GoogleSignIn | None = None,
     fixture_identity: bool = False,
     emergency_stop: Callable[[], bool] = emergency_stop_active,
     credential_cipher: CredentialCipher | None = None,
@@ -830,7 +831,8 @@ def create_app(
         users=users,
         bot_tokens=BotTokenAuthenticator(database),
         cron_secret=cron_secret,
-        clerk=clerk,
+        google=google,
+        sessions=BrowserSessionStore(database),
         admission=policy,
     )
     register_bot_token_routes(app, lambda: svc().bots)

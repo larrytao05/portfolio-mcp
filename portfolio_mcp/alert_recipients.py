@@ -1,14 +1,14 @@
 """Where a user's desk alerts go: their own verified email, looked up server side.
 
-The deployment owns the mail transport; the recipient comes only from Clerk's
-Backend API for the user's own subject. The desk stores the id of the address
+The deployment owns the mail transport; the recipient comes only from a contact
+directory keyed by the user's own subject. No directory ships with Google
+sign-in yet, so per-user email alerts stay off. The desk stores the id of the address
 that was verified at opt-in, never an address typed in a browser, and sends
 nothing when that address is no longer the user's verified primary one.
 """
 
 import asyncio
 import os
-import re
 import smtplib
 import ssl
 from collections.abc import Mapping
@@ -17,13 +17,9 @@ from datetime import datetime
 from email.message import EmailMessage
 from typing import Protocol
 
-import httpx
-
 from portfolio_mcp.provider import ProviderConfigurationError
 
-CLERK_API = "https://api.clerk.com/v1"
 _TIMEOUT = 10
-_SUBJECT = re.compile(r"user_[A-Za-z0-9]{1,64}")
 
 
 @dataclass(frozen=True)
@@ -45,52 +41,6 @@ class ContactDirectory(Protocol):
     async def primary_contact(self, subject: str) -> VerifiedContact | None:
         """The subject's verified primary email, or None when there is none."""
         ...
-
-
-class ClerkContactDirectory:
-    def __init__(
-        self,
-        secret_key: str,
-        transport: httpx.AsyncBaseTransport | None = None,
-        base_url: str = CLERK_API,
-    ) -> None:
-        self._secret_key = secret_key
-        self._transport = transport
-        self._base_url = base_url
-
-    async def primary_contact(self, subject: str) -> VerifiedContact | None:
-        if not _SUBJECT.fullmatch(subject):
-            return None
-        async with httpx.AsyncClient(
-            timeout=_TIMEOUT, transport=self._transport, follow_redirects=False
-        ) as client:
-            response = await client.get(
-                f"{self._base_url}/users/{subject}",
-                headers={"Authorization": f"Bearer {self._secret_key}"},
-            )
-        if response.status_code == 404:
-            return None
-        response.raise_for_status()
-        return _primary(response.json())
-
-
-def _primary(body: object) -> VerifiedContact | None:
-    if not isinstance(body, Mapping):
-        return None
-    primary = body.get("primary_email_address_id")
-    for item in body.get("email_addresses") or []:
-        if not isinstance(item, Mapping) or item.get("id") != primary:
-            continue
-        verification = item.get("verification")
-        address = item.get("email_address")
-        if (
-            isinstance(primary, str)
-            and isinstance(address, str)
-            and isinstance(verification, Mapping)
-            and verification.get("status") == "verified"
-        ):
-            return VerifiedContact(primary, address)
-    return None
 
 
 async def confirmed_contact(
@@ -171,14 +121,6 @@ def mail_transport_from_environment(
         source["ALERT_SMTP_PASSWORD"],
         source.get("ALERT_EMAIL_FROM") or source["ALERT_SMTP_USERNAME"],
     )
-
-
-def contact_directory_from_environment(
-    environment: Mapping[str, str] | None = None,
-) -> ClerkContactDirectory | None:
-    source = os.environ if environment is None else environment
-    secret = source.get("CLERK_SECRET_KEY")
-    return ClerkContactDirectory(secret) if secret else None
 
 
 class AlertSuppressedError(Exception):

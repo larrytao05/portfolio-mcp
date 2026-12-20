@@ -17,12 +17,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
 from portfolio_mcp.api.app import create_app  # noqa: E402
-from portfolio_mcp.auth import (  # noqa: E402
-    ClerkClaims,
-    ClerkSessionError,
-    ClerkSettings,
-    ClerkVerifier,
-)
+from portfolio_mcp.browser_sessions import BrowserSessionStore  # noqa: E402
 from portfolio_mcp.connection_store import ConnectionStore  # noqa: E402
 from portfolio_mcp.database import Database  # noqa: E402
 from portfolio_mcp.desk_preferences import DeskPreferenceStore  # noqa: E402
@@ -35,6 +30,11 @@ from portfolio_mcp.fixtures import (  # noqa: E402
     FixtureMarketDataProvider,
     FixturePortfolioProvider,
 )
+from portfolio_mcp.google_sign_in import (  # noqa: E402
+    GOOGLE_ISSUER,
+    GoogleSettings,
+    GoogleSignIn,
+)
 from portfolio_mcp.market_calendar import AlpacaMarketCalendar  # noqa: E402
 from portfolio_mcp.price_store import DailyBar  # noqa: E402
 from portfolio_mcp.risk_state import account_snapshot  # noqa: E402
@@ -42,7 +42,7 @@ from portfolio_mcp.schema import (  # noqa: E402
     DailyAccountValueRecord,
     PositionRecord,
 )
-from portfolio_mcp.tenancy import fixture_owner  # noqa: E402
+from portfolio_mcp.tenancy import ScopedDatabase  # noqa: E402
 from portfolio_mcp.trading_service import fixture_submission_validator  # noqa: E402
 from portfolio_mcp.trading_settings_store import (  # noqa: E402
     replace_trading_settings,
@@ -206,20 +206,14 @@ def mandate(symbol: str) -> dict:
     }
 
 
-class OwnerSession(ClerkVerifier):
-    token = "eyJreplay.owner.session"
-
-    def __init__(self, issuer: str, subject: str) -> None:
-        super().__init__(
-            ClerkSettings(issuer, frozenset({"http://testserver"}), subject),
-            lambda url: {"keys": []},
-        )
-        self._claims = ClerkClaims(issuer, subject, "sess_replay_owner")
-
-    def verify(self, token: str) -> ClerkClaims:
-        if token != self.token:
-            raise ClerkSessionError("Invalid session token")
-        return self._claims
+def owner_sign_in(subject: str) -> GoogleSignIn:
+    settings = GoogleSettings(
+        "replay.apps.googleusercontent.com",
+        "replay-client-secret",
+        "https://testserver",
+        subject,
+    )
+    return GoogleSignIn(settings, lambda url: {"keys": []})
 
 
 def replay(scratch: Path, kill_switch: bool = False) -> dict:
@@ -228,9 +222,9 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
     broker = FakeBroker(scenario="accepted_then_unknown", clock=clock)
     sender = FakeSender()
     database_url = f"sqlite:///{scratch / 'desk.sqlite'}"
-    database = fixture_owner(Database(database_url, clock))
-    owner_user = UserStore(database.base).legacy_owner()
-    assert owner_user is not None
+    base = Database(database_url, clock)
+    owner_user = UserStore(base).bind_owner(GOOGLE_ISSUER, "100000000000000000001")
+    database = ScopedDatabase(base, owner_user.id, is_legacy_owner=True)
     client = TestClient(
         create_app(
             provider,
@@ -240,7 +234,7 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
             order_read_provider=broker,
             database_url=database_url,
             clock=clock,
-            clerk=OwnerSession(owner_user.issuer, owner_user.subject),
+            google=owner_sign_in(owner_user.subject),
             cron_secret="replay-cron-secret",
             market_calendar=AlpacaMarketCalendar(calendar),
             daily_bar_provider=ReplayBars(),
@@ -248,7 +242,14 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
             alert_sender=sender,
         )
     )
-    owner = {"Authorization": f"Bearer {OwnerSession.token}"}
+    sessions = BrowserSessionStore(base)
+    owner: dict[str, str] = {}
+
+    def sign_in() -> None:
+        # Browser sessions last hours; the replay spans days.
+        owner["Cookie"] = f"__Host-portfolio_session={sessions.create(owner_user.id)}"
+
+    sign_in()
     routes = ConnectionStore(database)
     routes.save_connection("fixture", "fixture", "fixture", "fixture", True)
     routes.save_account_route(ACCOUNT, "fixture", ACCOUNT, trade_enabled=True)
@@ -268,7 +269,8 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
         updated_at=clock(),
         expected_version=0,
     )
-    assert client.post("/api/refresh", headers=owner).status_code == 200
+    first = client.post("/api/refresh", headers=owner)
+    assert first.status_code == 200, first.text
     snapshot = account_snapshot(database, ACCOUNT, clock())
     assert snapshot is not None
     with database.sessions.begin() as session:
@@ -310,6 +312,7 @@ def replay(scratch: Path, kill_switch: bool = False) -> dict:
 
     def tick(day: date, at: str) -> dict:
         clock.set(day, at)
+        sign_in()
         # The owner's own tick reports per-job results; the cron reply is counts only.
         response = client.post("/api/jobs/tick", headers=owner)
         assert response.status_code == 200, response.text

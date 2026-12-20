@@ -107,9 +107,9 @@ from `api/index.py` under `/api/*`. A hosted deployment needs:
   deploying a release with a new migration, otherwise every request gets 503
   `schema_not_ready`. Without a database URL the hosted app refuses to start
   rather than fall back to SQLite.
-- The Clerk settings below. On Vercel every route except `/api/auth/session`
-  requires a Clerk session; without valid Clerk settings every request gets 503
-  `auth_not_configured`.
+- The Google sign-in settings below. On Vercel every route except
+  `/api/auth/session` and the sign-in redirects requires the owner's session;
+  without valid settings every request gets 503 `auth_not_configured`.
 - `PORTFOLIO_EMERGENCY_STOP=off` to allow new paper orders. On Vercel a missing,
   blank or unrecognized value keeps the desk stopped; `on` stops every new order
   for every user while reads, reconciliation and cancellations keep working.
@@ -118,53 +118,62 @@ from `api/index.py` under `/api/*`. A hosted deployment needs:
 
 Local runs with none of these set keep using SQLite with no login.
 
-### Clerk sign-in
+### Google sign-in
 
-Signing in uses Clerk session tokens and needs:
+The dashboard signs the owner in with Google directly (OpenID Connect,
+authorization code flow with PKCE) and needs:
 
-- `CLERK_ISSUER`: the instance's HTTPS Frontend API URL; keys come from
-  `<issuer>/.well-known/jwks.json`.
-- `CLERK_AUTHORIZED_PARTIES`: comma-separated dashboard origins, matched
-  exactly against the token's `azp`.
-- `PORTFOLIO_OWNER_CLERK_SUBJECT`: the owner's Clerk user ID. Only this
-  identity is admitted; others get 403 `not_invited`.
-- Optional `CLERK_AUDIENCE`.
-- `VITE_CLERK_PUBLISHABLE_KEY` at dashboard build time turns on the Clerk
-  sign-in screen; without it the dashboard expects a local, open API.
+- `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: a Google Cloud OAuth client of
+  type "Web application" whose authorized redirect URI is exactly
+  `<PORTFOLIO_PUBLIC_ORIGIN>/api/auth/google/callback`.
+- `PORTFOLIO_PUBLIC_ORIGIN`: the dashboard's origin, such as
+  `https://portfolio-mcp-silk.vercel.app`. It must be https unless it is a
+  loopback address on a local run.
+- `PORTFOLIO_OWNER_GOOGLE_SUBJECT`: the owner's Google account ID, the numeric
+  `sub` claim, not an email address. Only this account is admitted; every
+  other Google account is sent back to the gate as `not_invited`.
+
+The server checks the ID token's signature, issuer, audience, expiry and nonce,
+then issues its own session: an `HttpOnly`, `Secure`, `SameSite=Strict` cookie
+that lasts 12 hours. Only a hash of it is stored, signing out revokes it, and
+every request rechecks that the account is still the enabled owner. The
+dashboard build needs no sign-in variables.
 
 Bind the existing desk to the owner once, explicitly:
 
 ```sh
-python -m portfolio_mcp.users bind-owner --issuer "$CLERK_ISSUER" \
-  --subject "$PORTFOLIO_OWNER_CLERK_SUBJECT"
+python -m portfolio_mcp.users bind-owner \
+  --subject "$PORTFOLIO_OWNER_GOOGLE_SUBJECT"
 ```
 
-Until bound, the owner's Clerk session gets 503 `owner_binding_missing`.
+Until bound, the owner's sign-in is refused with `owner_binding_missing`.
 
-An existing desk takes per-user ownership at revision `20261214_0030`. This
-release's API only serves a database at that head, so verify the owner first on
-the previous release, whose head is `20261214_0029`: run it, bind the owner and
-have them sign in once. Then deploy this release and authorize the backfill:
+An existing desk takes per-user ownership at revision `20261214_0030`, and that
+upgrade assigns existing desk data only to a bound owner who has signed in
+once. This release's API only serves a database at head, so a populated
+database that is still before `20261214_0030` cannot record that first sign-in
+with this release; plan that upgrade separately before migrating such a
+database. A new or empty database upgrades straight to head:
 
 ```sh
-# on the 20261214_0029 release
 python -m portfolio_mcp.database upgrade
-# bind-owner as above, then sign in once as the owner
-# on this release
-PORTFOLIO_OWNERSHIP_BACKFILL_USER_ID=<owner id from show-owner> \
-  python -m portfolio_mcp.database upgrade
 ```
 
-The upgrade refuses, before changing anything, unless exactly one enabled,
-verified owner matches `CLERK_ISSUER` and `PORTFOLIO_OWNER_CLERK_SUBJECT`, the
-backfill id names that owner, and no row references a missing parent.
-Keep the Clerk instance invite-only. Invalid Clerk settings close the API with
-503 `auth_not_configured`. Bot tokens and the scheduler secret keep working.
+For a populated database the upgrade refuses, before changing anything, unless
+exactly one enabled, verified owner matches `PORTFOLIO_OWNER_GOOGLE_SUBJECT`
+(issuer `https://accounts.google.com`, or `PORTFOLIO_OWNER_ISSUER`),
+`PORTFOLIO_OWNERSHIP_BACKFILL_USER_ID` names that owner, and no row references
+a missing parent.
+Invalid sign-in settings close the API with 503 `auth_not_configured`. Bot
+tokens and the scheduler secret keep working and are never accepted as a
+browser session.
 The owner password, session secret and owner token are retired:
 `PORTFOLIO_OWNER_PASSWORD`, `PORTFOLIO_SESSION_SECRET` and
 `PORTFOLIO_OWNER_TOKEN` grant nothing, close the API with 503
-`auth_not_configured` while Clerk is not configured, and old owner cookies are
-cleared.
+`auth_not_configured` while Google sign-in is not configured, and old owner
+cookies are cleared.
+`PORTFOLIO_GOOGLE_OIDC_STUB` (loopback only, refused on Vercel) points sign-in
+at a stand-in provider for isolated verification.
 `PORTFOLIO_FIXTURE_IDENTITY=1` (local only, refused on Vercel) provisions a
 loopback fixture owner for isolated verification.
 

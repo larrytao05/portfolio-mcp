@@ -213,8 +213,8 @@ def _delete_user(engine: Engine, user_id: str) -> None:
 
 
 def _authorize(monkeypatch, owner: str) -> None:  # type: ignore[no-untyped-def]
-    monkeypatch.setenv("CLERK_ISSUER", f" {ISSUER}/ ")
-    monkeypatch.setenv("PORTFOLIO_OWNER_CLERK_SUBJECT", owner)
+    monkeypatch.setenv("PORTFOLIO_OWNER_ISSUER", f" {ISSUER}/ ")
+    monkeypatch.setenv("PORTFOLIO_OWNER_GOOGLE_SUBJECT", owner)
     monkeypatch.setenv("PORTFOLIO_OWNERSHIP_BACKFILL_USER_ID", f" {owner} ")
 
 
@@ -275,8 +275,8 @@ def _refused(engine: Engine, match: str, history: object) -> None:
 
 def test_empty_install_reaches_head_without_an_owner(tmp_path, monkeypatch) -> None:
     for name in (
-        "CLERK_ISSUER",
-        "PORTFOLIO_OWNER_CLERK_SUBJECT",
+        "PORTFOLIO_OWNER_ISSUER",
+        "PORTFOLIO_OWNER_GOOGLE_SUBJECT",
         "PORTFOLIO_OWNERSHIP_BACKFILL_USER_ID",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -305,12 +305,12 @@ def test_refusals_leave_history_and_guards_intact(tmp_path, monkeypatch) -> None
     _delete_user(engine, pending)
 
     owner = _add_user(engine, owner=True)
-    monkeypatch.delenv("CLERK_ISSUER")
-    monkeypatch.delenv("PORTFOLIO_OWNER_CLERK_SUBJECT")
+    monkeypatch.delenv("PORTFOLIO_OWNER_ISSUER")
+    monkeypatch.delenv("PORTFOLIO_OWNER_GOOGLE_SUBJECT")
     monkeypatch.setenv("PORTFOLIO_OWNERSHIP_BACKFILL_USER_ID", owner)
     _refused(engine, "configured owner identity", history)
     _authorize(monkeypatch, owner)
-    monkeypatch.setenv("PORTFOLIO_OWNER_CLERK_SUBJECT", "someone-else")
+    monkeypatch.setenv("PORTFOLIO_OWNER_GOOGLE_SUBJECT", "someone-else")
     _refused(engine, "configured owner identity", history)
     _authorize(monkeypatch, owner)
     monkeypatch.delenv("PORTFOLIO_OWNERSHIP_BACKFILL_USER_ID")

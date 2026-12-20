@@ -1,10 +1,8 @@
 import asyncio
 
-import httpx
 import pytest
 
 from portfolio_mcp.alert_recipients import (
-    ClerkContactDirectory,
     VerifiedContact,
     confirmed_contact,
     mail_transport_from_environment,
@@ -12,85 +10,25 @@ from portfolio_mcp.alert_recipients import (
 )
 from portfolio_mcp.provider import ProviderConfigurationError
 
-SUBJECT = "user_2abcDEF"
+SUBJECT = "100000000000000000001"
 
 
-def clerk_user(status: str = "verified", primary: str = "idn_1") -> dict:
-    return {
-        "id": SUBJECT,
-        "primary_email_address_id": primary,
-        "email_addresses": [
-            {
-                "id": "idn_1",
-                "email_address": "larry@example.com",
-                "verification": {"status": status},
-            },
-            {
-                "id": "idn_2",
-                "email_address": "other@example.com",
-                "verification": {"status": "verified"},
-            },
-        ],
-    }
+class Directory:
+    def __init__(self, contact: VerifiedContact | None) -> None:
+        self._contact = contact
 
-
-def directory(body: dict | None, status_code: int = 200, seen=None):
-    def handle(request: httpx.Request) -> httpx.Response:
-        if seen is not None:
-            seen.append(request)
-        return httpx.Response(status_code, json=body)
-
-    return ClerkContactDirectory("sk_test_fake", httpx.MockTransport(handle))
-
-
-def test_reads_the_verified_primary_address_server_side() -> None:
-    seen: list[httpx.Request] = []
-
-    contact = asyncio.run(directory(clerk_user(), seen=seen).primary_contact(SUBJECT))
-
-    assert contact == VerifiedContact("idn_1", "larry@example.com")
-    assert contact is not None
-    assert contact.masked == "l***@example.com"
-    assert seen[0].url.path == f"/v1/users/{SUBJECT}"
-    assert seen[0].headers["authorization"] == "Bearer sk_test_fake"
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        clerk_user(status="unverified"),
-        clerk_user(primary="idn_missing"),
-        {"email_addresses": "bad"},
-    ],
-)
-def test_no_contact_without_a_verified_primary(body) -> None:
-    assert asyncio.run(directory(body).primary_contact(SUBJECT)) is None
-
-
-def test_unknown_or_malformed_subject_has_no_contact() -> None:
-    seen: list[httpx.Request] = []
-
-    assert asyncio.run(directory(None, 404).primary_contact(SUBJECT)) is None
-    assert (
-        asyncio.run(directory(clerk_user(), seen=seen).primary_contact("../users"))
-        is None
-    )
-    assert seen == []
-
-
-def test_lookup_outage_raises_instead_of_guessing() -> None:
-    with pytest.raises(httpx.HTTPStatusError):
-        asyncio.run(directory({}, 503).primary_contact(SUBJECT))
+    async def primary_contact(self, subject: str) -> VerifiedContact | None:
+        return self._contact if subject == SUBJECT else None
 
 
 def test_delivery_requires_the_address_verified_at_opt_in() -> None:
-    clerk = directory(clerk_user(primary="idn_2"))
+    current = VerifiedContact("idn_2", "other@example.com")
+    directory = Directory(current)
 
-    assert asyncio.run(confirmed_contact(clerk, SUBJECT, "idn_1")) is None
-    assert asyncio.run(confirmed_contact(clerk, SUBJECT, None)) is None
-    assert asyncio.run(confirmed_contact(clerk, SUBJECT, "idn_2")) == VerifiedContact(
-        "idn_2", "other@example.com"
-    )
+    assert asyncio.run(confirmed_contact(directory, SUBJECT, "idn_1")) is None
+    assert asyncio.run(confirmed_contact(directory, SUBJECT, None)) is None
+    assert asyncio.run(confirmed_contact(directory, SUBJECT, "idn_2")) == current
+    assert current.masked == "o***@example.com"
 
 
 def test_mask_address() -> None:

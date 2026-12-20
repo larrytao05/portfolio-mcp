@@ -1,48 +1,39 @@
 import hmac
-import os
-import threading
-import time
-from collections.abc import Callable, Mapping
+import secrets
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 from urllib.parse import urlsplit
 
-import httpx
-import jwt
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from portfolio_mcp.admission import AdmissionPolicy
 from portfolio_mcp.bot_tokens import CRON_ROUTE, BotTokenAuthenticator, bot_may_call
-from portfolio_mcp.users import UserStore
-
-PrincipalKind = Literal["local", "clerk", "bot", "scheduler"]
-BROWSER_KINDS = frozenset({"local", "clerk"})
-SESSION_PATH = "/api/auth/session"
-RETIRED_SESSION_COOKIE = "portfolio_owner_session"
-RETIRED_CREDENTIALS = (
-    "PORTFOLIO_OWNER_PASSWORD",
-    "PORTFOLIO_SESSION_SECRET",
-    "PORTFOLIO_OWNER_TOKEN",
+from portfolio_mcp.browser_sessions import SESSION_LIFETIME, BrowserSessionStore
+from portfolio_mcp.google_sign_in import (
+    CALLBACK_PATH,
+    GOOGLE_ISSUER,
+    AuthConfigurationError,
+    GoogleSignIn,
+    GoogleSignInError,
+    GoogleUnavailableError,
+    SignInAttempt,
 )
-JWKS_CACHE_SECONDS = 60 * 60
-JWKS_REFRESH_SECONDS = 30
-JWKS_TIMEOUT_SECONDS = 5.0
-CLOCK_SKEW_SECONDS = 30
-_REQUIRED_CLAIMS = ["exp", "iat", "nbf", "iss", "sub", "sid", "azp"]
+from portfolio_mcp.users import User, UserStore
 
+__all__ = ["AuthConfigurationError"]
 
-class AuthConfigurationError(Exception):
-    pass
-
-
-class ClerkSessionError(Exception):
-    pass
-
-
-class ClerkUnavailableError(Exception):
-    pass
+PrincipalKind = Literal["local", "google", "bot", "scheduler"]
+BROWSER_KINDS = frozenset({"local", "google"})
+SESSION_PATH = "/api/auth/session"
+START_PATH = "/api/auth/google/start"
+LOGOUT_PATH = "/api/auth/logout"
+SIGNED_OUT_PATHS = frozenset({SESSION_PATH, START_PATH, CALLBACK_PATH, LOGOUT_PATH})
+SESSION_COOKIE = "portfolio_session"
+ATTEMPT_COOKIE = "portfolio_sign_in"
+ATTEMPT_SECONDS = 10 * 60
+RETIRED_SESSION_COOKIE = "portfolio_owner_session"
 
 
 @dataclass(frozen=True)
@@ -55,189 +46,14 @@ class Principal:
 
 
 @dataclass(frozen=True)
-class ClerkClaims:
-    issuer: str
-    subject: str
-    session_id: str
+class Refusal:
+    status_code: int
+    code: str
+    message: str
 
 
-def _origin(value: str) -> str | None:
-    try:
-        parts = urlsplit(value)
-        parts.port
-    except ValueError:
-        return None
-    if parts.scheme not in {"http", "https"} or not parts.hostname:
-        return None
-    if parts.path not in {"", "/"} or parts.query or parts.fragment:
-        return None
-    if parts.username or parts.password:
-        return None
-    return f"{parts.scheme}://{parts.netloc}"
-
-
-@dataclass(frozen=True)
-class ClerkSettings:
-    issuer: str
-    authorized_parties: frozenset[str]
-    owner_subject: str
-    audience: str | None = None
-
-    @property
-    def jwks_url(self) -> str:
-        return f"{self.issuer}/.well-known/jwks.json"
-
-    @classmethod
-    def from_environment(
-        cls, environment: Mapping[str, str] | None = None
-    ) -> "ClerkSettings | None":
-        source = os.environ if environment is None else environment
-        issuer = (source.get("CLERK_ISSUER") or "").strip().rstrip("/")
-        if not issuer and any(source.get(name) for name in RETIRED_CREDENTIALS):
-            raise AuthConfigurationError(
-                "Owner password and token sign-in are retired; configure Clerk"
-            )
-        if not issuer and not source.get("VERCEL"):
-            return None
-        try:
-            parts = urlsplit(issuer)
-            parts.port
-        except ValueError as error:
-            raise AuthConfigurationError("CLERK_ISSUER must be an https URL") from error
-        if (
-            parts.scheme != "https"
-            or not parts.hostname
-            or parts.username is not None
-            or parts.netloc != parts.netloc.lower()
-            or issuer != f"https://{parts.netloc}"
-        ):
-            raise AuthConfigurationError(
-                "CLERK_ISSUER must be a lowercase https origin with no path"
-            )
-        parties = [
-            item.strip()
-            for item in (source.get("CLERK_AUTHORIZED_PARTIES") or "").split(",")
-            if item.strip()
-        ]
-        origins = {_origin(item) for item in parties}
-        if not parties or None in origins:
-            raise AuthConfigurationError(
-                "CLERK_AUTHORIZED_PARTIES must list the dashboard origins"
-            )
-        subject = (source.get("PORTFOLIO_OWNER_CLERK_SUBJECT") or "").strip()
-        if not subject:
-            raise AuthConfigurationError("PORTFOLIO_OWNER_CLERK_SUBJECT is required")
-        audience = (source.get("CLERK_AUDIENCE") or "").strip() or None
-        return cls(
-            issuer,
-            frozenset(origin for origin in origins if origin is not None),
-            subject,
-            audience,
-        )
-
-
-def fetch_jwks(url: str) -> Mapping[str, Any]:
-    response = httpx.get(url, timeout=JWKS_TIMEOUT_SECONDS, follow_redirects=False)
-    response.raise_for_status()
-    return response.json()
-
-
-def _signing_keys(document: Mapping[str, Any]) -> dict[str, jwt.PyJWK]:
-    keys: dict[str, jwt.PyJWK] = {}
-    entries = document.get("keys") if isinstance(document, Mapping) else None
-    for entry in entries if isinstance(entries, list) else []:
-        if not isinstance(entry, dict):
-            continue
-        kid = entry.get("kid")
-        if entry.get("kty") != "RSA" or not isinstance(kid, str) or not kid:
-            continue
-        if entry.get("use", "sig") != "sig" or entry.get("alg", "RS256") != "RS256":
-            continue
-        try:
-            keys[kid] = jwt.PyJWK(entry, algorithm="RS256")
-        except jwt.PyJWTError:
-            continue
-    return keys
-
-
-class ClerkVerifier:
-    def __init__(
-        self,
-        settings: ClerkSettings,
-        fetch: Callable[[str], Mapping[str, Any]] = fetch_jwks,
-        monotonic: Callable[[], float] = time.monotonic,
-    ) -> None:
-        self.settings = settings
-        self._fetch = fetch
-        self._monotonic = monotonic
-        self._lock = threading.Lock()
-        self._keys: dict[str, jwt.PyJWK] = {}
-        self._fetched_at: float | None = None
-        self._attempted_at: float | None = None
-
-    def _key(self, kid: str) -> jwt.PyJWK | None:
-        with self._lock:
-            now = self._monotonic()
-            fresh = (
-                self._fetched_at is not None
-                and now - self._fetched_at < JWKS_CACHE_SECONDS
-            )
-            if fresh and kid in self._keys:
-                return self._keys[kid]
-            if (
-                self._attempted_at is not None
-                and now - self._attempted_at < JWKS_REFRESH_SECONDS
-            ):
-                if not fresh:
-                    raise ClerkUnavailableError("Signing keys are unavailable")
-                return None
-            self._attempted_at = now
-            try:
-                keys = _signing_keys(self._fetch(self.settings.jwks_url))
-            except Exception as error:
-                if fresh:
-                    return None
-                raise ClerkUnavailableError("Signing keys are unavailable") from error
-            self._keys, self._fetched_at = keys, now
-            return keys.get(kid)
-
-    def verify(self, token: str) -> ClerkClaims:
-        try:
-            header = jwt.get_unverified_header(token)
-        except jwt.PyJWTError as error:
-            raise ClerkSessionError("Malformed session token") from error
-        kid = header.get("kid")
-        if header.get("alg") != "RS256" or not isinstance(kid, str) or not kid:
-            raise ClerkSessionError("Unsupported session token")
-        key = self._key(kid)
-        if key is None:
-            raise ClerkSessionError("Unknown signing key")
-        settings = self.settings
-        try:
-            claims = jwt.decode(
-                token,
-                key.key,
-                algorithms=["RS256"],
-                issuer=settings.issuer,
-                audience=settings.audience,
-                leeway=CLOCK_SKEW_SECONDS,
-                options={
-                    "require": _REQUIRED_CLAIMS,
-                    "verify_aud": settings.audience is not None,
-                },
-            )
-        except jwt.PyJWTError as error:
-            raise ClerkSessionError("Invalid session token") from error
-        subject, session_id = claims.get("sub"), claims.get("sid")
-        if not isinstance(subject, str) or not subject:
-            raise ClerkSessionError("Invalid session subject")
-        if not isinstance(session_id, str) or not session_id:
-            raise ClerkSessionError("Invalid session id")
-        if claims.get("azp") not in settings.authorized_parties:
-            raise ClerkSessionError("Unauthorized party")
-        if claims.get("sts", "active") != "active" or "act" in claims:
-            raise ClerkSessionError("Session is not active")
-        return ClerkClaims(settings.issuer, subject, session_id)
+def cookie_name(name: str, secure: bool) -> str:
+    return f"__Host-{name}" if secure else name
 
 
 def _error(status_code: int, code: str, message: str) -> JSONResponse:
@@ -274,21 +90,21 @@ def cross_site(request: Request) -> bool:
     return urlsplit(origin).netloc != request.headers.get("host")
 
 
-def _looks_like_jwt(credential: str) -> bool:
-    return credential.count(".") == 2 and credential.startswith("ey")
-
-
 def install_auth(
     app: FastAPI,
     *,
     users: UserStore,
     bot_tokens: BotTokenAuthenticator,
+    sessions: BrowserSessionStore,
     cron_secret: str | None = None,
-    clerk: ClerkVerifier | None = None,
+    google: GoogleSignIn | None = None,
     admission: AdmissionPolicy | None = None,
 ) -> None:
     policy = admission or AdmissionPolicy.from_environment()
-    sign_in_required = clerk is not None
+    sign_in_required = google is not None
+    secure = google is not None and google.settings.secure
+    session_cookie = cookie_name(SESSION_COOKIE, secure)
+    attempt_cookie = cookie_name(ATTEMPT_COOKIE, secure)
 
     def owner_id() -> str | None:
         owner = users.legacy_owner()
@@ -301,41 +117,49 @@ def install_auth(
         request.state.principal = principal
         return await call_next(request)
 
-    async def clerk_session(request: Request, call_next, credential: str):  # type: ignore[no-untyped-def]
-        assert clerk is not None
-        try:
-            claims = await run_in_threadpool(clerk.verify, credential)
-        except ClerkUnavailableError:
-            return _error(503, "auth_unavailable", "Sign-in is temporarily unavailable")
-        except ClerkSessionError:
-            return _error(401, "invalid_session", "Sign in again")
+    def refusal(user: User | None, subject: str) -> Refusal | None:
+        """Why this Google account may not use the desk right now, if it may not."""
+        assert google is not None
+        owner_subject = google.settings.owner_subject
         if not policy.configured:
-            return _error(503, "admission_not_configured", "Sign-in is closed")
-        user = users.find(claims.issuer, claims.subject)
-        if user is None and claims.subject == clerk.settings.owner_subject:
-            return _error(
+            return Refusal(503, "admission_not_configured", "Sign-in is closed")
+        if user is None and subject == owner_subject:
+            return Refusal(
                 503, "owner_binding_missing", "The owner account is not bound yet"
             )
-        if user is None and policy.creates_on_first_session:
-            user = await run_in_threadpool(
-                users.admit_open, claims.issuer, claims.subject
-            )
         if user is not None and not user.enabled:
-            return _error(403, "account_disabled", "This account is disabled")
-        if (
-            user is not None
-            and user.is_legacy_owner
-            and claims.subject != clerk.settings.owner_subject
-        ):
-            return _error(403, "not_invited", "This account has not been invited")
+            return Refusal(403, "account_disabled", "This account is disabled")
+        if user is not None and user.is_legacy_owner and subject != owner_subject:
+            return Refusal(403, "not_invited", "This account has not been invited")
         if user is None and policy.mode == "owner_only":
-            return _error(403, "not_invited", "This account has not been invited")
+            return Refusal(403, "not_invited", "This account has not been invited")
         if not policy.admits(user):
-            return _error(403, "awaiting_access", "Awaiting access")
-        assert user is not None
-        if user.verified_at is None:
-            users.mark_verified(user.id)
-        principal = Principal("clerk", user_id=user.id, session_id=claims.session_id)
+            return Refusal(403, "awaiting_access", "Awaiting access")
+        return None
+
+    def session_user(token: str) -> tuple[Principal | None, Refusal | None]:
+        # Every request rechecks the account, so disabling it ends its sessions.
+        found = sessions.find(token)
+        user = users.get(found.user_id) if found is not None else None
+        if found is None or user is None or user.issuer != GOOGLE_ISSUER:
+            return None, Refusal(401, "invalid_session", "Sign in again")
+        refused = refusal(user, user.subject)
+        if refused is not None:
+            return None, refused
+        return Principal("google", user_id=user.id, session_id=found.id), None
+
+    async def browser_session(request: Request, call_next):  # type: ignore[no-untyped-def]
+        token = request.cookies.get(session_cookie)
+        signed_out = request.url.path in SIGNED_OUT_PATHS
+        if not token:
+            if signed_out:
+                return await proceed(request, call_next, None)
+            return _error(401, "sign_in_required", "Sign in to continue")
+        principal, refused = await run_in_threadpool(session_user, token)
+        if principal is None and signed_out:
+            return await proceed(request, call_next, None)
+        if refused is not None:
+            return _error(refused.status_code, refused.code, refused.message)
         return await proceed(request, call_next, principal)
 
     async def bot_call(request: Request, call_next, credential: str):  # type: ignore[no-untyped-def]
@@ -344,8 +168,7 @@ def install_auth(
         token = bot_tokens.find(credential)
         if token is None or token.revoked_at is not None:
             outcome = "unknown_token" if token is None else "revoked_token"
-            audit = not sign_in_required and not _looks_like_jwt(credential)
-            if token is not None or audit:
+            if token is not None or not sign_in_required:
                 bot_tokens.record_call(token, method, path, route, outcome, 401)
             return _error(401, "invalid_token", "The token is invalid or revoked")
         if not policy.configured:
@@ -399,13 +222,9 @@ def install_auth(
                 CRON_ROUTE,
             ) and _same_secret(credential, cron_secret):
                 return await proceed(request, call_next, Principal("scheduler"))
-            if clerk is not None and _looks_like_jwt(credential):
-                return await clerk_session(request, call_next, credential)
             return await bot_call(request, call_next, credential)
         if sign_in_required:
-            if request.url.path == SESSION_PATH:
-                return await proceed(request, call_next, None)
-            return _error(401, "sign_in_required", "Sign in to continue")
+            return await browser_session(request, call_next)
         return await proceed(request, call_next, Principal("local", user_id=owner_id()))
 
     @app.middleware("http")
@@ -414,6 +233,93 @@ def install_auth(
         response.headers.setdefault("Cache-Control", "private, no-store")
         return response
 
+    def set_cookie(response: Response, name: str, value: str, **options) -> None:  # type: ignore[no-untyped-def]
+        response.set_cookie(name, value, secure=secure, httponly=True, **options)
+
+    def clear_cookie(response: Response, name: str, samesite: str) -> None:
+        response.delete_cookie(
+            name,
+            path="/",
+            secure=secure,
+            httponly=True,
+            samesite=samesite,  # type: ignore[arg-type]
+        )
+
+    def back_to_dashboard(outcome: str | None = None) -> RedirectResponse:
+        target = f"/?sign_in={outcome}" if outcome else "/"
+        response = RedirectResponse(target, status_code=303)
+        response.headers["Cache-Control"] = "private, no-store"
+        clear_cookie(response, attempt_cookie, "lax")
+        return response
+
+    def register_sign_in(google: GoogleSignIn) -> None:
+        @app.get(START_PATH)
+        async def start_sign_in() -> Response:
+            attempt = SignInAttempt.new()
+            response = RedirectResponse(
+                google.authorization_url(attempt), status_code=303
+            )
+            # Lax, so the cookie comes back when Google returns the browser here.
+            set_cookie(
+                response,
+                attempt_cookie,
+                attempt.encode(),
+                max_age=ATTEMPT_SECONDS,
+                path="/",
+                samesite="lax",
+            )
+            return response
+
+        @app.get(CALLBACK_PATH)
+        async def finish_sign_in(request: Request) -> Response:
+            attempt = SignInAttempt.decode(request.cookies.get(attempt_cookie))
+            code, state = (
+                request.query_params.get("code"),
+                request.query_params.get("state"),
+            )
+            if attempt is None or not state or not code:
+                return back_to_dashboard("failed")
+            if not secrets.compare_digest(state.encode(), attempt.state.encode()):
+                return back_to_dashboard("failed")
+            try:
+                subject = await run_in_threadpool(google.subject, code, attempt)
+            except GoogleUnavailableError:
+                return back_to_dashboard("unavailable")
+            except GoogleSignInError:
+                return back_to_dashboard("failed")
+            user = users.find(GOOGLE_ISSUER, subject)
+            owner = subject == google.settings.owner_subject
+            if user is None and not owner and policy.creates_on_first_session:
+                user = await run_in_threadpool(users.admit_open, GOOGLE_ISSUER, subject)
+            refused = refusal(user, subject)
+            if refused is not None:
+                return back_to_dashboard(refused.code)
+            assert user is not None
+            if user.verified_at is None:
+                users.mark_verified(user.id)
+            previous = request.cookies.get(session_cookie)
+            if previous:
+                sessions.revoke(previous)
+            response = back_to_dashboard()
+            set_cookie(
+                response,
+                session_cookie,
+                sessions.create(user.id),
+                max_age=int(SESSION_LIFETIME.total_seconds()),
+                path="/",
+                samesite="strict",
+            )
+            return response
+
+        @app.post(LOGOUT_PATH)
+        async def sign_out(request: Request) -> Response:
+            token = request.cookies.get(session_cookie)
+            if token:
+                sessions.revoke(token)
+            response = Response(status_code=204)
+            clear_cookie(response, session_cookie, "strict")
+            return response
+
     @app.get(SESSION_PATH)
     async def session(request: Request) -> JSONResponse:
         principal = current_principal(request)
@@ -421,7 +327,7 @@ def install_auth(
         body: dict[str, object] = {
             "login_required": sign_in_required,
             "authenticated": authenticated,
-            "clerk": clerk is not None,
+            "provider": "google" if google is not None else None,
         }
         if principal is not None and authenticated:
             body["mode"] = principal.kind
@@ -431,8 +337,10 @@ def install_auth(
             response.delete_cookie(RETIRED_SESSION_COOKIE, path="/")
         return response
 
+    if google is not None:
+        register_sign_in(google)
+
     app.state.sign_in_required = sign_in_required
-    app.state.clerk_enabled = clerk is not None
 
 
 def current_principal(request: Request) -> Principal | None:
