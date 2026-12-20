@@ -103,17 +103,21 @@ function sessionQueryClient() {
 }
 
 // The callback returns here with ?sign_in=<reason> when it refuses an account.
-function takeSignInOutcome(): string | null {
+function signInOutcome(): string | null {
+  return new URL(window.location.href).searchParams.get("sign_in");
+}
+
+function clearSignInOutcome() {
   const url = new URL(window.location.href);
-  const outcome = url.searchParams.get("sign_in");
-  if (outcome === null) return null;
+  if (!url.searchParams.has("sign_in")) return;
   url.searchParams.delete("sign_in");
   window.history.replaceState(null, "", url);
-  return outcome;
 }
 
 export function SignInGate({ children }: { children: ReactNode }) {
   const [gate, setGate] = useState<Gate>({ status: "checking" });
+  // Read once during render so a repeated effect still sees the outcome.
+  const [outcome] = useState(signInOutcome);
 
   const check = useCallback(async (reason: string | null) => {
     setGate({ status: "checking" });
@@ -134,8 +138,9 @@ export function SignInGate({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void check(takeSignInOutcome());
-  }, [check]);
+    clearSignInOutcome();
+    void check(outcome);
+  }, [check, outcome]);
 
   useEffect(() => {
     const reject = (event: Event) => {

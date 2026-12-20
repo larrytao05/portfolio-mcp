@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { AccountControl } from "./AccountControl";
@@ -101,6 +102,20 @@ test.each([
   expect(screen.getByRole("link", { name: "Sign in with Google" })).toBeTruthy();
   expect(screen.queryByText("Private portfolio")).toBeNull();
   expect(window.location.search).toBe("?tab=overview");
+});
+
+test("a refused sign-in is still explained under StrictMode", async () => {
+  api.getOwnerSession.mockResolvedValue(SIGNED_OUT);
+  window.history.replaceState(null, "", "/?sign_in=not_invited");
+  render(
+    <StrictMode>
+      <SignInGate>Private portfolio</SignInGate>
+    </StrictMode>,
+  );
+  expect((await screen.findByRole("alert")).textContent).toMatch(/has not been invited/);
+  await act(async () => {});
+  expect(screen.getByRole("alert").textContent).toMatch(/has not been invited/);
+  expect(window.location.search).toBe("");
 });
 
 test("a closed or failing API explains itself and can be retried", async () => {
