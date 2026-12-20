@@ -22,7 +22,6 @@ from portfolio_mcp.database import (
     Database,
     SchemaNotReadyError,
     at_revision,
-    resolve_database_url,
 )
 from portfolio_mcp.desk_alerts import alert_sender_from_environment
 from portfolio_mcp.google_sign_in import GoogleSettings, GoogleSignIn
@@ -46,7 +45,7 @@ except ProviderConfigurationError:
 
 def owner_verification_app(google: GoogleSettings | None) -> FastAPI | None:
     """Lets the owner prove their sign-in while existing data awaits ownership."""
-    url = resolve_database_url(create_database_url())
+    url = create_database_url()
     if google is None or not at_revision(url, USERS_REVISION):
         return None
     database = Database(url, auto_upgrade=False, require_head=False)

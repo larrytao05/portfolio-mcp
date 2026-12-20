@@ -86,6 +86,7 @@ def upgrade_database(database_url: str, revision: str = "head") -> None:
 
 
 def at_revision(database_url: str, revision: str) -> bool:
+    database_url = resolve_database_url(database_url)
     engine = _create_engine(database_url)
     try:
         with engine.connect() as connection:
