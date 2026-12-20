@@ -16,12 +16,13 @@ from portfolio_mcp.api import create_app
 from portfolio_mcp.auth import (
     AuthConfigurationError,
     Principal,
+    create_owner_verification_app,
     require_browser,
     require_user,
 )
 from portfolio_mcp.bot_tokens import BotTokenStore
 from portfolio_mcp.browser_sessions import SESSION_LIFETIME, BrowserSessionStore
-from portfolio_mcp.database import Database
+from portfolio_mcp.database import Database, at_revision, upgrade_database
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.google_sign_in import (
     JWKS_CACHE_SECONDS,
@@ -35,6 +36,7 @@ from portfolio_mcp.google_sign_in import (
 from portfolio_mcp.schema import BotTokenCallRecord, BrowserSessionRecord, UserRecord
 from portfolio_mcp.users import (
     FIXTURE_ISSUER,
+    USERS_REVISION,
     OwnerBindingError,
     UserStore,
 )
@@ -762,3 +764,67 @@ def test_scheduler_browser_and_bot_principals_stay_separate(tmp_path) -> None:
     # An Authorization header always decides; the cookie never upgrades a bot.
     for path in ("/api/test/browser", "/api/auth/session"):
         assert client.get(path, headers=bearer(bot)).status_code == 403
+
+
+def waiting_desk(tmp_path):
+    """A database held at the users revision, as before the ownership upgrade."""
+    url = f"sqlite:///{tmp_path / 'waiting.db'}"
+    upgrade_database(url, USERS_REVISION)
+    assert at_revision(url, USERS_REVISION)
+    store = UserStore(Database(url, auto_upgrade=False, require_head=False))
+    exchange = TokenEndpoint()
+    app = create_owner_verification_app(store, verifier(exchange=exchange))
+    return TestClient(app, base_url=DASHBOARD, follow_redirects=False), exchange, store
+
+
+def test_owner_is_verified_before_the_ownership_upgrade(tmp_path) -> None:
+    client, exchange, store = waiting_desk(tmp_path)
+    assert client.get("/api/auth/session").json() == {
+        "login_required": True,
+        "authenticated": False,
+        "provider": "google",
+    }
+    assert sign_in(client, exchange) == "owner_binding_missing"
+    assert store.legacy_owner() is None
+
+    owner = store.bind_owner(ISSUER, OWNER_SUBJECT)
+    assert sign_in(client, exchange, sub="999999999999999999999") == "not_invited"
+    pending = store.legacy_owner()
+    assert pending is not None and pending.verified_at is None
+
+    assert sign_in(client, exchange) == "owner_verified"
+    verified = store.legacy_owner()
+    assert verified is not None and verified.id == owner.id
+    assert verified.verified_at is not None
+    assert not any("session" in name for name in client.cookies)
+
+
+def test_waiting_desk_serves_nothing_but_sign_in(tmp_path) -> None:
+    client, exchange, store = waiting_desk(tmp_path)
+    store.bind_owner(ISSUER, OWNER_SUBJECT)
+    assert sign_in(client, exchange) == "owner_verified"
+    for method, path, headers in (
+        ("GET", "/api/overview", {}),
+        ("GET", "/api/jobs/tick", bearer("cron-secret")),
+        ("POST", "/api/auth/logout", {}),
+        ("POST", "/api/auth/google/callback", {}),
+    ):
+        response = client.request(method, path, headers=headers)
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "schema_not_ready"
+        assert response.headers["cache-control"] == "private, no-store"
+
+
+def test_waiting_desk_does_not_verify_a_mismatched_or_disabled_owner(tmp_path) -> None:
+    client, exchange, store = waiting_desk(tmp_path)
+    owner = store.bind_owner(ISSUER, OWNER_SUBJECT)
+    store.set_enabled(owner.id, False)
+    assert sign_in(client, exchange) == "account_disabled"
+    state, _ = start(client)
+    exchange.claims = {"nonce": "another-attempt"}
+    refused = client.get(
+        "/api/auth/google/callback", params={"code": "code-1", "state": state}
+    )
+    assert refused.headers["location"] == "/?sign_in=failed"
+    pending = store.legacy_owner()
+    assert pending is not None and pending.verified_at is None
