@@ -21,6 +21,8 @@ RETIRED_CREDENTIALS = (
     "PORTFOLIO_OWNER_PASSWORD",
     "PORTFOLIO_SESSION_SECRET",
     "PORTFOLIO_OWNER_TOKEN",
+    "CLERK_ISSUER",
+    "PORTFOLIO_OWNER_CLERK_SUBJECT",
 )
 JWKS_CACHE_SECONDS = 60 * 60
 JWKS_REFRESH_SECONDS = 30
@@ -93,7 +95,7 @@ class GoogleSettings:
         client_id = (source.get("GOOGLE_CLIENT_ID") or "").strip()
         if not client_id and any(source.get(name) for name in RETIRED_CREDENTIALS):
             raise AuthConfigurationError(
-                "Owner password and token sign-in are retired; configure Google"
+                "Password, token and Clerk sign-in are retired; configure Google"
             )
         if not client_id and not hosted:
             return None

@@ -138,6 +138,8 @@ def test_settings_are_optional_locally_and_required_when_hosted() -> None:
         {"PORTFOLIO_SESSION_SECRET": "s" * 32},
         {"PORTFOLIO_OWNER_TOKEN": "owner-test-token"},
         {"CLERK_ISSUER": "https://clerk.example.test", "VERCEL": "1"},
+        {"CLERK_ISSUER": "https://clerk.example.test"},
+        {"PORTFOLIO_OWNER_CLERK_SUBJECT": "user_owner"},
     ):
         with pytest.raises(AuthConfigurationError):
             GoogleSettings.from_environment(closed)
