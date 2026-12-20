@@ -3,18 +3,10 @@ import os
 import uvicorn
 from fastapi import FastAPI
 
-from portfolio_mcp.alert_recipients import (
-    contact_directory_from_environment,
-    mail_transport_from_environment,
-)
+from portfolio_mcp.alert_recipients import mail_transport_from_environment
 from portfolio_mcp.alpaca_daily_bars import AlpacaDailyBarProvider
 from portfolio_mcp.api import create_app
-from portfolio_mcp.auth import (
-    AuthConfigurationError,
-    ClerkSettings,
-    ClerkVerifier,
-    create_unavailable_app,
-)
+from portfolio_mcp.auth import AuthConfigurationError, create_unavailable_app
 from portfolio_mcp.bootstrap import (
     create_dashboard_providers,
     create_database_url,
@@ -24,6 +16,7 @@ from portfolio_mcp.bootstrap import (
 from portfolio_mcp.config import AlpacaMarketDataSettings
 from portfolio_mcp.database import SchemaNotReadyError
 from portfolio_mcp.desk_alerts import alert_sender_from_environment
+from portfolio_mcp.google_sign_in import GoogleSettings, GoogleSignIn
 from portfolio_mcp.provider import ProviderConfigurationError
 from portfolio_mcp.provider_registry import UnavailablePortfolioProvider
 
@@ -43,7 +36,7 @@ except ProviderConfigurationError:
 
 def build_app() -> FastAPI:
     try:
-        clerk_settings = ClerkSettings.from_environment()
+        google = GoogleSettings.from_environment()
         return create_app(
             providers.get("fixture")
             or providers.get("snaptrade")
@@ -55,9 +48,8 @@ def build_app() -> FastAPI:
             daily_bar_provider=daily_bars,
             cron_secret=os.environ.get("CRON_SECRET") or None,
             alert_sender=alert_sender_from_environment(),
-            contact_directory=contact_directory_from_environment(),
             mail_transport=mail_transport_from_environment(),
-            clerk=ClerkVerifier(clerk_settings) if clerk_settings else None,
+            google=GoogleSignIn(google) if google else None,
             fixture_identity=os.environ.get("PORTFOLIO_FIXTURE_IDENTITY") == "1",
         )
     except SchemaNotReadyError:

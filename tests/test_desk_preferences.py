@@ -19,7 +19,7 @@ from portfolio_mcp.desk_preferences import (
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.users import UserStore
 
-ISSUER = "https://clerk.example.test"
+ISSUER = "https://accounts.google.com"
 
 
 class Directory:
@@ -29,7 +29,7 @@ class Directory:
 
     async def primary_contact(self, subject: str) -> VerifiedContact | None:
         if self.down:
-            raise RuntimeError("clerk unavailable")
+            raise RuntimeError("directory unavailable")
         return self.contacts.get(subject)
 
 

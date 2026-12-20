@@ -7,30 +7,18 @@ from fastapi.testclient import TestClient
 
 from portfolio_mcp.alert_recipients import VerifiedContact
 from portfolio_mcp.api import create_app
-from portfolio_mcp.auth import ClerkClaims, ClerkSettings, ClerkVerifier
 from portfolio_mcp.connection_store import ConnectionStore
 from portfolio_mcp.database import Database
 from portfolio_mcp.desk_alerts import MAX_ATTEMPTS
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.market_calendar import MARKET_TIME_ZONE
 from portfolio_mcp.users import UserStore
+from tests.signed_in import ISSUER, FakeGoogle, cookie, open_session
 from tests.test_verification_skill import load_helper
 
 desk = load_helper("verify_desk_jobs")
-ISSUER = "https://clerk.example.test"
 OWNER = "user_owner"
 CRON = {"Authorization": "Bearer cron-secret"}
-
-
-class FakeClerk(ClerkVerifier):
-    def __init__(self) -> None:
-        super().__init__(
-            ClerkSettings(ISSUER, frozenset({"https://desk.example.test"}), OWNER)
-        )
-
-    def verify(self, token: str) -> ClerkClaims:
-        subject = token.split(".")[1]
-        return ClerkClaims(ISSUER, subject, f"sess_{subject}")
 
 
 class FakeDirectory:
@@ -69,7 +57,7 @@ class LegacySender:
 
 
 def bearer(subject: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer eyJ.{subject}.sig"}
+    return cookie(subject)
 
 
 class AllBars(desk.FakeBars):
@@ -108,12 +96,14 @@ def build_world(tmp_path, monkeypatch, at_time=time(16, 40), bars=None, **option
     owner = users.bind_owner(ISSUER, OWNER).id
     friend = users.invite(ISSUER, "user_friend").id
     idle = users.invite(ISSUER, "user_idle").id
+    for subject in (OWNER, "user_friend", "user_idle"):
+        open_session(url, subject)
     directory, mail, legacy = FakeDirectory(), FakeMail(), LegacySender()
     app = create_app(
         FixturePortfolioProvider(),
         database_url=url,
         clock=lambda: now["at"],
-        clerk=FakeClerk(),
+        google=FakeGoogle(OWNER),
         cron_secret="cron-secret",
         strategies={"fixed_weights": desk.FixedWeights},
         contact_directory=directory,
@@ -565,7 +555,9 @@ def test_bots_get_503_when_admission_is_misconfigured(world, monkeypatch) -> Non
     monkeypatch.setenv("PORTFOLIO_ADMISSION_MODE", "everyone")
     closed = TestClient(
         create_app(
-            FixturePortfolioProvider(), database_url=world["url"], clerk=FakeClerk()
+            FixturePortfolioProvider(),
+            database_url=world["url"],
+            google=FakeGoogle(OWNER),
         ),
         base_url="https://testserver",
     )

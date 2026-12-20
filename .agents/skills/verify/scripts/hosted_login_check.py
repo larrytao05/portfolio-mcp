@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove a hosted deployment is closed without a Clerk session.
+"""Prove a hosted deployment is closed without a Google sign-in session.
 
 Usage: hosted_login_check.py https://deployment.example
 Read-only and anonymous: signing in is checked in the browser.
@@ -49,11 +49,12 @@ def main() -> int:
     status, body = call(anonymous, base, "/")
     check("dashboard shell loads", status == 200 and '<div id="root">' in body)
     status, body = call(anonymous, base, "/api/auth/session")
+    session = json.loads(body) if status == 200 else {}
     check(
         "session reports login required and signed out",
-        status == 200
-        and json.loads(body)
-        == {"login_required": True, "authenticated": False, "clerk": True},
+        session.get("login_required") is True
+        and session.get("authenticated") is False
+        and session.get("provider") == "google",
     )
     for path in CLOSED_PATHS:
         status, _ = call(anonymous, base, path)

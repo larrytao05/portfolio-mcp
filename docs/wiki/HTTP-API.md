@@ -79,10 +79,15 @@ token management, and any route not listed in `ROUTE_SCOPES` in
 [bot_tokens.py](../../portfolio_mcp/bot_tokens.py), so new endpoints (such as
 mandates) are closed to bots until listed.
 
-When Clerk sign-in is configured, every request except `GET /api/auth/session`
-needs a Clerk session token or a bot token, and each acts only on its own
-user's data. Without Clerk (local runs only), requests without a bearer token
-act as the bound local owner; never expose such an instance beyond loopback.
+When Google sign-in is configured, every request except
+`GET /api/auth/session` and the sign-in redirects needs the owner's session
+cookie or a bot token, and each acts only on its own user's data.
+`GET /api/auth/google/start` sends the browser to Google,
+`GET /api/auth/google/callback` finishes sign-in and sets the session cookie,
+and `POST /api/auth/logout` revokes it. Writes made with the cookie are refused
+when they come from another site. Without Google sign-in (local runs only),
+requests without a bearer token act as the bound local owner; never expose such
+an instance beyond loopback.
 
 Order actions can affect a live account when its route and owner safeguards
 allow it. See [Trading safety](Trading-Safety.md) before using these endpoints.

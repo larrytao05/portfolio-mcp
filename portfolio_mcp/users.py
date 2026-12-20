@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import defer
 
 from portfolio_mcp.database import Database
+from portfolio_mcp.google_sign_in import GOOGLE_ISSUER
 from portfolio_mcp.schema import UserRecord
 
 FIXTURE_ISSUER = "fixture://loopback"
@@ -242,21 +243,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m portfolio_mcp.users")
     commands = parser.add_subparsers(dest="command", required=True)
     bind = commands.add_parser(
-        "bind-owner", help="Pin the Clerk identity that owns the existing desk"
+        "bind-owner", help="Pin the Google account that owns the existing desk"
     )
-    bind.add_argument("--issuer", default=os.environ.get("CLERK_ISSUER"))
+    bind.add_argument("--issuer", default=GOOGLE_ISSUER)
     bind.add_argument(
-        "--subject", default=os.environ.get("PORTFOLIO_OWNER_CLERK_SUBJECT")
+        "--subject", default=os.environ.get("PORTFOLIO_OWNER_GOOGLE_SUBJECT")
     )
     commands.add_parser("show-owner")
     commands.add_parser("list", help="Every provisioned user and their state")
     for name, summary in (
-        ("invite", "Provision a Clerk identity whose invitation was accepted"),
+        ("invite", "Provision a Google account whose invitation was accepted"),
         ("disable", "Stop a user's sessions, bots, jobs and alerts"),
         ("enable", "Re-enable a disabled user"),
     ):
         command = commands.add_parser(name, help=summary)
-        command.add_argument("--issuer", default=os.environ.get("CLERK_ISSUER"))
+        command.add_argument("--issuer", default=GOOGLE_ISSUER)
         command.add_argument("--subject", required=True)
     args = parser.parse_args(argv)
     url = resolve_database_url(create_database_url())

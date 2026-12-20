@@ -84,9 +84,9 @@ def test_paper_launcher_pins_broker_and_passes_only_paper_keys(monkeypatch, tmp_
     monkeypatch.setattr(sys, "argv", ["verify_dashboard.py", "start", "--paper"])
     api = {}
 
-    def start(history, paper_credentials, simulated):
+    def start(history, paper_credentials, google):
         assert not history
-        assert not simulated
+        assert not google
         assert not set(helper.PAPER_KEYS) & os.environ.keys()
         api.update(helper.environment(tmp_path, paper_credentials=paper_credentials))
 

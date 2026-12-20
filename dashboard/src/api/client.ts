@@ -294,9 +294,8 @@ export class ApiError extends Error {
 export const SESSION_REJECTED_EVENT = "session-rejected";
 const SESSION_PATH = "/api/auth/session";
 
-type SessionTokenGetter = () => Promise<string | null>;
-
 const SESSION_ENDING_CODES = new Set([
+  "sign_in_required",
   "invalid_session",
   "not_invited",
   "awaiting_access",
@@ -304,14 +303,16 @@ const SESSION_ENDING_CODES = new Set([
   "owner_binding_missing",
 ]);
 
-let sessionTokenGetter: SessionTokenGetter | null = null;
+// True while a signed-in session is on screen; ending it discards its requests.
+let sessionGuarded = false;
 let sessionGeneration = 0;
 let sessionAbort = new AbortController();
 
-export function setSessionTokenGetter(getter: SessionTokenGetter | null) {
+export function setSessionGuard(guarded: boolean) {
+  if (guarded === sessionGuarded) return;
   sessionAbort.abort();
   sessionAbort = new AbortController();
-  sessionTokenGetter = getter;
+  sessionGuarded = guarded;
   sessionGeneration += 1;
 }
 
@@ -319,10 +320,6 @@ function rejectSession(code: string) {
   window.dispatchEvent(
     new CustomEvent(SESSION_REJECTED_EVENT, { detail: code }),
   );
-}
-
-function isApiPath(path: string) {
-  return /^\/api\//.test(path);
 }
 
 function linkedSignal(session: AbortSignal, own?: AbortSignal | null) {
@@ -343,32 +340,14 @@ function staleSession(): ApiError {
   );
 }
 
-async function sessionHeaders(
-  path: string,
-  generation: number,
-  init?: RequestInit,
-) {
-  const getter = sessionTokenGetter;
-  if (getter === null || !isApiPath(path)) return init?.headers;
-  const token = await getter();
-  if (generation !== sessionGeneration) throw staleSession();
-  if (!token) {
-    rejectSession("invalid_session");
-    throw new ApiError(401, "Sign in again", "invalid_session");
-  }
-  const headers = new Headers(init?.headers);
-  headers.set("Authorization", `Bearer ${token}`);
-  return headers;
-}
-
 export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
   const generation = sessionGeneration;
-  const clerkSession = sessionTokenGetter !== null;
+  const guarded = sessionGuarded;
   const signal = linkedSignal(sessionAbort.signal, init?.signal);
   let response: Response;
   try {
-    const headers = await sessionHeaders(path, generation, init);
-    response = await fetch(path, { ...init, headers, signal });
+    // The session is an HttpOnly cookie; it only ever goes to this origin.
+    response = await fetch(path, { ...init, credentials: "same-origin", signal });
   } catch (error) {
     if (generation !== sessionGeneration) throw staleSession();
     throw error;
@@ -382,7 +361,7 @@ export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
       (typeof body?.detail === "string" ? body.detail : undefined);
     const code = body?.error?.code;
     if (
-      clerkSession &&
+      guarded &&
       path !== SESSION_PATH &&
       typeof code === "string" &&
       SESSION_ENDING_CODES.has(code)
@@ -1084,11 +1063,23 @@ export function getSchwabReadiness(
 export type OwnerSession = {
   login_required: boolean;
   authenticated: boolean;
-  clerk?: boolean;
-  mode?: "local" | "clerk";
+  provider?: "google" | null;
+  mode?: "local" | "google";
   user_id?: string | null;
 };
 
+export const SIGN_IN_PATH = "/api/auth/google/start";
+
 export function getOwnerSession(): Promise<OwnerSession> {
   return getJson<OwnerSession>(SESSION_PATH);
+}
+
+export async function signOut(): Promise<void> {
+  const response = await fetch("/api/auth/logout", {
+    method: "POST",
+    credentials: "same-origin",
+  });
+  if (!response.ok) {
+    throw new ApiError(response.status, "Sign-out failed");
+  }
 }

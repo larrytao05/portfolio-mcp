@@ -1,4 +1,4 @@
-"""Who may use the desk, decided by the server, never by Clerk's signup setting."""
+"""Who may use the desk, decided by the server, never by the identity provider."""
 
 import os
 from collections.abc import Mapping

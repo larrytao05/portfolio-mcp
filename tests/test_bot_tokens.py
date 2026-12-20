@@ -9,7 +9,7 @@ from portfolio_mcp.bot_tokens import ROLES, BotTokenError, BotTokenStore
 from portfolio_mcp.database import Database
 from portfolio_mcp.fixtures import FixturePortfolioProvider
 from portfolio_mcp.schema import BotTokenCallRecord, BotTokenRecord
-from tests.signed_in import OWNER, owner_clerk
+from tests.signed_in import OWNER, owner_google
 from tests.tenant_support import create_app, owner_database
 from tests.test_memos import VALID_MEMOS
 
@@ -63,7 +63,7 @@ def build(tmp_path, signed_in=False):
     app = create_app(
         FixturePortfolioProvider(),
         database_url=url,
-        clerk=owner_clerk(url) if signed_in else None,
+        google=owner_google(url) if signed_in else None,
         **({"fixture_identity": False} if signed_in else {}),
     )
 

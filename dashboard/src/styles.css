@@ -1310,8 +1310,11 @@ input, select { border-radius: 5px; }
   gap: 12px;
   margin-top: 24px;
 }
-.gate-actions button {
+.gate-actions button,
+.gate-actions a {
   padding: 10px 16px;
+  font-size: inherit;
+  text-decoration: none;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--paper);
@@ -1319,7 +1322,8 @@ input, select { border-radius: 5px; }
   font-weight: 600;
   cursor: pointer;
 }
-.gate-actions button:hover {
+.gate-actions button:hover,
+.gate-actions a:hover {
   background: #f5f5f5;
 }
 .gate-actions .gate-primary {
@@ -1332,6 +1336,18 @@ input, select { border-radius: 5px; }
 .rail-account {
   margin-top: auto;
   padding-bottom: 14px;
+}
+.rail-account .sign-out {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.rail-account .sign-out:hover {
+  color: var(--ink);
 }
 .rail-account + .rail-footer {
   margin-top: 0;
