@@ -90,6 +90,49 @@ def cross_site(request: Request) -> bool:
     return urlsplit(origin).netloc != request.headers.get("host")
 
 
+async def _returned_subject(
+    google: GoogleSignIn, request: Request, attempt_cookie: str
+) -> tuple[str | None, str | None]:
+    """The Google account ID this browser's own sign-in proved, or why not."""
+    attempt = SignInAttempt.decode(request.cookies.get(attempt_cookie))
+    code, state = request.query_params.get("code"), request.query_params.get("state")
+    if attempt is None or not state or not code:
+        return None, "failed"
+    if not secrets.compare_digest(state.encode(), attempt.state.encode()):
+        return None, "failed"
+    try:
+        return await run_in_threadpool(google.subject, code, attempt), None
+    except GoogleUnavailableError:
+        return None, "unavailable"
+    except GoogleSignInError:
+        return None, "failed"
+
+
+def _to_dashboard(outcome: str | None, attempt_cookie: str, secure: bool) -> Response:
+    response = RedirectResponse(f"/?sign_in={outcome}" if outcome else "/", 303)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.delete_cookie(
+        attempt_cookie, path="/", secure=secure, httponly=True, samesite="lax"
+    )
+    return response
+
+
+def _to_google(google: GoogleSignIn, attempt_cookie: str, secure: bool) -> Response:
+    attempt = SignInAttempt.new()
+    response = RedirectResponse(google.authorization_url(attempt), status_code=303)
+    # Lax, so the cookie comes back when Google returns the browser here.
+    response.set_cookie(
+        attempt_cookie,
+        attempt.encode(),
+        max_age=ATTEMPT_SECONDS,
+        path="/",
+        samesite="lax",
+        secure=secure,
+        httponly=True,
+    )
+    return response
+
+
 def install_auth(
     app: FastAPI,
     *,
@@ -245,48 +288,19 @@ def install_auth(
             samesite=samesite,  # type: ignore[arg-type]
         )
 
-    def back_to_dashboard(outcome: str | None = None) -> RedirectResponse:
-        target = f"/?sign_in={outcome}" if outcome else "/"
-        response = RedirectResponse(target, status_code=303)
-        response.headers["Cache-Control"] = "private, no-store"
-        clear_cookie(response, attempt_cookie, "lax")
-        return response
+    def back_to_dashboard(outcome: str | None = None) -> Response:
+        return _to_dashboard(outcome, attempt_cookie, secure)
 
     def register_sign_in(google: GoogleSignIn) -> None:
         @app.get(START_PATH)
         async def start_sign_in() -> Response:
-            attempt = SignInAttempt.new()
-            response = RedirectResponse(
-                google.authorization_url(attempt), status_code=303
-            )
-            # Lax, so the cookie comes back when Google returns the browser here.
-            set_cookie(
-                response,
-                attempt_cookie,
-                attempt.encode(),
-                max_age=ATTEMPT_SECONDS,
-                path="/",
-                samesite="lax",
-            )
-            return response
+            return _to_google(google, attempt_cookie, secure)
 
         @app.get(CALLBACK_PATH)
         async def finish_sign_in(request: Request) -> Response:
-            attempt = SignInAttempt.decode(request.cookies.get(attempt_cookie))
-            code, state = (
-                request.query_params.get("code"),
-                request.query_params.get("state"),
-            )
-            if attempt is None or not state or not code:
-                return back_to_dashboard("failed")
-            if not secrets.compare_digest(state.encode(), attempt.state.encode()):
-                return back_to_dashboard("failed")
-            try:
-                subject = await run_in_threadpool(google.subject, code, attempt)
-            except GoogleUnavailableError:
-                return back_to_dashboard("unavailable")
-            except GoogleSignInError:
-                return back_to_dashboard("failed")
+            subject, failure = await _returned_subject(google, request, attempt_cookie)
+            if subject is None:
+                return back_to_dashboard(failure)
             user = users.find(GOOGLE_ISSUER, subject)
             owner = subject == google.settings.owner_subject
             if user is None and not owner and policy.creates_on_first_session:
@@ -373,5 +387,59 @@ def create_unavailable_app(code: str, message: str) -> FastAPI:
     @app.middleware("http")
     async def unavailable(request: Request, call_next):  # type: ignore[no-untyped-def]
         return _error(503, code, message)
+
+    return app
+
+
+def create_owner_verification_app(users: UserStore, google: GoogleSignIn) -> FastAPI:
+    """Sign-in only, for a database waiting at the users revision.
+
+    The ownership upgrade assigns existing desk data to an owner whose Google
+    sign-in was seen. This records that sign-in and serves nothing else.
+    """
+    app = FastAPI(title="Portfolio Dashboard API")
+    secure = google.settings.secure
+    attempt_cookie = cookie_name(ATTEMPT_COOKIE, secure)
+    open_paths = {SESSION_PATH, START_PATH, CALLBACK_PATH}
+
+    @app.middleware("http")
+    async def sign_in_only(request: Request, call_next):  # type: ignore[no-untyped-def]
+        if request.method != "GET" or request.url.path not in open_paths:
+            return _error(
+                503,
+                "schema_not_ready",
+                "The database schema is not at the expected version",
+            )
+        response = await call_next(request)
+        response.headers.setdefault("Cache-Control", "private, no-store")
+        return response
+
+    @app.get(SESSION_PATH)
+    async def session() -> dict[str, object]:
+        return {"login_required": True, "authenticated": False, "provider": "google"}
+
+    @app.get(START_PATH)
+    async def start_sign_in() -> Response:
+        return _to_google(google, attempt_cookie, secure)
+
+    def outcome(subject: str) -> str:
+        if subject != google.settings.owner_subject:
+            return "not_invited"
+        owner = users.legacy_owner()
+        if owner is None:
+            return "owner_binding_missing"
+        if (owner.issuer, owner.subject) != (GOOGLE_ISSUER, subject):
+            return "not_invited"
+        if not owner.enabled:
+            return "account_disabled"
+        users.mark_verified(owner.id)
+        return "owner_verified"
+
+    @app.get(CALLBACK_PATH)
+    async def finish_sign_in(request: Request) -> Response:
+        subject, failure = await _returned_subject(google, request, attempt_cookie)
+        if subject is not None:
+            failure = await run_in_threadpool(outcome, subject)
+        return _to_dashboard(failure, attempt_cookie, secure)
 
     return app

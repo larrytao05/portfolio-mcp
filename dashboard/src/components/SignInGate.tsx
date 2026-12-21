@@ -53,7 +53,18 @@ const ACCESS_STATES: Record<string, AccessState> = {
     nextStep: "Nothing is wrong with your account. Try again later.",
     retry: true,
   },
-  owner_binding_missing: CLOSED,
+  owner_binding_missing: {
+    title: "Owner not bound yet",
+    message:
+      "This is the owner's Google account, but the dashboard is not bound to it yet.",
+    retry: false,
+  },
+  owner_verified: {
+    title: "Owner verified",
+    message:
+      "This Google account is confirmed as the owner. The dashboard opens once its database upgrade finishes.",
+    retry: false,
+  },
   auth_not_configured: CLOSED,
   unavailable: {
     title: "Portfolio Dashboard",

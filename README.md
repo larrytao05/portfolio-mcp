@@ -148,15 +148,32 @@ python -m portfolio_mcp.users bind-owner \
 
 Until bound, the owner's sign-in is refused with `owner_binding_missing`.
 
-An existing desk takes per-user ownership at revision `20261214_0030`, and that
-upgrade assigns existing desk data only to a bound owner who has signed in
-once. This release's API only serves a database at head, so a populated
-database that is still before `20261214_0030` cannot record that first sign-in
-with this release; plan that upgrade separately before migrating such a
-database. A new or empty database upgrades straight to head:
+A new or empty database upgrades straight to head:
 
 ```sh
 python -m portfolio_mcp.database upgrade
+```
+
+An existing desk takes per-user ownership at revision `20261214_0030`, and that
+upgrade assigns existing desk data only to a bound owner whose Google sign-in
+has been seen. A database that already holds desk data therefore upgrades in
+two steps, with the release deployed in between:
+
+```sh
+python -m portfolio_mcp.database upgrade --to 20261214_0029
+```
+
+While the database waits at `20261214_0029` the API serves sign-in only and
+answers everything else, including bot tokens and the scheduler, with 503
+`schema_not_ready`. The owner's sign-in returns to the gate as
+`owner_binding_missing`, which confirms `PORTFOLIO_OWNER_GOOGLE_SUBJECT` is
+that account's ID; any other account gets `not_invited`. Run `bind-owner`, sign
+in again to get `owner_verified`, then finish the upgrade and redeploy so the
+API starts against the head schema:
+
+```sh
+PORTFOLIO_OWNERSHIP_BACKFILL_USER_ID=<owner id printed by bind-owner> \
+  python -m portfolio_mcp.database upgrade
 ```
 
 For a populated database the upgrade refuses, before changing anything, unless

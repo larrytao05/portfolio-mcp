@@ -85,6 +85,17 @@ def upgrade_database(database_url: str, revision: str = "head") -> None:
         engine.dispose()
 
 
+def at_revision(database_url: str, revision: str) -> bool:
+    database_url = resolve_database_url(database_url)
+    engine = _create_engine(database_url)
+    try:
+        with engine.connect() as connection:
+            heads = MigrationContext.configure(connection).get_current_heads()
+    finally:
+        engine.dispose()
+    return set(heads) == {revision}
+
+
 def reaches_revision(database_url: str, revision: str) -> bool:
     script = ScriptDirectory.from_config(_alembic_config(database_url))
     engine = _create_engine(database_url)
