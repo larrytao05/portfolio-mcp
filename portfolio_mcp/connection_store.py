@@ -35,6 +35,7 @@ class AccountRoute:
     trade_enabled: bool
     version: int
     credential_version: int = 0
+    nickname: str | None = None
 
     @property
     def relink_required(self) -> bool:
@@ -382,6 +383,23 @@ class ConnectionStore:
                 )
                 return result.rowcount == 1
 
+    def rename_account(
+        self, account_id: str, version: int, nickname: str | None
+    ) -> bool:
+        with self._sessions.begin() as session:
+            result = cast(
+                CursorResult[object],
+                session.execute(
+                    update(AccountRouteRecord)
+                    .where(
+                        AccountRouteRecord.account_id == account_id,
+                        AccountRouteRecord.version == version,
+                    )
+                    .values(nickname=nickname, version=AccountRouteRecord.version + 1)
+                ),
+            )
+            return result.rowcount == 1
+
     def disconnect_connection(self, connection_id: str) -> bool:
         with self._claim_connection(connection_id):
             with self._sessions.begin() as session:
@@ -598,6 +616,7 @@ class ConnectionStore:
                 trade_enabled=route.trade_enabled,
                 version=route.version,
                 credential_version=connection.credential_version,
+                nickname=route.nickname,
             )
 
 

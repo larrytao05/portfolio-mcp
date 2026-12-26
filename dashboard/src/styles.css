@@ -1450,3 +1450,4 @@ input, select { border-radius: 5px; }
 .connection-option ol { padding-left: 20px; }
 .scope-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .scope-switch button[aria-pressed="true"] { font-weight: 700; border-color: currentColor; }
+.rename { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: end; margin: 0.5rem 0; }

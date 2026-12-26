@@ -51,7 +51,7 @@ export function ConnectionsSection() {
   const sync = useMutation({ mutationFn: refreshPortfolio, onSuccess: refresh, onError: refresh });
   const reactivate = useMutation({ mutationFn: reactivateConnection, onSuccess: refresh, onError: refresh });
   const disconnect = useMutation({ mutationFn: disconnectProvider, onSuccess: async () => { setDisconnecting(null); await refresh(); } });
-  const update = useMutation({ mutationFn: ({ account, change }: { account: ConnectionAccount; change: { included: boolean } | { trade_enabled: boolean } }) => updateAccountConnection(account, change), onSuccess: refresh, onError: refresh });
+  const update = useMutation({ mutationFn: ({ account, change }: { account: ConnectionAccount; change: { included: boolean } | { trade_enabled: boolean } | { nickname: string } }) => updateAccountConnection(account, change), onSuccess: refresh, onError: refresh });
   const portalRequest = useMutation({
     mutationFn: async ({ option, ...target }: { option: string; reconnect?: string; broker?: "SCHWAB" | "FIDELITY" }) => ({ option, url: (await getSnapTradePortal(target)).url }),
     onSuccess: setPortal,
@@ -88,11 +88,15 @@ export function ConnectionsSection() {
     const reconnectId = `reconnect:${account.connection_id}`;
     return <article key={account.account_id} className="connection-account">
       <h4>{account.label} <span className="badge">{access === "paper" ? "Paper" : ACCESS[access]}</span></h4>
-      <p className="muted">{[account.brokerage, account.account_number_masked, lastSync(account)].filter(Boolean).join(" · ")}</p>
+      <p className="muted">{[account.brokerage, account.nickname && `Broker name: ${account.broker_label}`, account.account_number_masked ?? "Account number not provided by the broker", lastSync(account)].filter(Boolean).join(" · ")}</p>
       {account.is_stale && <p role="status">Last sync failed. Showing the last known balance from the time above, not zero.</p>}
       {account.relink_required && <p role="status">Relink required. Enter this account's paper keys again; trading stays off until you re-enable it.</p>}
       <p>{account.active ? "Connected" : "Disconnected"} · {account.included ? "Included" : "Hidden"} · {access === "read_only" ? "Read-only: trading is not available for this account" : account.trade_enabled ? "Account trading permission enabled" : "Account trading permission disabled"}</p>
       {account.active && <>
+        <form className="rename" onSubmit={(event) => { event.preventDefault(); update.mutate({ account, change: { nickname: String(new FormData(event.currentTarget).get("nickname") ?? "") } }); }}>
+          <label>Nickname <input key={account.version} name="nickname" maxLength={60} defaultValue={account.nickname ?? ""} placeholder={account.broker_label} /></label>
+          <button type="submit" disabled={busy}>Save nickname</button>
+        </form>
         {account.included && <button type="button" disabled={sync.isPending} onClick={() => sync.mutate()}>Refresh</button>}
         <button type="button" disabled={busy} onClick={() => update.mutate({ account, change: { included: !account.included } })}>{account.included ? "Hide account" : "Include account"}</button>
         {access !== "read_only" && <button type="button" disabled={busy} onClick={() => update.mutate({ account, change: { trade_enabled: !account.trade_enabled } })}>{account.trade_enabled ? "Disable trading" : "Enable trading"}</button>}

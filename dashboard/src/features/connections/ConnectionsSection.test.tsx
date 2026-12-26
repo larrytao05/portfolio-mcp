@@ -167,23 +167,29 @@ it("authorizes a read-only brokerage through its own portal link", async () => {
 
 it("keeps real accounts read-only and separate from paper accounts", async () => {
   api.getConnections.mockResolvedValue({ configured: { snaptrade: true }, options: options({ snaptrade: true }), accounts: [
-    { account_id: "real", label: "Brokerage account", brokerage: "Schwab", account_number_masked: "••••1234", access: "read_only", last_synced_at: "2026-09-12T20:00:00+00:00", is_stale: true, connection_id: "snaptrade:auth", provider_route: "snaptrade", environment: "live", active: true, included: true, trade_enabled: false, version: 0 },
-    { account_id: "paper", label: "Paper account", brokerage: "alpaca", account_number_masked: "••••9876", access: "paper", last_synced_at: null, is_stale: false, connection_id: "conn-1", provider_route: "alpaca", environment: "paper", active: true, included: true, trade_enabled: false, version: 0, credential_version: 1 },
+    { account_id: "real", label: "House fund", brokerage: "Schwab", account_number_masked: null, nickname: "House fund", broker_label: "Brokerage account", access: "read_only", last_synced_at: "2026-09-12T20:00:00+00:00", is_stale: true, connection_id: "snaptrade:auth", provider_route: "snaptrade", environment: "live", active: true, included: true, trade_enabled: false, version: 0 },
+    { account_id: "paper", label: "Paper account", brokerage: "alpaca", account_number_masked: null, access: "paper", last_synced_at: null, is_stale: false, connection_id: "conn-1", provider_route: "alpaca", environment: "paper", active: true, included: true, trade_enabled: false, version: 0, credential_version: 1 },
   ] });
   api.refreshPortfolio.mockResolvedValue({});
   renderSection();
   const real = await screen.findByRole("group", { name: "Real accounts" });
   const paper = screen.getByRole("group", { name: "Paper accounts" });
   expect(real.textContent).toContain("Brokerage account");
-  expect(real.textContent).toContain("••••1234");
+  expect(real.textContent).toContain("House fund");
+  expect(real.textContent).toContain("Broker name: Brokerage account");
+  expect(real.textContent).toContain("Account number not provided by the broker");
   expect(real.textContent).toContain("Last synced");
   expect(real.textContent).toContain("Showing the last known balance");
   expect(real.textContent).toContain("trading is not available");
   expect(real.textContent).not.toContain("Enable trading");
   expect(paper.textContent).toContain("Not synced yet");
   expect(paper.textContent).toContain("Enable trading");
-  fireEvent.click(real.querySelector("button")!);
+  fireEvent.click(Array.from(real.querySelectorAll("button")).find((button) => button.textContent === "Refresh")!);
   await waitFor(() => expect(api.refreshPortfolio).toHaveBeenCalledTimes(1));
+  api.updateAccountConnection.mockResolvedValue({});
+  fireEvent.change(real.querySelector("input[name=nickname]")!, { target: { value: "Retirement" } });
+  fireEvent.submit(real.querySelector("form.rename")!);
+  await waitFor(() => expect(api.updateAccountConnection).toHaveBeenCalledWith(expect.objectContaining({ account_id: "real" }), { nickname: "Retirement" }));
 });
 
 it("explains when the server cannot store paper keys", async () => {

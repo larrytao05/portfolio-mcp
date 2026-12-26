@@ -102,20 +102,20 @@ def account_access(route: AccountRoute) -> str:
     return "read_only" if is_read_only(route.environment) else "sample"
 
 
-def masked_account_number(upstream_account_id: str) -> str:
-    return f"••••{upstream_account_id[-4:]}"
-
-
 def connection_summary(
     route: AccountRoute,
     stored: StoredAccount | None,
     pending_label: str = "Account awaiting refresh",
 ) -> dict[str, object]:
+    broker_label = stored.account.label if stored else pending_label
     return {
         "account_id": route.account_id,
-        "label": stored.account.label if stored else pending_label,
+        "label": route.nickname or broker_label,
+        "nickname": route.nickname,
+        "broker_label": broker_label,
         "brokerage": stored.account.provider if stored else route.provider_route,
-        "account_number_masked": masked_account_number(route.upstream_account_id),
+        # No provider supplies an account number; a broker reference is not one.
+        "account_number_masked": None,
         "access": account_access(route),
         "last_synced_at": stored.source_refreshed_at.isoformat() if stored else None,
         "is_stale": stored.is_stale if stored else False,

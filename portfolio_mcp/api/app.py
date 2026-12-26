@@ -209,6 +209,7 @@ class UpdateAccountConnectionRequest(BaseModel):
     version: int = Field(ge=0)
     included: StrictBool | None = None
     trade_enabled: StrictBool | None = None
+    nickname: StrictStr | None = Field(default=None, max_length=60)
 
 
 class SaveSchwabMappingRequest(BaseModel):
@@ -1090,8 +1091,24 @@ def create_app(
     async def update_account_connection(
         account_id: str, request: UpdateAccountConnectionRequest
     ) -> dict[str, object]:
-        if (request.included is None) == (request.trade_enabled is None):
+        renaming = "nickname" in request.model_fields_set
+        chosen = [request.included is not None, request.trade_enabled is not None]
+        if sum(chosen) + renaming != 1:
             raise HTTPException(status_code=422, detail="Change exactly one setting")
+        if renaming:
+            # A nickname is only a display name; an empty one restores the broker's.
+            nickname = " ".join((request.nickname or "").split()) or None
+            changed = await asyncio.to_thread(
+                svc().connections.rename_account,
+                account_id,
+                request.version,
+                nickname,
+            )
+            if not changed:
+                raise HTTPException(
+                    status_code=409, detail="Connection changed; refresh and try again"
+                )
+            return {"account_id": account_id}
         try:
             changed = await asyncio.to_thread(
                 svc().connections.change_account_settings,

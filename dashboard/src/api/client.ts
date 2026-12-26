@@ -6,6 +6,8 @@ export type Account = {
   currency: string;
   is_stale: boolean;
   source_refreshed_at: string;
+  scope?: PortfolioScope;
+  read_only?: boolean;
 };
 
 type AccountsResponse = {
@@ -538,7 +540,7 @@ export function reconcileCancellation(
   );
 }
 
-export type PortfolioScope = "real" | "paper";
+export type PortfolioScope = "real" | "paper" | "sample";
 
 export function getOverview(scope?: PortfolioScope): Promise<OverviewResponse> {
   return getJson(`/api/overview${scope ? `?scope=${scope}` : ""}`);
@@ -630,7 +632,9 @@ export type ConnectionAccount = {
   relink_required?: boolean;
   access?: ConnectionAccess;
   brokerage?: string;
-  account_number_masked?: string;
+  account_number_masked?: string | null;
+  nickname?: string | null;
+  broker_label?: string;
   last_synced_at?: string | null;
   is_stale?: boolean;
 };
@@ -704,7 +708,7 @@ export function disconnectProvider(connectionId: string): Promise<unknown> {
 
 export function updateAccountConnection(
   account: ConnectionAccount,
-  change: { included: boolean } | { trade_enabled: boolean },
+  change: { included: boolean } | { trade_enabled: boolean } | { nickname: string },
 ): Promise<unknown> {
   return getJson(
     `/api/accounts/${encodeURIComponent(account.account_id)}/connection-settings`,

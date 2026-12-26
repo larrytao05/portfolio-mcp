@@ -478,6 +478,7 @@ class AccountRouteRecord(Owned, Base):
     included: Mapped[bool] = mapped_column(Boolean, nullable=False)
     trade_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    nickname: Mapped[str | None] = mapped_column(String(60))
 
 
 class CancellationAttemptRecord(Owned, Base):

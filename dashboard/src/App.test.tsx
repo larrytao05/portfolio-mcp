@@ -166,7 +166,7 @@ describe("App", () => {
 
     const view = await screen.findByRole("group", { name: "Portfolio view" });
     await waitFor(() => expect(api.getOverview).toHaveBeenLastCalledWith("real"));
-    expect(view.textContent).toContain("Paper money is not included.");
+    expect(view.textContent).toContain("Paper and sample money is not included.");
     fireEvent.click(screen.getByRole("button", { name: "Paper desk" }));
     await waitFor(() => expect(api.getOverview).toHaveBeenLastCalledWith("paper"));
     expect(api.getOverviewHistory).toHaveBeenLastCalledWith("paper");

@@ -98,8 +98,12 @@ export function App() {
   const connections = useQuery({ queryKey: ["connections"], queryFn: getConnections });
   const [chosenScope, setChosenScope] = useState<PortfolioScope | null>(null);
   const shown = (connections.data?.accounts ?? []).filter((account) => account.active && account.included);
-  const onlyPaper = shown.length > 0 && shown.every((account) => account.environment === "paper");
-  const scope: PortfolioScope = chosenScope ?? (onlyPaper ? "paper" : "real");
+  const scopeOf = (environment?: string): PortfolioScope =>
+    environment === "paper" ? "paper" : environment === "fixture" ? "sample" : "real";
+  const present = new Set(shown.map((account) => scopeOf(account.environment)));
+  const scopes = (["real", "paper", "sample"] as const).filter((option) => option !== "sample" || present.has("sample"));
+  const scope: PortfolioScope = chosenScope ?? scopes.find((option) => present.has(option)) ?? "real";
+  const tradable = (accounts.data?.accounts ?? []).filter((account) => !account.read_only);
   const overviewQuery = useQuery({
     queryKey: ["overview", scope],
     queryFn: () => getOverview(scope),
@@ -189,15 +193,17 @@ export function App() {
               unavailable={latestRefresh.isError || accounts.isError}
             />
             <div className="scope-switch" role="group" aria-label="Portfolio view">
-              {(["real", "paper"] as const).map((option) => (
+              {scopes.map((option) => (
                 <button key={option} type="button" aria-pressed={scope === option} onClick={() => setChosenScope(option)}>
-                  {option === "real" ? "Real portfolio" : "Paper desk"}
+                  {{ real: "Real portfolio", paper: "Paper desk", sample: "Sample data" }[option]}
                 </button>
               ))}
               <span className="muted">
-                {scope === "real"
-                  ? "Read-only tracking of connected real accounts. Paper money is not included."
-                  : "Simulated paper accounts only. Real balances are not included."}
+                {{
+                  real: "Read-only tracking of connected real accounts. Paper and sample money is not included.",
+                  paper: "Simulated paper accounts only. Real balances are not included.",
+                  sample: "Built-in sample accounts only. This is not real or paper money.",
+                }[scope]}
               </span>
             </div>
             <OverviewSection
@@ -222,7 +228,7 @@ export function App() {
           />
         ))}
         {renderPage("activity", () => <ActivitySection accounts={accounts.data?.accounts ?? []} />)}
-        {renderPage("trade", () => <TradeSection accounts={accounts.data?.accounts ?? []} />)}
+        {renderPage("trade", () => <TradeSection accounts={tradable} />)}
         {renderPage("orders", () => <OrdersSection accounts={accounts.data?.accounts ?? []} />)}
         {renderPage("market-data", () => <MarketDataSection accounts={accounts.data?.accounts ?? []} />)}
         {renderPage("strategies", () => <StrategiesSection />)}
