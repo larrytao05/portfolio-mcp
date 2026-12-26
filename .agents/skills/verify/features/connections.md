@@ -5,8 +5,18 @@ Use a fresh fixture run. **Refresh portfolio** discovers its fictional accounts;
 setup and portal authentication require separate evidence, never real credentials
 in this workflow.
 
-1. Confirm each account has its own label, connection state, inclusion state and
-   trading permission. Inspect configured/unconfigured provider messages.
+1. Under **Add a connection**, confirm every option is listed before any click:
+   Alpaca paper, Charles Schwab, Fidelity, Sample accounts, Other brokerages and
+   CSV import. Each shows **Access** and **Setup** separately; an unavailable
+   option states why and its next step in plain text, with no hover and no form.
+   Under **Your connections**, confirm each account has its own label, the
+   missing-account-number message (no masked number is shown), last sync time,
+   connection state, inclusion state and trading permission. Save a nickname,
+   check it survives reload and reconnect, and that clearing it restores the
+   broker name. Fixture value appears only in **Sample data**, never in
+   **Real portfolio** or **Paper desk**. Real accounts sit under **Real accounts**, show no
+   **Enable trading** button, and the API answers 422 to an attempt to enable
+   trading on one.
 2. **Hide account** on one fixture account. Confirm current overview and positions
    exclude it, then reload. **Include account** must restore visibility without
    restoring trading permission. Stored historical records must remain intact.
@@ -17,11 +27,14 @@ in this workflow.
    return, with trading permission still disabled. For SnapTrade, reconnecting at
    the provider and **Verify and restore connection** are separate required steps;
    fixture-only browser runs cannot prove the external portal journey.
-5. A fixture run has no `CREDENTIAL_ENCRYPTION_KEY`, so **Alpaca paper trading**
-   says linking is not configured and shows no key form. A `--paper` run shows the
+5. A fixture run has no `CREDENTIAL_ENCRYPTION_KEY`, so **Alpaca paper** shows
+   **Setup: Needs setup** with the reason and shows no key form. A `--paper` run shows the
    linked account with a **Paper** badge; key text never appears in the page, URL,
    storage or network responses.
-6. Open another page and click **Connections** again; verify the page returns.
+6. On **Overview**, **Real portfolio** and **Paper desk** are separate views
+   (`/api/overview?scope=real|paper`); an account's value appears in exactly one.
+   Fixture accounts count as sample accounts in the real view.
+7. Open another page and click **Connections** again; verify the page returns.
    Inspect desktop/mobile wrapping and browser errors. Record screenshots.
 
 Version conflicts, remote authorization revocation, malformed/cross-account

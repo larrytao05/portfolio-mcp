@@ -35,6 +35,7 @@ class AccountRoute:
     trade_enabled: bool
     version: int
     credential_version: int = 0
+    nickname: str | None = None
 
     @property
     def relink_required(self) -> bool:
@@ -60,6 +61,15 @@ class ConnectionBusyError(ValueError):
 
 class CredentialConflictError(ValueError):
     pass
+
+
+class ReadOnlyAccountError(ValueError):
+    pass
+
+
+def is_read_only(environment: str) -> bool:
+    """Real brokerage accounts are tracked only; paper and fixtures can trade."""
+    return environment not in {PAPER, "fixture"}
 
 
 def paper_binding(upstream_account_id: str) -> str:
@@ -340,6 +350,10 @@ class ConnectionStore:
         route = self.account_route(account_id)
         if route is None:
             return False
+        if trade_enabled and is_read_only(route.environment):
+            raise ReadOnlyAccountError(
+                "Real accounts are read-only; only paper accounts can trade"
+            )
         connection_id = route.connection_id
         with self._claim_connection(connection_id):
             with self._sessions.begin() as session:
@@ -368,6 +382,23 @@ class ConnectionStore:
                     CursorResult[object], session.execute(query.values(**values))
                 )
                 return result.rowcount == 1
+
+    def rename_account(
+        self, account_id: str, version: int, nickname: str | None
+    ) -> bool:
+        with self._sessions.begin() as session:
+            result = cast(
+                CursorResult[object],
+                session.execute(
+                    update(AccountRouteRecord)
+                    .where(
+                        AccountRouteRecord.account_id == account_id,
+                        AccountRouteRecord.version == version,
+                    )
+                    .values(nickname=nickname, version=AccountRouteRecord.version + 1)
+                ),
+            )
+            return result.rowcount == 1
 
     def disconnect_connection(self, connection_id: str) -> bool:
         with self._claim_connection(connection_id):
@@ -585,6 +616,7 @@ class ConnectionStore:
                 trade_enabled=route.trade_enabled,
                 version=route.version,
                 credential_version=connection.credential_version,
+                nickname=route.nickname,
             )
 
 

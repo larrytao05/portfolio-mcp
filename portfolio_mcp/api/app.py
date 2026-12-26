@@ -59,11 +59,14 @@ from portfolio_mcp.bot_tokens import (
 from portfolio_mcp.browser_sessions import BrowserSessionStore
 from portfolio_mcp.cancellation_service import CancellationService
 from portfolio_mcp.config import ExecutionSettings, SchwabSettings
+from portfolio_mcp.connection_options import connection_options, connection_summary
 from portfolio_mcp.connection_store import (
     AccountRoute,
     ConnectionBusyError,
     ConnectionStore,
     CredentialConflictError,
+    ReadOnlyAccountError,
+    is_read_only,
 )
 from portfolio_mcp.credential_crypto import (
     CredentialCipher,
@@ -134,12 +137,14 @@ from portfolio_mcp.order_submission_store import recover_stranded_submissions
 from portfolio_mcp.overview import OverviewService
 from portfolio_mcp.pilot_schedules import PilotScheduleStore
 from portfolio_mcp.portfolio_store import (
+    ALL_SCOPES,
     account_capability,
     account_detail,
     account_exists,
     current_capabilities,
     daily_values,
     list_activities,
+    portfolio_scope,
     provider_health,
     read_portfolio_view,
 )
@@ -204,6 +209,7 @@ class UpdateAccountConnectionRequest(BaseModel):
     version: int = Field(ge=0)
     included: StrictBool | None = None
     trade_enabled: StrictBool | None = None
+    nickname: StrictStr | None = Field(default=None, max_length=60)
 
 
 class SaveSchwabMappingRequest(BaseModel):
@@ -324,22 +330,6 @@ class ReplacePaperKeysRequest(PaperKeysRequest):
 
 
 CREDENTIAL_PATHS = re.compile(r"/api/connections/(alpaca/paper|[^/]+/credentials)")
-
-
-def connection_summary(route: AccountRoute, label: str) -> dict[str, object]:
-    return {
-        "account_id": route.account_id,
-        "label": label,
-        "connection_id": route.connection_id,
-        "provider_route": route.provider_route,
-        "environment": route.environment,
-        "active": route.active,
-        "included": route.included,
-        "trade_enabled": route.trade_enabled,
-        "version": route.version,
-        "credential_version": route.credential_version,
-        "relink_required": route.relink_required,
-    }
 
 
 class RefreshOrderRequest(BaseModel):
@@ -514,6 +504,7 @@ def create_app(
                 or not route.active
                 or not route.included
                 or not route.trade_enabled
+                or is_read_only(route.environment)
             ):
                 raise TradingValidationError(
                     "account_route_unavailable",
@@ -1006,8 +997,7 @@ def create_app(
         if route is None:
             raise HTTPException(404, "Connection not found")
         stored = load_stored_account(svc().db, route.account_id)
-        label = stored.account.label if stored else "Alpaca paper account"
-        return {"connection": connection_summary(route, label)}
+        return {"connection": connection_summary(route, stored, "Alpaca paper account")}
 
     @app.post(
         "/api/connections/alpaca/paper",
@@ -1078,17 +1068,20 @@ def create_app(
     @app.get("/api/connections")
     async def list_connections() -> dict[str, object]:
         routes = svc().connections.account_routes()
+        configured = {
+            "alpaca_paper": cipher is not None,
+            **{key: key in svc().sources for key in ("snaptrade", "fixture")},
+        }
         return {
-            "configured": {
-                "alpaca_paper": cipher is not None,
-                **{key: key in svc().sources for key in ("snaptrade", "fixture")},
-            },
+            "configured": configured,
+            "options": connection_options(
+                paper_linking=configured["alpaca_paper"],
+                snaptrade=configured["snaptrade"],
+                fixture=configured["fixture"],
+            ),
             "accounts": [
                 connection_summary(
-                    route,
-                    stored.account.label
-                    if (stored := load_stored_account(svc().db, route.account_id))
-                    else "Account awaiting refresh",
+                    route, load_stored_account(svc().db, route.account_id)
                 )
                 for route in routes
             ],
@@ -1098,15 +1091,34 @@ def create_app(
     async def update_account_connection(
         account_id: str, request: UpdateAccountConnectionRequest
     ) -> dict[str, object]:
-        if (request.included is None) == (request.trade_enabled is None):
+        renaming = "nickname" in request.model_fields_set
+        chosen = [request.included is not None, request.trade_enabled is not None]
+        if sum(chosen) + renaming != 1:
             raise HTTPException(status_code=422, detail="Change exactly one setting")
-        changed = await asyncio.to_thread(
-            svc().connections.change_account_settings,
-            account_id,
-            request.version,
-            included=request.included,
-            trade_enabled=request.trade_enabled,
-        )
+        if renaming:
+            # A nickname is only a display name; an empty one restores the broker's.
+            nickname = " ".join((request.nickname or "").split()) or None
+            changed = await asyncio.to_thread(
+                svc().connections.rename_account,
+                account_id,
+                request.version,
+                nickname,
+            )
+            if not changed:
+                raise HTTPException(
+                    status_code=409, detail="Connection changed; refresh and try again"
+                )
+            return {"account_id": account_id}
+        try:
+            changed = await asyncio.to_thread(
+                svc().connections.change_account_settings,
+                account_id,
+                request.version,
+                included=request.included,
+                trade_enabled=request.trade_enabled,
+            )
+        except ReadOnlyAccountError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
         if not changed:
             raise HTTPException(
                 status_code=409, detail="Connection changed; refresh and try again"
@@ -1118,20 +1130,35 @@ def create_app(
         return {"status": "ok"}
 
     @app.get("/api/overview")
-    async def get_overview() -> dict[str, object]:
-        overview = svc().overview.get_overview()
+    async def get_overview(
+        scope: Literal["real", "paper", "sample"] | None = None,
+    ) -> dict[str, object]:
+        overview = svc().overview.get_overview(scope)
         return {"overview": overview.to_dict()}
 
     @app.get("/api/overview/history")
-    async def get_overview_history() -> dict[str, object]:
-        history = svc().overview.get_history()
+    async def get_overview_history(
+        scope: Literal["real", "paper", "sample"] | None = None,
+    ) -> dict[str, object]:
+        history = svc().overview.get_history(scope)
         return {"history": [point.to_dict() for point in history.points]}
 
     @app.get("/api/accounts")
     async def list_accounts() -> dict[str, list[dict[str, str | bool]]]:
-        accounts = list(read_portfolio_view(svc().db, included_only=True).accounts)
-
-        return {"accounts": [account.to_dict() for account in accounts]}
+        view = read_portfolio_view(svc().db, included_only=True, scope=ALL_SCOPES)
+        routes = {
+            route.account_id: route for route in svc().connections.account_routes()
+        }
+        return {
+            "accounts": [
+                {
+                    **account.to_dict(),
+                    "scope": portfolio_scope(routes[account.account.id].environment),
+                    "read_only": is_read_only(routes[account.account.id].environment),
+                }
+                for account in view.accounts
+            ]
+        }
 
     @app.get("/api/accounts/{account_id}/positions")
     async def list_positions(account_id: str) -> dict[str, object]:

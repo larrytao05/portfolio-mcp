@@ -56,7 +56,7 @@ function MandateForm({ strategy, mandate, onDone }: { strategy: Strategy; mandat
   const refresh = useStrategiesRefresh();
   const accountsQuery = useQuery({ queryKey: ["accounts"], queryFn: getAccounts, enabled: !mandate });
   const taken = new Set(strategy.mandates.map((existing) => existing.account_id));
-  const accounts = (accountsQuery.data?.accounts ?? []).filter((account) => !taken.has(account.id));
+  const accounts = (accountsQuery.data?.accounts ?? []).filter((account) => !account.read_only && !taken.has(account.id));
   // The version the owner opened: a save over someone else's later edit is refused.
   const [version] = useState(mandate?.version);
   const mutation = useMutation({
