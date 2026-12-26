@@ -851,7 +851,11 @@ def read_portfolio_view(
             }
             if scope is None:
                 # Real, paper and sample money are never added together.
-                present = {scopes[account_id] for account_id in included_ids}
+                present = {
+                    scopes[account.account.id]
+                    for account in accounts
+                    if account.account.id in included_ids
+                }
                 scope = next((name for name in SCOPES if name in present), None)
             if scope not in (None, ALL_SCOPES):
                 in_scope = {a for a, name in scopes.items() if name == scope}
