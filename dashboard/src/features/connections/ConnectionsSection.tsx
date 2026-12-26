@@ -93,7 +93,7 @@ export function ConnectionsSection() {
       {account.relink_required && <p role="status">Relink required. Enter this account's paper keys again; trading stays off until you re-enable it.</p>}
       <p>{account.active ? "Connected" : "Disconnected"} · {account.included ? "Included" : "Hidden"} · {access === "read_only" ? "Read-only: trading is not available for this account" : account.trade_enabled ? "Account trading permission enabled" : "Account trading permission disabled"}</p>
       {account.active && <>
-        <button type="button" disabled={sync.isPending} onClick={() => sync.mutate()}>Refresh</button>
+        {account.included && <button type="button" disabled={sync.isPending} onClick={() => sync.mutate()}>Refresh</button>}
         <button type="button" disabled={busy} onClick={() => update.mutate({ account, change: { included: !account.included } })}>{account.included ? "Hide account" : "Include account"}</button>
         {access !== "read_only" && <button type="button" disabled={busy} onClick={() => update.mutate({ account, change: { trade_enabled: !account.trade_enabled } })}>{account.trade_enabled ? "Disable trading" : "Enable trading"}</button>}
         {account.provider_route === "alpaca" && <button type="button" disabled={busy} onClick={() => setRelinking(account.connection_id)}>Replace keys</button>}
