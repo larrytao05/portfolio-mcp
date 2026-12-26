@@ -49,10 +49,15 @@ it("shows affected accounts and requires confirmation before disconnect", async 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const orders = vi.fn().mockResolvedValue({ orders: [] });
   const cancellations = vi.fn().mockResolvedValue({ cancellations: [] });
-  const Reads = () => {
-    useQuery({ queryKey: ["broker-orders", "one", "VTI", "open"], queryFn: orders });
-    useQuery({ queryKey: ["cancellations", "two"], queryFn: cancellations });
+  const listed = vi.fn().mockResolvedValueOnce({ accounts: [{ id: "one" }, { id: "two" }] }).mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({ accounts: [] }), 50)));
+  const Read = ({ id }: { id: string }) => {
+    useQuery({ queryKey: ["broker-orders", id, "VTI", "open"], queryFn: orders });
+    useQuery({ queryKey: ["cancellations", id], queryFn: cancellations });
     return null;
+  };
+  const Reads = () => {
+    const query = useQuery({ queryKey: ["accounts"], queryFn: listed });
+    return <>{query.isFetching ? "" : ""}{(query.data?.accounts ?? []).map((account: { id: string }) => <Read key={account.id} id={account.id} />)}</>;
   };
   render(<QueryClientProvider client={client}><Reads /><ConnectionsSection /></QueryClientProvider>);
   const buttons = await screen.findAllByRole("button", { name: "Disconnect provider" });
@@ -65,8 +70,9 @@ it("shows affected accounts and requires confirmation before disconnect", async 
   fireEvent.click(screen.getByRole("button", { name: "Confirm disconnect" }));
   await waitFor(() => expect(api.disconnectProvider.mock.calls[0]?.[0]).toBe("fixture"));
   await waitFor(() => expect(api.getConnections.mock.calls.length).toBeGreaterThan(1));
-  expect(orders).toHaveBeenCalledTimes(1);
-  expect(cancellations).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(listed).toHaveBeenCalledTimes(2));
+  expect(orders).toHaveBeenCalledTimes(2);
+  expect(cancellations).toHaveBeenCalledTimes(2);
 });
 
 const KEY = "PKSENTINELAPIKEY0001";

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { connectProvider, disconnectProvider, getConnections, getSnapTradePortal, reactivateConnection, refreshPortfolio, updateAccountConnection, type ConnectionAccess, type ConnectionAccount, type ConnectionOption } from "../../api/client";
+import { connectProvider, disconnectProvider, getConnections, getSnapTradePortal, reactivateConnection, refreshPortfolio, updateAccountConnection, type Account, type ConnectionAccess, type ConnectionAccount, type ConnectionOption } from "../../api/client";
 import { AlpacaPaperForm } from "./AlpacaPaperForm";
 
 const ACCESS: Record<ConnectionAccess, string> = {
@@ -55,6 +55,7 @@ export function ConnectionsSection() {
     mutationFn: disconnectProvider,
     onSuccess: async (_result, connectionId) => {
       const gone = new Set(accounts.filter((account) => account.connection_id === connectionId).map((account) => account.account_id));
+      client.setQueryData<{ accounts: Account[] }>(["accounts"], (saved) => saved && { ...saved, accounts: saved.accounts.filter((account) => !gone.has(account.id)) });
       client.removeQueries({ predicate: ({ queryKey }) => ["account", "broker-orders", "cancellations"].includes(String(queryKey[0])) && gone.has(String(queryKey[1])) });
       setDisconnecting(null);
       await refresh();
