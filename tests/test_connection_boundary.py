@@ -123,8 +123,15 @@ def test_real_and_paper_totals_are_never_combined(tmp_path) -> None:
 
     everything = overview()["total_known_usd_value"]
     assert Decimal(everything) > 0
+    assert overview("?scope=sample")["total_known_usd_value"] == everything
+    for other in ("real", "paper"):
+        assert overview(f"?scope={other}")["total_known_usd_value"] is None
+        assert overview(f"?scope={other}")["accounts"] == []
+
+    set_environment(tmp_path, "live")
     assert overview("?scope=real")["total_known_usd_value"] == everything
-    assert overview("?scope=paper")["total_known_usd_value"] is None
+    assert overview()["total_known_usd_value"] == everything
+    assert overview("?scope=sample")["accounts"] == []
     assert overview("?scope=paper")["accounts"] == []
 
     set_environment(tmp_path, "paper")

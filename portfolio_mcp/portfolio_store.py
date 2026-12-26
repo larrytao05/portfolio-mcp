@@ -798,6 +798,14 @@ def _save_transactions(
         record.currency = transaction.currency
 
 
+SCOPES = ("real", "paper", "sample")
+ALL_SCOPES = "all"
+
+
+def portfolio_scope(environment: str) -> str:
+    return {"paper": "paper", "fixture": "sample"}.get(environment, "real")
+
+
 def read_portfolio_view(
     db: ScopedDatabase, *, included_only: bool = False, scope: str | None = None
 ) -> PortfolioView:
@@ -826,20 +834,28 @@ def read_portfolio_view(
                     )
                 )
             )
-            if scope is not None:
-                paper_ids = set(
-                    session.scalars(
-                        select(AccountRouteRecord.account_id)
-                        .join(
-                            ConnectionRecord,
-                            ConnectionRecord.id == AccountRouteRecord.connection_id,
-                        )
-                        .where(ConnectionRecord.environment == "paper")
+            environments = {
+                account_id: environment
+                for account_id, environment in session.execute(
+                    select(
+                        AccountRouteRecord.account_id, ConnectionRecord.environment
+                    ).join(
+                        ConnectionRecord,
+                        ConnectionRecord.id == AccountRouteRecord.connection_id,
                     )
-                )
-                in_scope = paper_ids if scope == "paper" else routed_ids - paper_ids
+                ).tuples()
+            }
+            scopes = {
+                account_id: portfolio_scope(environment)
+                for account_id, environment in environments.items()
+            }
+            if scope is None:
+                # Real, paper and sample money are never added together.
+                present = {scopes[account_id] for account_id in included_ids}
+                scope = next((name for name in SCOPES if name in present), None)
+            if scope not in (None, ALL_SCOPES):
+                in_scope = {a for a, name in scopes.items() if name == scope}
                 accounts = [a for a in accounts if a.account.id in in_scope]
-                unlinked_accounts = 0
                 included_ids &= in_scope
             excluded_accounts = sum(
                 account.account.id not in included_ids for account in accounts

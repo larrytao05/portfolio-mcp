@@ -137,12 +137,14 @@ from portfolio_mcp.order_submission_store import recover_stranded_submissions
 from portfolio_mcp.overview import OverviewService
 from portfolio_mcp.pilot_schedules import PilotScheduleStore
 from portfolio_mcp.portfolio_store import (
+    ALL_SCOPES,
     account_capability,
     account_detail,
     account_exists,
     current_capabilities,
     daily_values,
     list_activities,
+    portfolio_scope,
     provider_health,
     read_portfolio_view,
 )
@@ -1112,23 +1114,34 @@ def create_app(
 
     @app.get("/api/overview")
     async def get_overview(
-        scope: Literal["real", "paper"] | None = None,
+        scope: Literal["real", "paper", "sample"] | None = None,
     ) -> dict[str, object]:
         overview = svc().overview.get_overview(scope)
         return {"overview": overview.to_dict()}
 
     @app.get("/api/overview/history")
     async def get_overview_history(
-        scope: Literal["real", "paper"] | None = None,
+        scope: Literal["real", "paper", "sample"] | None = None,
     ) -> dict[str, object]:
         history = svc().overview.get_history(scope)
         return {"history": [point.to_dict() for point in history.points]}
 
     @app.get("/api/accounts")
     async def list_accounts() -> dict[str, list[dict[str, str | bool]]]:
-        accounts = list(read_portfolio_view(svc().db, included_only=True).accounts)
-
-        return {"accounts": [account.to_dict() for account in accounts]}
+        view = read_portfolio_view(svc().db, included_only=True, scope=ALL_SCOPES)
+        routes = {
+            route.account_id: route for route in svc().connections.account_routes()
+        }
+        return {
+            "accounts": [
+                {
+                    **account.to_dict(),
+                    "scope": portfolio_scope(routes[account.account.id].environment),
+                    "read_only": is_read_only(routes[account.account.id].environment),
+                }
+                for account in view.accounts
+            ]
+        }
 
     @app.get("/api/accounts/{account_id}/positions")
     async def list_positions(account_id: str) -> dict[str, object]:
