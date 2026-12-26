@@ -213,6 +213,9 @@ export function App() {
               error={overviewQuery.isError}
               historyLoading={overviewHistoryQuery.isPending}
               historyError={overviewHistoryQuery.isError}
+              emptyMessage={connections.data && !present.has(scope) && present.size > 0
+                ? { real: "No real accounts are connected, so this view is empty.", paper: "No paper accounts are connected, so this view is empty.", sample: "No sample accounts are connected, so this view is empty." }[scope]
+                : undefined}
             />
           </>
         ))}

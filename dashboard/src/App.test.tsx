@@ -193,7 +193,7 @@ describe("App", () => {
 
     await waitFor(() => expect(api.refreshPortfolio).toHaveBeenCalledOnce());
     expect(
-      await screen.findByText(/Saved 2 accounts and 9 positions/),
+      await screen.findByText(/Last refresh saved 2 accounts and 9 positions across all views/),
     ).toBeTruthy();
   });
 
@@ -1276,6 +1276,20 @@ describe("App", () => {
     renderApp();
 
     expect(await screen.findByText(/No accounts refreshed yet/)).toBeTruthy();
+  });
+
+  it("says an empty view has no connected accounts instead of asking for a refresh", async () => {
+    api.getConnections.mockResolvedValue({
+      configured: {},
+      accounts: [{ account_id: "paper", label: "Paper", connection_id: "conn", provider_route: "alpaca", environment: "paper", active: true, included: true, trade_enabled: false, version: 0 }],
+    });
+    const { overview } = await api.getOverview();
+    api.getOverview.mockResolvedValue({ overview: { ...overview, status: "empty" } });
+    renderApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Real portfolio" }));
+    expect(await screen.findByText("No real accounts are connected, so this view is empty.")).toBeTruthy();
+    expect(screen.queryByText(/No accounts refreshed yet/)).toBeNull();
   });
 
   it("renders recorded daily history using #58 date contract preserving date gaps", async () => {

@@ -524,6 +524,7 @@ export function OverviewSection({
   error,
   historyLoading,
   historyError,
+  emptyMessage,
 }: {
   overview: PortfolioOverview | undefined;
   history: DailyRecordedPoint[] | undefined;
@@ -531,6 +532,7 @@ export function OverviewSection({
   error: boolean;
   historyLoading?: boolean;
   historyError?: boolean;
+  emptyMessage?: string;
 }) {
   if (loading && !overview) {
     return (
@@ -575,7 +577,7 @@ export function OverviewSection({
       >
         <OverviewHeading />
         <p className="state state-empty">
-          {overview?.warnings[0] ?? "No accounts refreshed yet. Refresh your portfolio to load saved accounts."}
+          {emptyMessage ?? overview?.warnings[0] ?? "No accounts refreshed yet. Refresh your portfolio to load saved accounts."}
         </p>
       </section>
     );

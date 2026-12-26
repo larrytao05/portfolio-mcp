@@ -40,6 +40,7 @@ export function ConnectionsSection() {
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
   const [relinking, setRelinking] = useState<string | null>(null);
   const [linkForm, setLinkForm] = useState(0);
+  const accounts = connections.data?.accounts ?? [];
   const refresh = async () => { await client.invalidateQueries(); };
   const connect = useMutation({
     mutationFn: async (provider: string) => {
@@ -50,7 +51,15 @@ export function ConnectionsSection() {
   });
   const sync = useMutation({ mutationFn: refreshPortfolio, onSuccess: refresh, onError: refresh });
   const reactivate = useMutation({ mutationFn: reactivateConnection, onSuccess: refresh, onError: refresh });
-  const disconnect = useMutation({ mutationFn: disconnectProvider, onSuccess: async () => { setDisconnecting(null); await refresh(); } });
+  const disconnect = useMutation({
+    mutationFn: disconnectProvider,
+    onSuccess: async (_result, connectionId) => {
+      const gone = new Set(accounts.filter((account) => account.connection_id === connectionId).map((account) => account.account_id));
+      client.removeQueries({ predicate: ({ queryKey }) => ["account", "broker-orders", "cancellations"].includes(String(queryKey[0])) && gone.has(String(queryKey[1])) });
+      setDisconnecting(null);
+      await refresh();
+    },
+  });
   const update = useMutation({ mutationFn: ({ account, change }: { account: ConnectionAccount; change: { included: boolean } | { trade_enabled: boolean } | { nickname: string } }) => updateAccountConnection(account, change), onSuccess: refresh, onError: refresh });
   const portalRequest = useMutation({
     mutationFn: async ({ option, ...target }: { option: string; reconnect?: string; broker?: "SCHWAB" | "FIDELITY" }) => ({ option, url: (await getSnapTradePortal(target)).url }),
@@ -62,7 +71,6 @@ export function ConnectionsSection() {
     await refreshPortfolio().catch(() => undefined);
     await refresh();
   };
-  const accounts = connections.data?.accounts ?? [];
   const options = connections.data?.options ?? [];
   const busy = update.isPending || disconnect.isPending;
   const optionAction = (option: ConnectionOption) => {

@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -47,7 +47,14 @@ it("shows affected accounts and requires confirmation before disconnect", async 
   ] });
   api.disconnectProvider.mockResolvedValue({});
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><ConnectionsSection /></QueryClientProvider>);
+  const orders = vi.fn().mockResolvedValue({ orders: [] });
+  const cancellations = vi.fn().mockResolvedValue({ cancellations: [] });
+  const Reads = () => {
+    useQuery({ queryKey: ["broker-orders", "one", "VTI", "open"], queryFn: orders });
+    useQuery({ queryKey: ["cancellations", "two"], queryFn: cancellations });
+    return null;
+  };
+  render(<QueryClientProvider client={client}><Reads /><ConnectionsSection /></QueryClientProvider>);
   const buttons = await screen.findAllByRole("button", { name: "Disconnect provider" });
   fireEvent.click(buttons[0]);
   expect(screen.getByRole("group", { name: "Confirm disconnect" }).textContent).toContain("First account");
@@ -57,6 +64,9 @@ it("shows affected accounts and requires confirmation before disconnect", async 
   fireEvent.click(buttons[0]);
   fireEvent.click(screen.getByRole("button", { name: "Confirm disconnect" }));
   await waitFor(() => expect(api.disconnectProvider.mock.calls[0]?.[0]).toBe("fixture"));
+  await waitFor(() => expect(api.getConnections.mock.calls.length).toBeGreaterThan(1));
+  expect(orders).toHaveBeenCalledTimes(1);
+  expect(cancellations).toHaveBeenCalledTimes(1);
 });
 
 const KEY = "PKSENTINELAPIKEY0001";
