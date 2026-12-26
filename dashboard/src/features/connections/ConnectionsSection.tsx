@@ -116,7 +116,7 @@ export function ConnectionsSection() {
   };
   return <section id="connections" aria-labelledby="connections-heading">
     <p className="kicker">Your accounts</p><h2 id="connections-heading">Connections</h2>
-    <p>Every connection type is listed here, including the ones that are not set up yet. Real accounts are read-only; only paper accounts can trade. Keys are stored encrypted on this server and never shown again.</p>
+    <p>Every connection type is listed here, including the ones that are not set up yet. Real accounts are read-only; only paper accounts can trade (sample accounts use a built-in fake broker). Keys are stored encrypted on this server and never shown again.</p>
     {connections.isError && <p role="alert">Connections are unavailable.</p>}
     <h3>Add a connection</h3>
     <div className="connection-options">

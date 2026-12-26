@@ -9,9 +9,12 @@ in this workflow.
    Alpaca paper, Charles Schwab, Fidelity, Sample accounts, Other brokerages and
    CSV import. Each shows **Access** and **Setup** separately; an unavailable
    option states why and its next step in plain text, with no hover and no form.
-   Under **Your connections**, confirm each account has its own label, masked
-   number, last sync time, connection state, inclusion state and trading
-   permission. Real accounts sit under **Real accounts**, show no
+   Under **Your connections**, confirm each account has its own label, the
+   missing-account-number message (no masked number is shown), last sync time,
+   connection state, inclusion state and trading permission. Save a nickname,
+   check it survives reload and reconnect, and that clearing it restores the
+   broker name. Fixture value appears only in **Sample data**, never in
+   **Real portfolio** or **Paper desk**. Real accounts sit under **Real accounts**, show no
    **Enable trading** button, and the API answers 422 to an attempt to enable
    trading on one.
 2. **Hide account** on one fixture account. Confirm current overview and positions
