@@ -91,7 +91,7 @@ export function ConnectionsSection() {
       <p className="muted">{[account.brokerage, account.nickname && `Broker name: ${account.broker_label}`, account.account_number_masked ?? "Account number not provided by the broker", lastSync(account)].filter(Boolean).join(" · ")}</p>
       {account.is_stale && <p role="status">Last sync failed. Showing the last known balance from the time above, not zero.</p>}
       {account.relink_required && <p role="status">Relink required. Enter this account's paper keys again; trading stays off until you re-enable it.</p>}
-      <p>{account.active ? "Connected" : "Disconnected"} · {account.included ? "Included" : "Hidden"} · {access === "read_only" ? "Read-only: trading is not available for this account" : account.trade_enabled ? "Account trading permission enabled" : "Account trading permission disabled"}</p>
+      <p>{account.active ? "Connected" : "Disconnected"} · {!account.active ? "Not in totals" : account.included ? "Included" : "Hidden"} · {access === "read_only" ? "Read-only: trading is not available for this account" : account.trade_enabled ? "Account trading permission enabled" : "Account trading permission disabled"}</p>
       {account.active && <>
         <form className="rename" onSubmit={(event) => { event.preventDefault(); update.mutate({ account, change: { nickname: String(new FormData(event.currentTarget).get("nickname") ?? "") } }); }}>
           <label>Nickname <input key={account.version} name="nickname" maxLength={60} defaultValue={account.nickname ?? ""} placeholder={account.broker_label} /></label>

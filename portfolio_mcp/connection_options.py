@@ -92,6 +92,7 @@ def connection_options(
             False,
             "planned",
             "CSV import is planned and not built yet.",
+            ["Nothing to set up yet; this option will show as ready once built."],
         ),
     ]
 
