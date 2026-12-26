@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
-from portfolio_mcp.connection_store import ConnectionStore
+from portfolio_mcp.connection_store import ConnectionStore, is_read_only
 from portfolio_mcp.mandates import MANDATE_ENVIRONMENTS, MandateService
 from portfolio_mcp.models import AccountCapabilities
 from portfolio_mcp.pilot_schedules import (
@@ -372,6 +372,7 @@ class TradingGuard:
             and route.active
             and route.included
             and route.trade_enabled
+            and not is_read_only(route.environment)
         ):
             return []
         return [

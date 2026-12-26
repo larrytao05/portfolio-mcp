@@ -799,7 +799,7 @@ def _save_transactions(
 
 
 def read_portfolio_view(
-    db: ScopedDatabase, *, included_only: bool = False
+    db: ScopedDatabase, *, included_only: bool = False, scope: str | None = None
 ) -> PortfolioView:
     with db.sessions() as session:
         begin_read_snapshot(session)
@@ -826,6 +826,21 @@ def read_portfolio_view(
                     )
                 )
             )
+            if scope is not None:
+                paper_ids = set(
+                    session.scalars(
+                        select(AccountRouteRecord.account_id)
+                        .join(
+                            ConnectionRecord,
+                            ConnectionRecord.id == AccountRouteRecord.connection_id,
+                        )
+                        .where(ConnectionRecord.environment == "paper")
+                    )
+                )
+                in_scope = paper_ids if scope == "paper" else routed_ids - paper_ids
+                accounts = [a for a in accounts if a.account.id in in_scope]
+                unlinked_accounts = 0
+                included_ids &= in_scope
             excluded_accounts = sum(
                 account.account.id not in included_ids for account in accounts
             )

@@ -161,6 +161,29 @@ describe("App", () => {
     });
   });
 
+  it("keeps the real portfolio and the paper desk in separate views", async () => {
+    renderApp();
+
+    const view = await screen.findByRole("group", { name: "Portfolio view" });
+    await waitFor(() => expect(api.getOverview).toHaveBeenLastCalledWith("real"));
+    expect(view.textContent).toContain("Paper money is not included.");
+    fireEvent.click(screen.getByRole("button", { name: "Paper desk" }));
+    await waitFor(() => expect(api.getOverview).toHaveBeenLastCalledWith("paper"));
+    expect(api.getOverviewHistory).toHaveBeenLastCalledWith("paper");
+    expect(view.textContent).toContain("Real balances are not included.");
+  });
+
+  it("opens on the paper desk when only paper accounts are connected", async () => {
+    api.getConnections.mockResolvedValue({
+      configured: {},
+      accounts: [{ account_id: "paper", label: "Paper", connection_id: "conn", provider_route: "alpaca", environment: "paper", active: true, included: true, trade_enabled: false, version: 0 }],
+    });
+    renderApp();
+
+    await waitFor(() => expect(api.getOverview).toHaveBeenLastCalledWith("paper"));
+    expect(screen.getByRole("button", { name: "Paper desk" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("refreshes persisted portfolio data from the dashboard", async () => {
     renderApp();
 

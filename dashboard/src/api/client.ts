@@ -538,12 +538,16 @@ export function reconcileCancellation(
   );
 }
 
-export function getOverview(): Promise<OverviewResponse> {
-  return getJson("/api/overview");
+export type PortfolioScope = "real" | "paper";
+
+export function getOverview(scope?: PortfolioScope): Promise<OverviewResponse> {
+  return getJson(`/api/overview${scope ? `?scope=${scope}` : ""}`);
 }
 
-export function getOverviewHistory(): Promise<HistoryResponse> {
-  return getJson("/api/overview/history");
+export function getOverviewHistory(
+  scope?: PortfolioScope,
+): Promise<HistoryResponse> {
+  return getJson(`/api/overview/history${scope ? `?scope=${scope}` : ""}`);
 }
 
 export type IntradayBar = {
@@ -624,6 +628,28 @@ export type ConnectionAccount = {
   environment?: string;
   credential_version?: number;
   relink_required?: boolean;
+  access?: ConnectionAccess;
+  brokerage?: string;
+  account_number_masked?: string;
+  last_synced_at?: string | null;
+  is_stale?: boolean;
+};
+
+export type ConnectionAccess =
+  | "paper"
+  | "read_only"
+  | "sample"
+  | "manual_snapshot";
+
+export type ConnectionOption = {
+  id: string;
+  name: string;
+  access: ConnectionAccess;
+  summary: string;
+  available: boolean;
+  setup_status: "ready" | "needs_setup" | "not_supported" | "planned";
+  reason: string | null;
+  next_steps: string[];
 };
 
 export type PaperKeys = { apiKey: string; secretKey: string };
@@ -657,6 +683,7 @@ export function replaceConnectionCredentials(
 
 export function getConnections(): Promise<{
   configured: Record<string, boolean>;
+  options?: ConnectionOption[];
   accounts: ConnectionAccount[];
 }> {
   return getJson("/api/connections");
@@ -690,9 +717,12 @@ export function updateAccountConnection(
 }
 
 export function getSnapTradePortal(
-  reconnect?: string,
+  target: { reconnect?: string; broker?: "SCHWAB" | "FIDELITY" } = {},
 ): Promise<{ url: string }> {
-  const query = reconnect ? `?reconnect=${encodeURIComponent(reconnect)}` : "";
+  const params = new URLSearchParams();
+  if (target.broker) params.set("broker", target.broker);
+  if (target.reconnect) params.set("reconnect", target.reconnect);
+  const query = params.size ? `?${params}` : "";
   return getJson(`/api/connections/snaptrade/portal${query}`, {
     method: "POST",
   });

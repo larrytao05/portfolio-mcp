@@ -54,7 +54,7 @@ function OverviewHeading() {
       <div>
         <h2 id="overview-heading">Portfolio overview</h2>
       </div>
-      <span className="muted">Across all accounts</span>
+      <span className="muted">Across the accounts in this view</span>
     </div>
   );
 }

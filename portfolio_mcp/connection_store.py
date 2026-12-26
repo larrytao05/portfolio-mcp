@@ -62,6 +62,15 @@ class CredentialConflictError(ValueError):
     pass
 
 
+class ReadOnlyAccountError(ValueError):
+    pass
+
+
+def is_read_only(environment: str) -> bool:
+    """Real brokerage accounts are tracked only; paper and fixtures can trade."""
+    return environment not in {PAPER, "fixture"}
+
+
 def paper_binding(upstream_account_id: str) -> str:
     return f"alpaca:paper:{upstream_account_id}"
 
@@ -340,6 +349,10 @@ class ConnectionStore:
         route = self.account_route(account_id)
         if route is None:
             return False
+        if trade_enabled and is_read_only(route.environment):
+            raise ReadOnlyAccountError(
+                "Real accounts are read-only; only paper accounts can trade"
+            )
         connection_id = route.connection_id
         with self._claim_connection(connection_id):
             with self._sessions.begin() as session:

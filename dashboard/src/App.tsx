@@ -6,6 +6,8 @@ import {
 } from "@tanstack/react-query";
 import {
   getAccounts,
+  getConnections,
+  type PortfolioScope,
   getHealth,
   getLatestRefresh,
   getTradingStatus,
@@ -93,13 +95,18 @@ export function App() {
     queryFn: getLatestRefresh,
   });
   const tradingStatus = useQuery({ queryKey: ["trading", "status"], queryFn: getTradingStatus });
+  const connections = useQuery({ queryKey: ["connections"], queryFn: getConnections });
+  const [chosenScope, setChosenScope] = useState<PortfolioScope | null>(null);
+  const shown = (connections.data?.accounts ?? []).filter((account) => account.active && account.included);
+  const onlyPaper = shown.length > 0 && shown.every((account) => account.environment === "paper");
+  const scope: PortfolioScope = chosenScope ?? (onlyPaper ? "paper" : "real");
   const overviewQuery = useQuery({
-    queryKey: ["overview"],
-    queryFn: getOverview,
+    queryKey: ["overview", scope],
+    queryFn: () => getOverview(scope),
   });
   const overviewHistoryQuery = useQuery({
-    queryKey: ["overview", "history"],
-    queryFn: getOverviewHistory,
+    queryKey: ["overview", "history", scope],
+    queryFn: () => getOverviewHistory(scope),
   });
   const refresh = useMutation({
     mutationFn: refreshPortfolio,
@@ -181,6 +188,18 @@ export function App() {
               loading={latestRefresh.isPending || accounts.isPending}
               unavailable={latestRefresh.isError || accounts.isError}
             />
+            <div className="scope-switch" role="group" aria-label="Portfolio view">
+              {(["real", "paper"] as const).map((option) => (
+                <button key={option} type="button" aria-pressed={scope === option} onClick={() => setChosenScope(option)}>
+                  {option === "real" ? "Real portfolio" : "Paper desk"}
+                </button>
+              ))}
+              <span className="muted">
+                {scope === "real"
+                  ? "Read-only tracking of connected real accounts. Paper money is not included."
+                  : "Simulated paper accounts only. Real balances are not included."}
+              </span>
+            </div>
             <OverviewSection
               overview={overviewQuery.data?.overview}
               history={overviewHistoryQuery.data?.history ?? overviewQuery.data?.overview.history}

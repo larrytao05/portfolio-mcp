@@ -1442,3 +1442,11 @@ input, select { border-radius: 5px; }
 .desk-activity table { width: 100%; min-width: 420px; }
 .desk-activity-tables > div { min-width: 0; }
 .desk-activity td .muted { white-space: pre-line; }
+
+.connection-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-block: 12px; }
+.connection-option, .connection-account { overflow-wrap: anywhere; border: 1px solid rgba(0, 0, 0, 0.12); border-radius: 6px; padding: 12px 14px; }
+.connection-account { margin-block: 10px; }
+.connection-option h4, .connection-account h4 { margin: 0 0 6px; }
+.connection-option ol { padding-left: 20px; }
+.scope-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.scope-switch button[aria-pressed="true"] { font-weight: 700; border-color: currentColor; }
