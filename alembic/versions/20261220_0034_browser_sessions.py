@@ -33,14 +33,14 @@ def upgrade() -> None:
 def downgrade() -> None:
     # SQLite commits this drop even if a lower revision then refuses.
     # A downgrade that started above this revision has already asked them all.
-    asked = context.config.attributes.get("downgrade_refusals_asked", False)
-    below = _revisions_downgraded_below_this_one()
-    for script in [] if asked else below:
+    asked = context.config.attributes.pop("downgrade_refusals_asked", None)
+    below = [] if asked is not None else _revisions_downgraded_below_this_one()
+    for script in below:
         refuse = getattr(script.module, "refuse_downgrade", None)
         if refuse is not None:
             refuse()
     # Relative targets count from this revision, so the next one must not recount.
-    if below:
+    if asked or below:
         context.config.attributes["downgrade_refusals_asked"] = True
     op.drop_index("ix_browser_sessions_user_id", table_name="browser_sessions")
     op.drop_table("browser_sessions")

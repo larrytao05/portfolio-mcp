@@ -24,8 +24,9 @@ def downgrade() -> None:
         if refuse is not None:
             refuse()
     # Relative targets count from this revision, so the next one must not recount.
+    # The next revision clears this, and passes it on only if one below it runs.
     if below:
-        context.config.attributes["downgrade_refusals_asked"] = True
+        context.config.attributes["downgrade_refusals_asked"] = len(below) > 1
     op.drop_column("account_routes", "nickname")
 
 
