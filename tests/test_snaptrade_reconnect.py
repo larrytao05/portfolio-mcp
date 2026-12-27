@@ -50,8 +50,9 @@ def test_reconnect_requires_verified_authorization_and_explicit_action(tmp_path)
                 f"/api/accounts/{account['account_id']}/connection-settings",
                 json={"version": account["version"], "trade_enabled": True},
             ).status_code
-            == 200
+            == 422
         )
+        assert account["access"] == "read_only"
         assert (
             client.post(
                 "/api/connections/snaptrade:fictional-auth/disconnect"

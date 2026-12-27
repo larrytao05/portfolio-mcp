@@ -563,13 +563,13 @@ def _desk_state(desk: Desk) -> dict[str, object]:
         engine.dispose()
 
 
-@pytest.mark.parametrize("target", ["20261214_0031", "-3", "head-3", "base"])
+@pytest.mark.parametrize("target", ["20261214_0031", "-4", "head-4", "base"])
 def test_a_refused_downgrade_leaves_the_desk_intact(tmp_path, target) -> None:
     desk = Desk(tmp_path)
     a = desk.link(desk.user_a, A_KEY, A_SECRET).json()["connection"]
     _populate_desk_state(desk)
     before = _desk_state(desk)
-    assert before["revision"] == "20261220_0034"
+    assert before["revision"] == "20261226_0035"
     assert before["credentials"] == 1
     config = _alembic_config(database_module.resolve_database_url(desk.url))
 
@@ -581,7 +581,24 @@ def test_a_refused_downgrade_leaves_the_desk_intact(tmp_path, target) -> None:
     command.downgrade(config, "20261214_0031")
 
 
-@pytest.mark.parametrize("target", ["20261214_0032", "-2", "head-2"])
+@pytest.mark.parametrize("first", ["20261220_0034", "20261214_0033", "-2"])
+def test_a_staged_downgrade_still_asks_before_dropping_anything(
+    tmp_path, first
+) -> None:
+    desk = Desk(tmp_path)
+    desk.link(desk.user_a, A_KEY, A_SECRET)
+    _populate_desk_state(desk)
+    config = _alembic_config(database_module.resolve_database_url(desk.url))
+    command.downgrade(config, first)
+    before = _desk_state(desk)
+
+    with pytest.raises(RuntimeError, match="Disconnect linked paper accounts"):
+        command.downgrade(config, "20261214_0031")
+
+    assert _desk_state(desk) == before
+
+
+@pytest.mark.parametrize("target", ["20261214_0032", "-3", "head-3"])
 def test_downgrading_only_desk_preferences_keeps_stored_keys(tmp_path, target) -> None:
     desk = Desk(tmp_path)
     desk.link(desk.user_a, A_KEY, A_SECRET)

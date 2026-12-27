@@ -229,8 +229,8 @@ class OverviewService:
     def __init__(self, database: ScopedDatabase) -> None:
         self._database = database
 
-    def get_overview(self) -> PortfolioOverview:
-        view = read_portfolio_view(self._database, included_only=True)
+    def get_overview(self, scope: str | None = None) -> PortfolioOverview:
+        view = read_portfolio_view(self._database, included_only=True, scope=scope)
         latest_refresh = view.latest_refresh
         stored_accounts = view.accounts
 
@@ -326,8 +326,8 @@ class OverviewService:
             provider_coverage=provider_coverage,
         )
 
-    def get_history(self) -> RecordedHistory:
-        view = read_portfolio_view(self._database, included_only=True)
+    def get_history(self, scope: str | None = None) -> RecordedHistory:
+        view = read_portfolio_view(self._database, included_only=True, scope=scope)
         return self._build_history(view.daily_values, len(view.accounts))
 
     def _empty_overview(

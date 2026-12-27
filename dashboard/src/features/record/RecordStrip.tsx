@@ -67,7 +67,7 @@ export function RecordStrip({
         <span>
           Last refresh: {new Date(refresh.completed_at).toLocaleString()}
         </span>
-        <span>{`Saved ${refresh.accounts_refreshed} accounts and ${refresh.positions_refreshed} positions`}</span>
+        <span>{`Last refresh saved ${refresh.accounts_refreshed} accounts and ${refresh.positions_refreshed} positions across all views`}</span>
         {coverage && <span>Coverage: {coverage}</span>}
         {staleAccounts.map((account) => (
           <span key={account.id}>
