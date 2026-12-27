@@ -13,11 +13,13 @@ from portfolio_mcp.provider import (
     ProviderUnavailableError,
 )
 from portfolio_mcp.snaptrade import SnapTradeProvider
+from portfolio_mcp.snaptrade_setup import save_settings, stored_revision
 from tests.tenant_support import owner_database, user_database
 
 CLIENT_ID, CONSUMER_KEY = "SENTINEL-CLIENT-ID", "SENTINEL-CONSUMER-KEY-0000000000"
 KEYS = {"client_id": CLIENT_ID, "consumer_key": CONSUMER_KEY}
 SETUP = "/api/connections/snaptrade/setup"
+KEYS_SETTINGS = SnapTradeSettings(client_id=CLIENT_ID, consumer_key=CONSUMER_KEY)
 
 
 class FakeSnapTrade(SnapTradeProvider):
@@ -238,3 +240,33 @@ def test_api_stub_is_loopback_only_and_refused_when_hosted():
     ):
         with pytest.raises(ProviderConfigurationError):
             snaptrade_api_stub(refused)
+
+
+def test_fixture_mode_without_a_stand_in_never_loads_saved_keys(tmp_path):
+    desk = Desk(tmp_path, _cipher())
+    assert desk.client(desk.owner).put(SETUP, json=KEYS).status_code == 200
+
+    app = create_app(
+        FixturePortfolioProvider(),
+        configured_providers={},
+        database_url=desk.url,
+        credential_cipher=desk.cipher,
+    )
+    offline = desk.client(desk.owner, app)
+    listing = offline.get("/api/connections").json()
+    assert listing["configured"]["snaptrade"] is False
+    assert listing["snaptrade_setup"]["can_edit"] is False
+    assert offline.put(SETUP, json=KEYS).status_code == 503
+
+
+def test_moving_to_a_new_encryption_key_never_overwrites_a_newer_save(tmp_path):
+    cipher = _cipher()
+    desk = Desk(tmp_path, cipher)
+    assert desk.client(desk.owner).put(SETUP, json=KEYS).status_code == 200
+    db = owner_database(desk.url)
+    newer = SnapTradeSettings(client_id="NEWER", consumer_key="newer-key")
+
+    assert save_settings(db, cipher, KEYS_SETTINGS, replacing=99) is None
+    assert save_settings(db, cipher, newer) == 2
+    assert save_settings(db, cipher, KEYS_SETTINGS, replacing=1) is None
+    assert stored_revision(db) == 2

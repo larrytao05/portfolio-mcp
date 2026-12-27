@@ -58,7 +58,12 @@ from portfolio_mcp.bot_tokens import (
 )
 from portfolio_mcp.browser_sessions import BrowserSessionStore
 from portfolio_mcp.cancellation_service import CancellationService
-from portfolio_mcp.config import ExecutionSettings, SchwabSettings, SnapTradeSettings
+from portfolio_mcp.config import (
+    ExecutionSettings,
+    SchwabSettings,
+    SnapTradeSettings,
+    snaptrade_api_stub,
+)
 from portfolio_mcp.connection_options import connection_options, connection_summary
 from portfolio_mcp.connection_store import (
     AccountRoute,
@@ -710,8 +715,17 @@ def create_app(
         )
 
     built: dict[tuple[str, bool], UserServices] = {}
+    # Fixture mode stays offline: saved keys load only for a local stand-in.
+    offline = (
+        "fixture" in sources
+        and snaptrade_factory is None
+        and snaptrade_api_stub() is None
+    )
+    snaptrade_cipher = None if offline else cipher
     stored_snaptrade = StoredSnapTrade(
-        cipher, snaptrade_factory or SnapTradeProvider, sources.get("snaptrade")
+        snaptrade_cipher,
+        snaptrade_factory or SnapTradeProvider,
+        sources.get("snaptrade"),
     )
     building = threading.Lock()
 
@@ -885,7 +899,7 @@ def create_app(
         user = svc()
         if not user.db.is_legacy_owner:
             raise HTTPException(403, "Only the desk owner can set up SnapTrade")
-        if cipher is None or user.registry is None:
+        if snaptrade_cipher is None or user.registry is None:
             raise HTTPException(503, "Saving keys is not available on this server")
         settings = SnapTradeSettings(
             client_id=request.client_id.strip(),
@@ -902,7 +916,7 @@ def create_app(
             raise HTTPException(
                 503, "SnapTrade could not be reached; nothing was saved"
             ) from None
-        await asyncio.to_thread(save_settings, user.db, cipher, settings)
+        await asyncio.to_thread(save_settings, user.db, snaptrade_cipher, settings)
         stored_snaptrade.sync(user.db, user.sources, user.registry)
         return {"configured": "snaptrade" in user.sources, "saved": True}
 
@@ -1124,7 +1138,9 @@ def create_app(
         }
         owner = svc().db.is_legacy_owner
         snaptrade_setup = {
-            "can_edit": owner and cipher is not None and svc().registry is not None,
+            "can_edit": owner
+            and snaptrade_cipher is not None
+            and svc().registry is not None,
             "saved": owner and stored_revision(svc().db) is not None,
         }
         return {
