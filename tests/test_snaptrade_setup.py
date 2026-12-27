@@ -1,6 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import select
 
 from portfolio_mcp.api.app import create_app
 from portfolio_mcp.auth import require_user
@@ -12,6 +12,7 @@ from portfolio_mcp.provider import (
     ProviderConfigurationError,
     ProviderUnavailableError,
 )
+from portfolio_mcp.schema import ProviderAppCredentialRecord
 from portfolio_mcp.snaptrade import SnapTradeProvider
 from portfolio_mcp.snaptrade_setup import save_settings, stored_revision
 from tests.tenant_support import owner_database, user_database
@@ -138,15 +139,12 @@ def test_saved_keys_are_encrypted_and_load_in_another_process(tmp_path):
 
     assert first.put(SETUP, json=KEYS).status_code == 200
 
-    engine = create_engine(desk.url)
-    with engine.connect() as connection:
-        rows = connection.execute(
-            text("SELECT user_id, ciphertext, revision FROM provider_app_credentials")
-        ).all()
-    engine.dispose()
-    assert [(row[0], row[2]) for row in rows] == [(desk.owner, 1)]
-    assert CONSUMER_KEY.encode() not in rows[0][1]
-    assert CLIENT_ID.encode() not in rows[0][1]
+    with owner_database(desk.url).sessions() as session:
+        rows = session.scalars(select(ProviderAppCredentialRecord)).all()
+        stored = [(row.user_id, row.revision, row.ciphertext) for row in rows]
+    assert [row[:2] for row in stored] == [(desk.owner, 1)]
+    assert CONSUMER_KEY.encode() not in stored[0][2]
+    assert CLIENT_ID.encode() not in stored[0][2]
 
     # A second already-running instance picks the keys up on its next request.
     assert _ready(second) == {"schwab": True, "fidelity": True}
