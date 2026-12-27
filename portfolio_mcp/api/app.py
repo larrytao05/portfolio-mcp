@@ -58,7 +58,7 @@ from portfolio_mcp.bot_tokens import (
 )
 from portfolio_mcp.browser_sessions import BrowserSessionStore
 from portfolio_mcp.cancellation_service import CancellationService
-from portfolio_mcp.config import ExecutionSettings, SchwabSettings
+from portfolio_mcp.config import ExecutionSettings, SchwabSettings, SnapTradeSettings
 from portfolio_mcp.connection_options import connection_options, connection_summary
 from portfolio_mcp.connection_store import (
     AccountRoute,
@@ -183,6 +183,12 @@ from portfolio_mcp.schwab_mapping_store import (
 from portfolio_mcp.schwab_readiness import SchwabReadinessService
 from portfolio_mcp.schwab_transport import SchwabOAuthTransport
 from portfolio_mcp.snaptrade import SnapTradeProvider
+from portfolio_mcp.snaptrade_setup import (
+    SnapTradeFactory,
+    StoredSnapTrade,
+    save_settings,
+    stored_revision,
+)
 from portfolio_mcp.stored_orders import OrderDraft
 from portfolio_mcp.submission_locks import SubmissionLockError
 from portfolio_mcp.tenancy import ScopedDatabase, TenantScopeError
@@ -329,7 +335,16 @@ class ReplacePaperKeysRequest(PaperKeysRequest):
     version: int = Field(ge=0)
 
 
-CREDENTIAL_PATHS = re.compile(r"/api/connections/(alpaca/paper|[^/]+/credentials)")
+class SnapTradeKeysRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    client_id: StrictStr = Field(min_length=1, max_length=256)
+    consumer_key: StrictStr = Field(min_length=1, max_length=256)
+
+
+CREDENTIAL_PATHS = re.compile(
+    r"/api/connections/(alpaca/paper|snaptrade/setup|[^/]+/credentials)"
+)
 
 
 class RefreshOrderRequest(BaseModel):
@@ -387,6 +402,7 @@ def create_app(
     contact_directory: ContactDirectory | None = None,
     mail_transport: MailTransport | None = None,
     admission: AdmissionPolicy | None = None,
+    snaptrade_factory: SnapTradeFactory | None = None,
 ) -> FastAPI:
     if fixture_identity and os.environ.get("VERCEL"):
         raise AuthConfigurationError("Fixture identity is refused when hosted")
@@ -694,6 +710,9 @@ def create_app(
         )
 
     built: dict[tuple[str, bool], UserServices] = {}
+    stored_snaptrade = StoredSnapTrade(
+        cipher, snaptrade_factory or SnapTradeProvider, sources.get("snaptrade")
+    )
     building = threading.Lock()
 
     def services_for(user_id: str) -> UserServices:
@@ -703,7 +722,9 @@ def create_app(
             key = (db.user_id, db.is_legacy_owner)
             if key not in built:
                 built[key] = build_services(db)
-            return built[key]
+            bundle = built[key]
+        stored_snaptrade.sync(db, bundle.sources, bundle.registry)
+        return bundle
 
     async def run_user(
         user_id: str, day: MarketDay, now: datetime, may_start: MayStart, trading: bool
@@ -855,6 +876,35 @@ def create_app(
             }
         except ProviderError as error:
             raise HTTPException(status_code=503, detail=str(error)) from None
+
+    @app.put(
+        "/api/connections/snaptrade/setup",
+        dependencies=[Depends(require_browser)],
+    )
+    async def save_snaptrade_setup(request: SnapTradeKeysRequest) -> dict[str, object]:
+        user = svc()
+        if not user.db.is_legacy_owner:
+            raise HTTPException(403, "Only the desk owner can set up SnapTrade")
+        if cipher is None or user.registry is None:
+            raise HTTPException(503, "Saving keys is not available on this server")
+        settings = SnapTradeSettings(
+            client_id=request.client_id.strip(),
+            consumer_key=request.consumer_key.strip(),
+        )
+        if not settings.client_id or not settings.consumer_key:
+            raise HTTPException(422, "Enter a valid key ID and secret")
+        try:
+            candidate = (snaptrade_factory or SnapTradeProvider)(settings)
+            await candidate.connection_accounts()
+        except (ProviderAuthenticationError, ProviderAuthorizationError):
+            raise HTTPException(422, "SnapTrade did not accept these keys") from None
+        except ProviderError:
+            raise HTTPException(
+                503, "SnapTrade could not be reached; nothing was saved"
+            ) from None
+        await asyncio.to_thread(save_settings, user.db, cipher, settings)
+        stored_snaptrade.sync(user.db, user.sources, user.registry)
+        return {"configured": "snaptrade" in user.sources, "saved": True}
 
     @app.post("/api/connections/{provider_route}")
     async def connect_provider(provider_route: str) -> dict[str, object]:
@@ -1072,11 +1122,19 @@ def create_app(
             "alpaca_paper": cipher is not None,
             **{key: key in svc().sources for key in ("snaptrade", "fixture")},
         }
+        owner = svc().db.is_legacy_owner
+        snaptrade_setup = {
+            "can_edit": owner and cipher is not None and svc().registry is not None,
+            "saved": owner and stored_revision(svc().db) is not None,
+        }
         return {
             "configured": configured,
+            "snaptrade_setup": snaptrade_setup,
             "options": connection_options(
                 paper_linking=configured["alpaca_paper"],
                 snaptrade=configured["snaptrade"],
+                snaptrade_can_edit=snaptrade_setup["can_edit"],
+                owner=owner,
                 fixture=configured["fixture"],
             ),
             "accounts": [

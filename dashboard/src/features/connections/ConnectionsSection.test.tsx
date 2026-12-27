@@ -8,7 +8,7 @@ import { ConnectionsSection } from "./ConnectionsSection";
 const api = vi.hoisted(() => ({
   getConnections: vi.fn(), connectProvider: vi.fn(), disconnectProvider: vi.fn(),
   getSnapTradePortal: vi.fn(), reactivateConnection: vi.fn(), refreshPortfolio: vi.fn(), updateAccountConnection: vi.fn(),
-  linkAlpacaPaper: vi.fn(), replaceConnectionCredentials: vi.fn(),
+  linkAlpacaPaper: vi.fn(), replaceConnectionCredentials: vi.fn(), saveSnapTradeSetup: vi.fn(),
   ApiError: class ApiError extends Error { constructor(public status: number, message: string) { super(message); } },
 }));
 vi.mock("../../api/client", () => api);
@@ -225,4 +225,39 @@ it("reports a rejection under StrictMode remounts", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Link paper account" }));
   expect((await screen.findByRole("alert")).textContent).toContain("Alpaca rejected these keys");
   for (const input of form.querySelectorAll("input")) expect(input.disabled).toBe(false);
+});
+
+it("lets the owner save SnapTrade keys without echoing them, and hides the form from everyone else", async () => {
+  api.getConnections.mockResolvedValue({ configured: { snaptrade: false }, snaptrade_setup: { can_edit: true, saved: false }, options: options({ snaptrade: false }), accounts: [] });
+  api.saveSnapTradeSetup.mockRejectedValueOnce(new api.ApiError(422, "SENTINEL-DETAIL"));
+  renderSection();
+  const form = await screen.findByRole("form", { name: "SnapTrade setup" });
+  expect(form.textContent).toContain("no restart");
+  const [clientId, consumerKey] = Array.from(form.querySelectorAll("input"));
+  expect(clientId.type).toBe("password");
+  expect(consumerKey.type).toBe("password");
+  const fill = () => {
+    fireEvent.change(clientId, { target: { value: " SENTINEL-ID " } });
+    fireEvent.change(consumerKey, { target: { value: "SENTINEL-KEY" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save SnapTrade keys" }));
+  };
+  fill();
+  expect((await screen.findByRole("alert")).textContent).toContain("SnapTrade did not accept these keys");
+  expect(document.body.textContent).not.toContain("SENTINEL");
+  expect(clientId.value).toBe("");
+  expect(consumerKey.value).toBe("");
+
+  api.saveSnapTradeSetup.mockResolvedValueOnce({ configured: true, saved: true });
+  api.getConnections.mockResolvedValue({ configured: { snaptrade: true }, snaptrade_setup: { can_edit: true, saved: true }, options: options({ snaptrade: true }), accounts: [] });
+  fill();
+  await waitFor(() => expect(api.saveSnapTradeSetup).toHaveBeenLastCalledWith({ clientId: "SENTINEL-ID", consumerKey: "SENTINEL-KEY" }));
+  expect(await screen.findByRole("button", { name: "Authorize Charles Schwab" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Replace SnapTrade keys" })).toBeTruthy();
+  expect(document.body.textContent).not.toContain("SENTINEL");
+  cleanup();
+
+  api.getConnections.mockResolvedValue({ configured: { snaptrade: false }, snaptrade_setup: { can_edit: false, saved: false }, options: options({ snaptrade: false }), accounts: [] });
+  renderSection();
+  await screen.findByRole("article", { name: "Charles Schwab" });
+  expect(screen.queryByRole("form", { name: "SnapTrade setup" })).toBeNull();
 });

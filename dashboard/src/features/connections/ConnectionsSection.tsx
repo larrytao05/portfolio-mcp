@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { connectProvider, disconnectProvider, getConnections, getSnapTradePortal, reactivateConnection, refreshPortfolio, updateAccountConnection, type Account, type ConnectionAccess, type ConnectionAccount, type ConnectionOption } from "../../api/client";
 import { AlpacaPaperForm } from "./AlpacaPaperForm";
+import { SnapTradeSetupForm } from "./SnapTradeSetupForm";
 
 const ACCESS: Record<ConnectionAccess, string> = {
   paper: "Paper only",
@@ -138,6 +139,7 @@ export function ConnectionsSection() {
         {optionAction(option)}
       </article>)}
     </div>
+    {connections.data?.snaptrade_setup?.can_edit && <SnapTradeSetupForm saved={connections.data.snaptrade_setup.saved} onDone={refresh} />}
     {(connect.isError || sync.isError || reactivate.isError || disconnect.isError || update.isError || portalRequest.isError) && <p role="alert">Connection action failed. Check your configuration and try again.</p>}
     <h3>Your connections</h3>
     {connections.isSuccess && accounts.length === 0 && <p>No accounts connected yet.</p>}

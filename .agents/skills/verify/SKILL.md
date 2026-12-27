@@ -73,6 +73,16 @@ python3 .agents/skills/verify/scripts/verify_dashboard.py start --google-sign-in
 
 The API runs with sign-in required and `PORTFOLIO_GOOGLE_OIDC_STUB` pointing at `scripts/google_stub.py`, a loopback stand-in for Google's authorize, token and key endpoints with a throwaway signing key. **Sign in with Google** on the dashboard opens the stub's chooser: **Continue as stub owner account** is the bound owner and reaches the dashboard; **Continue as stub other account** is a different Google account ID and must be refused. The real API code runs the whole flow (state, PKCE, code exchange, ID-token checks, session cookie). This is not a real Google sign-in; it proves nothing about the Google Cloud client or the hosted redirect URI. Doctor on this mode checks only that the API is closed without a session.
 
+### SnapTrade setup launch
+
+For the owner-only **SnapTrade setup** form, use:
+
+```sh
+python3 .agents/skills/verify/scripts/verify_dashboard.py start --snaptrade-setup
+```
+
+This is a fixture run with a throwaway `CREDENTIAL_ENCRYPTION_KEY` and `PORTFOLIO_SNAPTRADE_API_STUB` pointing at `scripts/snaptrade_stub.py`, a loopback stand-in that accepts only the fictional client ID `VERIFY-FICTIONAL-CLIENT` (any consumer key) and reports no brokerage logins. Never type real SnapTrade keys. It proves the form, encrypted storage and no-restart loading, not SnapTrade itself or the brokerage portal.
+
 Startup failures automatically stop verified child processes, remove scratch data, and retain the failure reason/logs in `EVIDENCE_DIR`. If local port binding or browser access is blocked, record `BLOCKED`; do not substitute a static mock page or report browser verification as passed.
 
 ## Doctor
@@ -150,7 +160,7 @@ The helper checks the saved checkout/run paths and process creation stamps, sign
 
 ## Helpers
 
-- `scripts/verify_dashboard.py`: executable `start [--history | --paper | --google-sign-in]`, `doctor RUN_DIR`, and `cleanup RUN_DIR` commands above. Requires Python 3.12+, Node, locked project dependencies, and `lsof` on macOS/Linux.
+- `scripts/verify_dashboard.py`: executable `start [--history | --paper | --google-sign-in | --snaptrade-setup]`, `doctor RUN_DIR`, and `cleanup RUN_DIR` commands above. Requires Python 3.12+, Node, locked project dependencies, and `lsof` on macOS/Linux.
 - `scripts/check_mandates.py RUN_DIR`: risk limits and mandates on a fixture run. See [Risk limits and mandates](features/mandates.md).
 - `scripts/postgres_suite.py`: runs `uv run pytest` against a throwaway Postgres container; required for persistence or migration changes. `scripts/hosted_login_check.py URL`: read-only proof that a hosted deployment refuses callers without a Google sign-in session. See [Hosting](features/hosting.md).
 - `scripts/check_bot_tokens.py`: executable `RUN_DIR` check for [bot tokens](features/bot-tokens.md) against a running fixture run. Creates and revokes its own tokens in the isolated database only.

@@ -36,7 +36,7 @@ def test_both_prior_migration_heads_upgrade_without_losing_cancellation(
                 connection.execute(
                     text("SELECT version_num FROM alembic_version")
                 ).scalar()
-                == "20261226_0035"
+                == "20261227_0036"
             )
             assert (
                 connection.execute(

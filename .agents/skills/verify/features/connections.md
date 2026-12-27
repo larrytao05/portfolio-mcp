@@ -31,6 +31,11 @@ in this workflow.
    **Setup: Needs setup** with the reason and shows no key form. A `--paper` run shows the
    linked account with a **Paper** badge; key text never appears in the page, URL,
    storage or network responses.
+   On a `--snaptrade-setup` run, Charles Schwab and Fidelity start as **Needs
+   setup** and **SnapTrade setup** shows a two-field form. A wrong client ID is
+   refused and saves nothing. The fictional client ID turns both brokerages to
+   **Ready** with no restart, the fields clear, and key text never appears in
+   the page, URL, storage or network responses.
 6. On **Overview**, **Real portfolio** and **Paper desk** are separate views
    (`/api/overview?scope=real|paper`); an account's value appears in exactly one.
    Fixture accounts count as sample accounts in the real view.

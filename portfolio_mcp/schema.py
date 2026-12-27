@@ -465,6 +465,17 @@ class ConnectionCredentialRecord(Owned, Base):
     updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
 
 
+class ProviderAppCredentialRecord(Owned, Base):
+    __tablename__ = "provider_app_credentials"
+
+    provider: Mapped[str] = mapped_column(String(32), primary_key=True)
+    key_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    nonce: Mapped[bytes] = mapped_column(LargeBinary(12), nullable=False)
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcTimestamp(), nullable=False)
+
+
 class AccountRouteRecord(Owned, Base):
     __tablename__ = "account_routes"
     __table_args__ = (

@@ -1,11 +1,30 @@
 from portfolio_mcp.connection_store import PAPER, AccountRoute, is_read_only
 from portfolio_mcp.portfolio_records import StoredAccount
 
-_SNAPTRADE_STEPS = [
-    "Create a SnapTrade application and confirm it covers this brokerage.",
-    "Set SNAPTRADE_CLIENT_ID and SNAPTRADE_CONSUMER_KEY on the server.",
-    "Restart the server; this option then shows as ready.",
-]
+
+def _snaptrade_setup(can_edit: bool, owner: bool) -> tuple[str, list[str]]:
+    if can_edit:
+        return (
+            "SnapTrade keys have not been saved yet.",
+            [
+                "Create a SnapTrade application and confirm it covers this brokerage.",
+                "Enter its client ID and consumer key in SnapTrade setup below. "
+                "They are stored encrypted and used right away; no restart is needed.",
+            ],
+        )
+    if not owner:
+        return (
+            "SnapTrade is not set up on this desk.",
+            ["Only the desk owner can set up SnapTrade."],
+        )
+    return (
+        "SnapTrade is not configured on this server.",
+        [
+            "Set CREDENTIAL_ENCRYPTION_KEY and CREDENTIAL_ENCRYPTION_KEY_VERSION "
+            "on the server and restart it once.",
+            "Then enter your SnapTrade keys here; later changes need no restart.",
+        ],
+    )
 
 
 def _option(
@@ -31,9 +50,15 @@ def _option(
 
 
 def connection_options(
-    *, paper_linking: bool, snaptrade: bool, fixture: bool
+    *,
+    paper_linking: bool,
+    snaptrade: bool,
+    fixture: bool,
+    snaptrade_can_edit: bool = False,
+    owner: bool = True,
 ) -> list[dict[str, object]]:
     """Every connection type the dashboard knows about, including unavailable ones."""
+    snaptrade_reason, snaptrade_steps = _snaptrade_setup(snaptrade_can_edit, owner)
     brokers = [
         _option(
             broker,
@@ -42,8 +67,8 @@ def connection_options(
             "Balances and positions through SnapTrade. No orders can be sent.",
             snaptrade,
             "needs_setup",
-            "SnapTrade is not configured on this server.",
-            _SNAPTRADE_STEPS,
+            snaptrade_reason,
+            snaptrade_steps,
         )
         for broker, name in (("schwab", "Charles Schwab"), ("fidelity", "Fidelity"))
     ]
