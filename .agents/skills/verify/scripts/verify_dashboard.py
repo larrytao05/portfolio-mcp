@@ -23,6 +23,7 @@ EVIDENCE = ROOT / ".audit" / "verification-evidence"
 PAPER_KEYS = ("ALPACA_PAPER_API_KEY", "ALPACA_PAPER_SECRET_KEY")
 PAPER_LIMITS = {"max_order_shares": "1", "max_order_notional_usd": "500"}
 GOOGLE = "google-sign-in"
+SNAPTRADE = "snaptrade-setup"
 GOOGLE_OWNER_SUBJECT = "100000000000000000001"
 GOOGLE_CLIENT_ID = "verify.apps.googleusercontent.com"
 
@@ -88,7 +89,7 @@ def load(run_dir):
         state["root"] != str(ROOT)
         or state["run_dir"] != str(run_dir)
         or state["evidence_dir"] != str(EVIDENCE / run_dir.name)
-        or state["mode"] not in {"fixture", "paper", GOOGLE}
+        or state["mode"] not in {"fixture", "paper", GOOGLE, SNAPTRADE}
     ):
         raise ValueError("Run state does not match this checkout.")
     for key in ports(state).values():
@@ -101,6 +102,8 @@ def ports(state):
     names = {"api": "api_port", "dashboard": "dashboard_port"}
     if state["mode"] == GOOGLE:
         names.update(google_stub="stub_port")
+    if state["mode"] == SNAPTRADE:
+        names.update(snaptrade_stub="stub_port")
     return names
 
 
@@ -307,7 +310,7 @@ def cleanup(state):
     print(f"Scratch removed; evidence remains at {state['evidence_dir']}")
 
 
-def start(history, paper_credentials=None, google=False):
+def start(history, paper_credentials=None, google=False, snaptrade=False):
     paper = paper_credentials is not None
     python = ROOT / ".venv/bin/python"
     vite = ROOT / "dashboard/node_modules/vite/bin/vite.js"
@@ -323,7 +326,13 @@ def start(history, paper_credentials=None, google=False):
         "root": str(ROOT),
         "run_dir": str(run_dir),
         "evidence_dir": str(evidence_dir),
-        "mode": "paper" if paper else GOOGLE if google else "fixture",
+        "mode": "paper"
+        if paper
+        else GOOGLE
+        if google
+        else SNAPTRADE
+        if snaptrade
+        else "fixture",
         "history_seeded": history,
         "processes": [],
     }
@@ -335,10 +344,18 @@ def start(history, paper_credentials=None, google=False):
         state["dashboard_port"] = free_port()
         while state["dashboard_port"] == state["api_port"]:
             state["dashboard_port"] = free_port()
-        if google:
+        if google or snaptrade:
             state["stub_port"] = free_port()
             while state["stub_port"] in {state["api_port"], state["dashboard_port"]}:
                 state["stub_port"] = free_port()
+        if snaptrade:
+            api_environment.update(
+                CREDENTIAL_ENCRYPTION_KEY=base64.b64encode(
+                    secrets.token_bytes(32)
+                ).decode(),
+                PORTFOLIO_SNAPTRADE_API_STUB=f"http://127.0.0.1:{state['stub_port']}",
+            )
+        if google:
             client_secret = secrets.token_urlsafe(24)
             api_environment = google_environment(run_dir, state, client_secret)
             subprocess.run(
@@ -388,6 +405,17 @@ def start(history, paper_credentials=None, google=False):
                         api_environment["PORTFOLIO_PUBLIC_ORIGIN"]
                         + "/api/auth/google/callback",
                         GOOGLE_OWNER_SUBJECT,
+                    ],
+                )
+            )
+        if snaptrade:
+            commands.append(
+                (
+                    "snaptrade_stub",
+                    [
+                        str(python),
+                        str(Path(__file__).with_name("snaptrade_stub.py")),
+                        str(state["stub_port"]),
                     ],
                 )
             )
@@ -466,6 +494,7 @@ def main():
     mode.add_argument("--history", action="store_true")
     mode.add_argument("--paper", action="store_true")
     mode.add_argument("--google-sign-in", action="store_true")
+    mode.add_argument("--snaptrade-setup", action="store_true")
     for action in ("doctor", "cleanup"):
         commands.add_parser(action).add_argument("run_dir", type=Path)
     paper_credentials = None
@@ -478,7 +507,8 @@ def main():
             with suppress(KeyError):
                 del os.environ[name]
     if args.action == "start":
-        start(args.history, paper_credentials, args.google_sign_in)
+        extra = {"snaptrade": True} if args.snaptrade_setup else {}
+        start(args.history, paper_credentials, args.google_sign_in, **extra)
     elif args.action == "doctor":
         doctor(load(args.run_dir))
         print("Doctor passed: processes, port ownership, API, proxy and safeguards.")

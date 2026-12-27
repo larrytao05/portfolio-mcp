@@ -685,8 +685,23 @@ export function replaceConnectionCredentials(
   );
 }
 
+export function saveSnapTradeSetup(keys: {
+  clientId: string;
+  consumerKey: string;
+}): Promise<unknown> {
+  return getJson("/api/connections/snaptrade/setup", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      client_id: keys.clientId,
+      consumer_key: keys.consumerKey,
+    }),
+  });
+}
+
 export function getConnections(): Promise<{
   configured: Record<string, boolean>;
+  snaptrade_setup?: { can_edit: boolean; saved: boolean };
   options?: ConnectionOption[];
   accounts: ConnectionAccount[];
 }> {

@@ -1,6 +1,7 @@
 import os
 from dataclasses import dataclass, field
 from typing import Mapping, Self
+from urllib.parse import urlsplit
 
 from portfolio_mcp.provider import ProviderConfigurationError
 
@@ -12,7 +13,7 @@ ALPACA_LIVE_URL = "https://api.alpaca.markets"
 @dataclass(frozen=True)
 class SnapTradeSettings:
     client_id: str
-    consumer_key: str
+    consumer_key: str = field(repr=False)
 
     @classmethod
     def from_environment(
@@ -31,6 +32,24 @@ class SnapTradeSettings:
             client_id=source["SNAPTRADE_CLIENT_ID"],
             consumer_key=source["SNAPTRADE_CONSUMER_KEY"],
         )
+
+
+def snaptrade_api_stub(environment: Mapping[str, str] | None = None) -> str | None:
+    """A loopback stand-in for SnapTrade's API, for verification only."""
+    source = os.environ if environment is None else environment
+    stub = (source.get("PORTFOLIO_SNAPTRADE_API_STUB") or "").strip().rstrip("/")
+    if not stub:
+        return None
+    parsed = urlsplit(stub)
+    if (
+        source.get("VERCEL")
+        or parsed.scheme != "http"
+        or parsed.hostname not in ("127.0.0.1", "localhost")
+    ):
+        raise ProviderConfigurationError(
+            "PORTFOLIO_SNAPTRADE_API_STUB is only for loopback verification"
+        )
+    return stub
 
 
 @dataclass(frozen=True)

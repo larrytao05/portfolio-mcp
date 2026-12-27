@@ -44,6 +44,12 @@ class ProviderRegistry:
         self._providers = {k: v for k, v in providers.items() if k != "alpaca"}
         self._paper = paper
 
+    def set_provider(self, route: str, provider: PortfolioProvider | None) -> None:
+        if provider is None:
+            self._providers.pop(route, None)
+        else:
+            self._providers[route] = provider
+
     def _route(self, account_id: str) -> AccountRoute:
         route = self._repository.account_route(account_id)
         if route is None or not route.active or not route.included:

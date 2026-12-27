@@ -189,6 +189,8 @@ The owner password, session secret and owner token are retired:
 `PORTFOLIO_OWNER_TOKEN` grant nothing, close the API with 503
 `auth_not_configured` while Google sign-in is not configured, and old owner
 cookies are cleared.
+`PORTFOLIO_SNAPTRADE_API_STUB` (loopback only, refused on Vercel) points the
+SnapTrade client at a local stand-in for verification.
 `PORTFOLIO_GOOGLE_OIDC_STUB` (loopback only, refused on Vercel) points sign-in
 at a stand-in provider for isolated verification.
 `PORTFOLIO_FIXTURE_IDENTITY=1` (local only, refused on Vercel) provisions a
@@ -202,6 +204,10 @@ The SnapTrade adapter reads these local environment variables:
 SNAPTRADE_CLIENT_ID=
 SNAPTRADE_CONSUMER_KEY=
 ```
+
+The dashboard owner can instead enter these under **Connections → SnapTrade
+setup** when `CREDENTIAL_ENCRYPTION_KEY` is set: the keys are stored encrypted
+and used right away, with no restart. Connections made this way stay read-only.
 
 SnapTrade is the normal portfolio provider. To start the live read-only
 provider, configure the values locally:

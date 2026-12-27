@@ -9,7 +9,7 @@ from snaptrade_client.auth import SnapTradeAuth
 from snaptrade_client.client import SnapTrade
 from snaptrade_client.exceptions import ApiException
 
-from portfolio_mcp.config import SnapTradeSettings
+from portfolio_mcp.config import SnapTradeSettings, snaptrade_api_stub
 from portfolio_mcp.models import (
     Account,
     HoldingsSnapshot,
@@ -31,11 +31,13 @@ from portfolio_mcp.ticker import BrokerOrder, BrokerOrderHistory
 
 class SnapTradeProvider:
     def __init__(self, settings: SnapTradeSettings) -> None:
-        self._client = SnapTrade(
-            auth=SnapTradeAuth.personal_api_key(
-                client_id=settings.client_id,
-                consumer_key=settings.consumer_key,
-            )
+        auth = SnapTradeAuth.personal_api_key(
+            client_id=settings.client_id,
+            consumer_key=settings.consumer_key,
+        )
+        stub = snaptrade_api_stub()
+        self._client = (
+            SnapTrade(auth=auth) if stub is None else SnapTrade(auth=auth, host=stub)
         )
 
     async def connection_portal_url(

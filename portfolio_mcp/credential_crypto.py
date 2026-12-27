@@ -133,21 +133,31 @@ class CredentialCipher:
     def encrypt(
         self, binding: CredentialBinding, credentials: PaperCredentials
     ) -> EncryptedCredential:
+        return self.encrypt_bytes(binding, credentials.to_bytes())
+
+    def encrypt_bytes(
+        self, binding: CredentialBinding, plaintext: bytes
+    ) -> EncryptedCredential:
         nonce = secrets.token_bytes(NONCE_BYTES)
         version = self.current_version
         ciphertext = self._keys[version].encrypt(
-            nonce, credentials.to_bytes(), binding.associated_data(version)
+            nonce, plaintext, binding.associated_data(version)
         )
         return EncryptedCredential(version, nonce, ciphertext)
 
     def decrypt(
         self, binding: CredentialBinding, encrypted: EncryptedCredential
     ) -> PaperCredentials:
+        return PaperCredentials.from_bytes(self.decrypt_bytes(binding, encrypted))
+
+    def decrypt_bytes(
+        self, binding: CredentialBinding, encrypted: EncryptedCredential
+    ) -> bytes:
         key = self._keys.get(encrypted.key_version)
         if key is None or len(encrypted.nonce) != NONCE_BYTES:
             raise CredentialUnavailableError("Stored credential is unavailable")
         try:
-            plaintext = key.decrypt(
+            plaintext: bytes = key.decrypt(
                 encrypted.nonce,
                 encrypted.ciphertext,
                 binding.associated_data(encrypted.key_version),
@@ -156,7 +166,7 @@ class CredentialCipher:
             raise CredentialUnavailableError(
                 "Stored credential is unavailable"
             ) from None
-        return PaperCredentials.from_bytes(plaintext)
+        return plaintext
 
     def needs_rotation(self, encrypted: EncryptedCredential) -> bool:
         return encrypted.key_version != self.current_version
