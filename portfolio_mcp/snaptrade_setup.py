@@ -48,15 +48,24 @@ def _stored(db: ScopedDatabase) -> StoredAppCredential | None:
 
 
 def save_settings(
-    db: ScopedDatabase, cipher: CredentialCipher, settings: SnapTradeSettings
-) -> int:
+    db: ScopedDatabase,
+    cipher: CredentialCipher,
+    settings: SnapTradeSettings,
+    *,
+    replacing: int | None = None,
+) -> int | None:
+    """Saves the keys; with `replacing`, only if that revision is still stored."""
     plaintext = json.dumps(
         {"client_id": settings.client_id, "consumer_key": settings.consumer_key},
         separators=(",", ":"),
     ).encode()
     encrypted = cipher.encrypt_bytes(_binding(db.user_id), plaintext)
     with db.sessions.begin() as session:
-        record = session.get(ProviderAppCredentialRecord, PROVIDER)
+        record = session.get(
+            ProviderAppCredentialRecord, PROVIDER, with_for_update=True
+        )
+        if replacing is not None and (record is None or record.revision != replacing):
+            return None
         if record is None:
             record = ProviderAppCredentialRecord(provider=PROVIDER, revision=0)
             session.add(record)
@@ -116,7 +125,13 @@ class StoredSnapTrade:
                     settings = _decrypt(db.user_id, self._cipher, stored)
                     provider = self._factory(settings)
                     if stored.encrypted.key_version != self._cipher.current_version:
-                        revision = save_settings(db, self._cipher, settings)
+                        # A newer save wins; the next request loads it.
+                        revision = (
+                            save_settings(
+                                db, self._cipher, settings, replacing=stored.revision
+                            )
+                            or stored.revision
+                        )
                 except CredentialUnavailableError:
                     # Fail closed: unreadable saved keys never fall back silently.
                     provider = None
